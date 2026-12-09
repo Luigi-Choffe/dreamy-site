@@ -23,13 +23,12 @@ import { openStore, runExclusive } from "../../src/lib/outbound/store";
 import { applySync, chunk, consultaExpirada, isPollable } from "../../src/lib/outbound/sync-core";
 import type { SendRecord } from "../../src/lib/outbound/types";
 
-/** Rate limit do Resend: 10 req/s — lotes de 5 com pausa de 250 ms ficam com folga. */
+/**
+ * Até 5 consultas em voo. O RITMO (req/s) e a retentativa de 429 ficam no cliente
+ * Resend (falha #20): a pausa fixa entre lotes não garantia o limite de 10 req/s
+ * quando as respostas eram rápidas.
+ */
 const POLL_CONCURRENCY = 5;
-const BATCH_PAUSE_MS = 250;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 interface PollOutcome {
   send: SendRecord;
@@ -56,7 +55,6 @@ async function pollAll(client: ResendClient, sends: SendRecord[]): Promise<PollO
       }),
     );
     out.push(...results);
-    if (i < batches.length - 1) await sleep(BATCH_PAUSE_MS);
   }
   return out;
 }
