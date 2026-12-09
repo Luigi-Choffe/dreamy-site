@@ -1,4 +1,4 @@
-# Dreamy — Plataforma de vendas (outbound + MORK)
+# Prospect — Plataforma de vendas Dreamy (outbound + MORK)
 
 > **Pivô 2026-08-29**: este repositório virou a **plataforma de vendas da Dreamy** — o console de campanhas de e-mail (`/interno/outbound`) hospedado na Vercel com login por e-mail para o time, operado pelo agente **MORK** (`.agents/mork/`). O site institucional, construído aqui a partir do PRD v2.0 (`docs/PRD.md`), foi duplicado e é hospedado à parte pelo sócio; suas páginas continuam no repo até a fase de remoção (PRD-EMAIL-OUTBOUND §29.3).
 >
@@ -95,7 +95,7 @@ GTM + Consent Mode v2 (banner próprio: necessário/analytics/marketing). Evento
 ## Estrutura
 
 ```
-.agents/rules/dreamy-site.md   regra always-on do workspace (Antigravity) — também referenciada em CLAUDE.md
+.agents/rules/prospect.md      regra always-on do workspace (Antigravity) — também referenciada em CLAUDE.md
 docs/                          PRD, plano, arquitetura, ADRs, tracking, QA, migração SEO, auditoria, copy review
 public/brand                   logo/símbolo (PNG oficiais otimizados)
 scripts/                       screenshots (auditoria/QA), content-check, utilitários de dev
@@ -110,4 +110,4 @@ tests/                         unit · components · e2e
 
 ## Regras do projeto
 
-Ver `.agents/rules/dreamy-site.md`. Em resumo: PRD é a fonte de verdade; nunca inventar clientes, métricas, depoimentos, cases; NoCode/LowCode nunca como posicionamento; exatamente três soluções; Server Components por padrão; acessibilidade, SEO e performance preservados; nada de PII em analytics; nenhuma fase concluída sem build, testes e revisão no browser.
+Ver `.agents/rules/prospect.md`. Em resumo: PRD é a fonte de verdade; nunca inventar clientes, métricas, depoimentos, cases; NoCode/LowCode nunca como posicionamento; exatamente três soluções; Server Components por padrão; acessibilidade, SEO e performance preservados; nada de PII em analytics; nenhuma fase concluída sem build, testes e revisão no browser.

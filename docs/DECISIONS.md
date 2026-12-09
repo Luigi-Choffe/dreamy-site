@@ -1,4 +1,4 @@
-# Architecture Decision Records — Dreamy Site
+# Architecture Decision Records — Prospect (Dreamy)
 
 Formato: Decision / Reason / Alternatives / Date / Status. Novas decisões são adicionadas ao final; decisões revertidas recebem status "Superseded by ADR-xxx".
 

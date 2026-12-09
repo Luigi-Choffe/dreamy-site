@@ -1,4 +1,4 @@
-# Arquitetura — Dreamy Site
+# Arquitetura — Prospect (Dreamy)
 
 ## 1. Stack
 
@@ -20,7 +20,7 @@
 ## 2. Estrutura de pastas
 
 ```
-.agents/rules/dreamy-site.md   regra always-on (Antigravity)
+.agents/rules/prospect.md      regra always-on (Antigravity)
 docs/                          PRD, plano, ADRs, tracking, QA, migração SEO, auditoria
 public/brand|images|icons      assets estáticos (logo, símbolo, OG fallback)
 scripts/                       utilitários (screenshots de auditoria/QA, content check)

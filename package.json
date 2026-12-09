@@ -1,8 +1,8 @@
 {
-  "name": "dreamy-site",
+  "name": "prospect",
   "version": "0.1.0",
   "private": true,
-  "description": "Site institucional B2B da Dreamy — software sob medida e agentes de IA para empresas.",
+  "description": "Prospect — plataforma de vendas e outbound da Dreamy (console CRM, motor de campanhas e agente MORK).",
   "packageManager": "pnpm@11.22.0",
   "engines": {
     "node": ">=20.9.0"

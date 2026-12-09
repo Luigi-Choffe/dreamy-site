@@ -1,4 +1,4 @@
-# LAUNCH CHECKLIST — Dreamy Site (PRD §107–§108)
+# LAUNCH CHECKLIST — Prospect / Dreamy Site (PRD §107–§108)
 
 Marque cada item antes de apontar o domínio. "Auto" = já garantido pelo código/testes; "Config" = depende de configuração/decisão da Dreamy; "Manual" = verificação humana no lançamento.
 
