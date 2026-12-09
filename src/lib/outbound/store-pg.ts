@@ -117,6 +117,14 @@ export function createPgStore(client: SqlClient, dir: string): OutboundStore {
 
     sends: () => collection<SendRecord>("sends"),
     saveSends: (rows) => saveCollection("sends", rows),
+    async upsertSend(row) {
+      // Só esta linha: o `seq` de um registro que já existia fica, então a ordem da coleção não muda.
+      await client.query(
+        `INSERT INTO outbound_documents (collection, id, data) VALUES ('sends', $1, $2::jsonb)
+         ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data`,
+        [row.id, JSON.stringify(row)],
+      );
+    },
 
     suppressions: () => collection<Suppression>("suppressions"),
     async isSuppressed(email) {

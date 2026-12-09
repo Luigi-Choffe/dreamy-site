@@ -33,7 +33,8 @@ const USAGE = `Uso: pnpm outbound:import --file <lista.xlsx|lista.csv> --origin 
   --roles    filtro de cargo do ICP: "all" importa todo cargo como ativo (contato sem cargo segue como aviso);
              lista separada por vírgula (ex.: "gerente,coordenador,supervisor") substitui as palavras-chave padrão;
              ausente = palavras-chave padrão (fundador, CEO, diretor, head, VP…)
-  --dry-run  só imprime o relatório; não grava nada no store`;
+  --dry-run  só imprime o relatório; não grava nada no store
+  --lote     nome do lote da linha de montagem (gravado na importação; use pnpm outbound:lote novo)`;
 
 function printIssues(title: string, issues: RowIssue[], limit = 20): void {
   if (issues.length === 0) return;
@@ -63,6 +64,7 @@ async function main(): Promise<void> {
       origin: { type: "string" },
       sheet: { type: "string" },
       roles: { type: "string" },
+      lote: { type: "string" },
       "dry-run": { type: "boolean", default: false },
     },
   });
@@ -162,6 +164,7 @@ async function main(): Promise<void> {
       excluded: excludedTotal + stats.suppressed,
       duplicates: stats.duplicatesInBatch + stats.duplicatesExisting,
       invalid: stats.invalid,
+      ...(values.lote?.trim() ? { lote: values.lote.trim() } : {}),
     };
     await store.saveContacts([...existing, ...result.contacts]);
     const batches = await store.imports();

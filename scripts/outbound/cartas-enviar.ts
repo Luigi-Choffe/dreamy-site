@@ -3,8 +3,10 @@
  *
  *   aprovar --lote <nome> --by "<nome>" [--confirm]
  *       aprovação por amostra (lei 1 do MORK): draft vira aprovada, com quem e quando.
- *       Sem --confirm é dry-run. Recusa lote com carta simulada, lote sem draft e
- *       contato que ficaria com duas cartas liberadas. Carta reprovada fica de fora.
+ *       Sem --confirm é dry-run. Recusa lote com carta simulada, lote sem draft,
+ *       contato que ficaria com duas cartas liberadas e contato da base antiga
+ *       (descansa até 01/06/2027, descanso.ts). Carta reprovada fica de fora.
+ *       --confirm exige terminal interativo e o nome do lote digitado (é do Luigi).
  *   enviar [--dry-run|--confirm] [--max n|auto] [--yes]
  *       envia cartas aprovadas pela CAIXA PRÓPRIA (SMTP, ADR-028), no máximo `--max`
  *       (padrão 6; `auto` = cota da janela atual dividida pelos gatilhos dela) por
@@ -25,10 +27,16 @@
  */
 import { logger } from "../../src/lib/observability/logger";
 import { logAgentActivity } from "../../src/lib/outbound/agent-log";
-import { aprovarLote } from "../../src/lib/outbound/cartas-aprovacao";
 import {
+  aprovarLote,
+  exigirConfirmacaoDoLuigi,
+  exigirTerminal,
+  type HistoricoDeCampanhas,
+} from "../../src/lib/outbound/cartas-aprovacao";
+import {
+  bloqueioDoVigia,
+  conferirTetoDeHorario,
   descreverJanelas,
-  envioDeCartasAtivo,
   executarEnvioDeCartas,
   gatilhosDaSemana,
   janelasConfiguradas,
@@ -44,6 +52,7 @@ import {
 } from "../../src/lib/outbound/cartas-envio";
 import { getOutboundEnv } from "../../src/lib/outbound/config";
 import { assertMailboxReady, createSmtpChannel, getMailboxEnv } from "../../src/lib/outbound/mailbox";
+import { travaDoEnvLocal } from "../../src/lib/outbound/resposta";
 import { openStore, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
 import type { Contact, Letter } from "../../src/lib/outbound/types";
 
@@ -68,8 +77,16 @@ export async function cmdAprovar(values: { lote?: string; by?: string; confirm?:
   if (!values.lote) throw new Error('Uso: pnpm outbound:cartas aprovar --lote <nome> --by "<nome>" [--confirm]');
   const lote = values.lote;
   const por = values.by ?? "";
+  // I1: aprovar de verdade é do Luigi, no terminal dele. Agente, script e cron não têm TTY.
+  const tty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  if (values.confirm) exigirTerminal(tty);
   const store = openStore();
   const contatos = new Map((await store.contacts()).map((c) => [c.id, c]));
+  // Quem já recebeu o molde descansa até 01/06/2027 (descanso.ts): a aprovação recusa.
+  const historicoDe = async (s: OutboundStore): Promise<HistoricoDeCampanhas> => {
+    const [enrollments, sends] = await Promise.all([s.enrollments(), s.sends()]);
+    return { enrollments, sends };
+  };
 
   const imprimir = (aprovadas: Letter[]) => {
     console.log(`  ${"id".padEnd(8)}  ${"contato".padEnd(14)}  ${"empresa".padEnd(26)}  ${"estr.".padEnd(6)}  nota`);
@@ -81,19 +98,31 @@ export async function cmdAprovar(values: { lote?: string; by?: string; confirm?:
     }
   };
 
+  const previa = aprovarLote(await store.letters(), lote, por, new Date(), await historicoDe(store));
+  console.log(`Lote ${lote}: ${previa.aprovadas.length} carta(s) em draft seriam aprovadas por ${por.trim()}.`);
+  imprimir(previa.aprovadas);
+  if (previa.reprovadas > 0) console.log(`  ${previa.reprovadas} reprovada(s) ficam de fora (não são aprovadas).`);
+  if (previa.jaDecididas > 0) console.log(`  ${previa.jaDecididas} já aprovada(s) ou enviada(s) não são mexidas.`);
   if (!values.confirm) {
-    const previa = aprovarLote(await store.letters(), lote, por, new Date());
-    console.log(`Lote ${lote}: ${previa.aprovadas.length} carta(s) em draft seriam aprovadas por ${por.trim()}.`);
-    imprimir(previa.aprovadas);
-    if (previa.reprovadas > 0) console.log(`  ${previa.reprovadas} reprovada(s) ficam de fora (não são aprovadas).`);
-    if (previa.jaDecididas > 0) console.log(`  ${previa.jaDecididas} já aprovada(s) ou enviada(s) não são mexidas.`);
-    console.log("\nDry-run: nada foi gravado. Para aprovar de verdade, repita o comando com --confirm.");
+    console.log(
+      "\nDry-run: nada foi gravado. Para aprovar de verdade, repita o comando com --confirm no seu terminal.",
+    );
     return;
+  }
+
+  // Pergunta FORA do lock: o lock expira e a pessoa pode demorar para digitar.
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    await exigirConfirmacaoDoLuigi(lote, { tty, perguntar: (p) => rl.question(`\n${p}`) });
+  } finally {
+    rl.close();
   }
 
   const resultado = await runExclusive("cartas-aprovar", async () => {
     const dentro = openStore();
-    const aprovacao = aprovarLote(await dentro.letters(), lote, por, new Date());
+    // Relê tudo dentro do lock: a prévia acima pode ter ficado velha enquanto a pessoa digitava.
+    const aprovacao = aprovarLote(await dentro.letters(), lote, por, new Date(), await historicoDe(dentro));
     await dentro.saveLetters(aprovacao.rows);
     await logAgentActivity(dentro, {
       actor: "mork",
@@ -125,7 +154,7 @@ async function carregarPlano(
     janelas: readonly JanelaDeCartas[];
   },
 ) {
-  const [letters, contacts, sends, suppressions, replies, inbox, state] = await Promise.all([
+  const [letters, contacts, sends, suppressions, replies, inbox, state, enrollments, caixa] = await Promise.all([
     store.letters(),
     store.contacts(),
     store.sends(),
@@ -133,7 +162,10 @@ async function carregarPlano(
     store.replies(),
     store.inbox(),
     store.state(),
+    store.enrollments(),
+    store.caixaEstado(),
   ]);
+  const now = new Date();
   const plano = planejarEnvioDeCartas({
     letters,
     contacts,
@@ -141,18 +173,30 @@ async function carregarPlano(
     suppressions,
     replies,
     inbox,
+    enrollments,
     state,
-    now: new Date(),
+    now,
     utcOffset: cfg.utcOffset,
     window: cfg.window,
     tetoConfigurado: cfg.teto,
     max: cfg.max,
     janelas: cfg.janelas,
   });
-  return { plano, state, contatos: new Map(contacts.map((c) => [c.id, c])), letters };
+  // C3: a execução real confere de novo dentro do lock, a cada e-mail; aqui é só para avisar cedo.
+  const vigia = bloqueioDoVigia(caixa[0], sends, now);
+  return { plano, state, contatos: new Map(contacts.map((c) => [c.id, c])), letters, vigia };
 }
 
-function imprimirPlano(plano: PlanoDeCartas, contatos: Map<string, Contact>, tetoEnv: number): void {
+/**
+ * `semPii`: no agendamento (`--confirm --yes`, saída no log do launchd) a lista mostra
+ * só o id curto do contato, nunca nome nem empresa (M2).
+ */
+export function imprimirPlano(
+  plano: PlanoDeCartas,
+  contatos: Map<string, Contact>,
+  tetoEnv: number,
+  semPii = false,
+): void {
   const t = plano.teto;
   console.log(
     `  teto de hoje: ${t.usadosHoje}/${t.teto} (semana ${t.semana} de envio pela caixa; teto configurado ${tetoEnv}, máximo ${MAILBOX_CAP_MAXIMO})`,
@@ -168,7 +212,8 @@ function imprimirPlano(plano: PlanoDeCartas, contatos: Map<string, Contact>, tet
   if (plano.itens.length > 0) {
     console.log("\n  Esta execução enviaria, nesta ordem:");
     for (const item of plano.itens) {
-      console.log(`    ${item.toqueId}  ${quem(contatos.get(item.contactId))}  lote ${item.lote}`);
+      const contato = semPii ? `contato ${item.contactId.slice(0, 8)}` : quem(contatos.get(item.contactId));
+      console.log(`    ${item.toqueId}  ${contato}  lote ${item.lote}`);
     }
   }
   if (plano.aguardando.length > 0) {
@@ -195,7 +240,7 @@ async function confirmarNoTerminal(): Promise<boolean> {
 }
 
 /** Paradas que são erro de verdade (saída 1): o resto é fim normal de execução. */
-const PARADA_COM_ERRO: ReadonlySet<MotivoDaParada> = new Set(["erro-auth", "erro-envio", "incerto"]);
+const PARADA_COM_ERRO: ReadonlySet<MotivoDaParada> = new Set(["erro-auth", "erro-envio", "incerto", "vigia-atrasado"]);
 
 export async function cmdEnviar(values: {
   "dry-run"?: boolean;
@@ -214,7 +259,12 @@ export async function cmdEnviar(values: {
   const env = getOutboundEnv();
   const teto = tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP);
   const janelas = janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS);
-  const ativo = envioDeCartasAtivo(process.env.OUTBOUND_CARTAS_ATIVO);
+  // M6: fora do teto fixo de 08:00 a 18:00 em São Paulo é erro de configuração, até no dry-run.
+  conferirTetoDeHorario({ window: env.window, janelas, utcOffset: env.utcOffset });
+  // I2: lido do .env.local agora; a execução relê a cada e-mail, dentro do lock.
+  const ativo = travaDoEnvLocal();
+  // M2: agendamento (launchd) grava a saída em log: só contagens e ids curtos.
+  const semPii = Boolean(values.confirm && values.yes);
   const store = openStore();
 
   let carregado = await carregarPlano(store, { utcOffset: env.utcOffset, window: env.window, teto, max, janelas });
@@ -223,12 +273,13 @@ export async function cmdEnviar(values: {
     max = Math.max(1, maxDoGatilho(carregado.plano.ritmo));
     carregado = { ...carregado, plano: { ...carregado.plano, itens: carregado.plano.itens.slice(0, max) } };
   }
-  const { plano, state, contatos } = carregado;
+  const { plano, state, contatos, vigia } = carregado;
   console.log(
     `Cartas pela caixa própria · janela ${fmtMin(env.window.startMin)} a ${fmtMin(env.window.endMin)} (${env.utcOffset}) · janelas de cartas ${descreverJanelas(janelas)} · até ${max} por execução${automatico ? " (auto)" : ""}`,
   );
-  imprimirPlano(plano, contatos, teto);
+  imprimirPlano(plano, contatos, teto, semPii);
   if (plano.bloqueio) console.log(`\n  Nada sai agora: ${plano.bloqueio}.`);
+  else if (vigia && plano.itens.length > 0) console.log(`\n  Nada sai agora: ${vigia.motivo}.`);
 
   if (!values.confirm) {
     const caixa = getMailboxEnv();
@@ -261,6 +312,12 @@ export async function cmdEnviar(values: {
     console.log("\nNada a enviar nesta execução.");
     return;
   }
+  if (vigia) {
+    console.log("\nNada a enviar nesta execução: o vigia da caixa não está em dia.");
+    logger[vigia.tipo === "atrasado" ? "error" : "info"]("outbound.cartas.enviar.vigia", { tipo: vigia.tipo });
+    if (vigia.tipo === "atrasado") process.exitCode = 1;
+    return;
+  }
   if (!values.yes && !(await confirmarNoTerminal())) {
     console.log("Cancelado: nada foi enviado.");
     return;
@@ -280,6 +337,7 @@ export async function cmdEnviar(values: {
     sortear: Math.random,
     esperar: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     exclusivo: (fn) => runExclusive("cartas-enviar", fn),
+    travaAtiva: () => travaDoEnvLocal(),
     aoAvancar: (linha) => console.log(`  ${new Date().toISOString().slice(11, 19)}Z  ${linha}`),
   });
 

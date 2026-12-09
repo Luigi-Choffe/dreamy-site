@@ -11,14 +11,18 @@ import {
   type MailMessage,
   type Remetente,
 } from "./mailbox";
-import { contatoParado } from "./caixa-core";
+import { contatoParado, VIGIA_ATRASADO_MIN } from "./caixa-core";
+import { separarContatosEmDescanso } from "./descanso";
 import { normalizeEmpresa } from "./ops-core";
 import { lintEmail, lintErrors } from "./render";
+import { reacaoARecusa } from "./resposta-core";
 import { normalizeEmail } from "./store-common";
 import type { OutboundStore } from "./store";
 import {
   cartaEnviavel,
+  type CaixaEstado,
   type Contact,
+  type Enrollment,
   type InboxItem,
   type Letter,
   type LetterToque,
@@ -55,6 +59,26 @@ export const MAX_POR_EXECUCAO_PADRAO = 6;
 /** Gotejamento: intervalo aleatório entre um e-mail e o seguinte. */
 export const INTERVALO_MIN_MS = 90_000;
 export const INTERVALO_MAX_MS = 240_000;
+/**
+ * Teto de horário FIXO no código (auditoria de 2026-12-09, M6): nenhum e-mail sai
+ * da caixa fora de 08:00 a 18:00 no horário de São Paulo, seja qual for
+ * `OUTBOUND_SEND_WINDOW`, `OUTBOUND_CARTAS_JANELAS` ou `OUTBOUND_UTC_OFFSET`.
+ * Configuração que passa disso é erro, não é cortada em silêncio.
+ */
+export const HORARIO_LIMITE = { startMin: 8 * 60, endMin: 18 * 60 } as const;
+/** São Paulo não tem horário de verão desde 2019: o teto é conferido neste fuso fixo. */
+export const FUSO_DE_SAO_PAULO = "-03:00";
+/**
+ * O vigia da caixa tem de ter lido a caixa pelo menos este tempo DEPOIS do último
+ * envio pela caixa antes do próximo sair (C3): o bounce imediato e a resposta
+ * rápida chegam nesse intervalo.
+ */
+export const FOLGA_DO_VIGIA_MS = 2 * 60_000;
+/** Sem envio pela caixa há mais que isto, a rampa recomeça da semana 1 (M3). */
+export const RAMPA_RECOMECA_APOS_DIAS = 14;
+/** Recusas do servidor no MESMO toque antes de a carta sair do plano (I3). */
+export const MAX_RECUSAS_POR_TOQUE = 2;
+
 /** No mesmo dia, no máximo este número de contatos da mesma empresa (domínio). */
 export const MAX_CONTATOS_POR_EMPRESA_DIA = 1;
 /** Colegas da mesma empresa: só em dias úteis diferentes, com pelo menos esta distância. */
@@ -117,16 +141,26 @@ export interface TetoDoDia {
 /**
  * Teto de hoje. Conta SÓ envios do canal "mailbox": a semana 1 começa no dia do
  * primeiro e-mail que saiu pela caixa, e o que o Resend enviou não entra na conta.
+ * Pausa de mais de `RAMPA_RECOMECA_APOS_DIAS` dias sem envio pela caixa zera a
+ * rampa: a semana 1 recomeça no primeiro envio depois da pausa (ou hoje).
  */
 export function tetoDoDia(sends: readonly SendRecord[], now: Date, utcOffset: string, configurado: number): TetoDoDia {
   const hoje = sendDateKey(now, utcOffset);
   const doCanal = sends.filter((s) => s.canal === "mailbox");
-  let primeiro: string | undefined;
+  const diasComEnvio = new Set<string>();
   for (const s of doCanal) {
     if (!SAIU.has(s.status) || !s.sentAt) continue;
     const dia = sendDateKey(new Date(s.sentAt), utcOffset);
-    if (primeiro === undefined || dia < primeiro) primeiro = dia;
+    if (dia <= hoje) diasComEnvio.add(dia);
   }
+  const dias = [...diasComEnvio].sort();
+  let primeiro: string | undefined;
+  for (let i = 0; i < dias.length; i += 1) {
+    const dia = dias[i] as string;
+    if (i === 0 || diasEntre(dias[i - 1] as string, dia) > RAMPA_RECOMECA_APOS_DIAS) primeiro = dia;
+  }
+  const ultimo = dias.at(-1);
+  if (ultimo !== undefined && diasEntre(ultimo, hoje) > RAMPA_RECOMECA_APOS_DIAS) primeiro = undefined;
   const semana = primeiro === undefined ? 1 : Math.floor(Math.max(0, diasEntre(primeiro, hoje)) / 7) + 1;
   const teto = Math.min(configurado, RAMPA_INICIO + RAMPA_PASSO_SEMANAL * (semana - 1));
   const usadosHoje = doCanal.filter((s) => {
@@ -193,6 +227,14 @@ export function chaveDaEmpresa(contact: Contact): string {
   return nome !== "" ? `empresa:${nome}` : `contato:${contact.id}`;
 }
 
+/** Ids dos contatos da mesma empresa (pela `chaveDaEmpresa`), incluindo o próprio. */
+export function contatosDaMesmaEmpresa(alvo: Contact, contacts: readonly Contact[]): Set<string> {
+  const chave = chaveDaEmpresa(alvo);
+  const ids = new Set<string>([alvo.id]);
+  for (const c of contacts) if (chaveDaEmpresa(c) === chave) ids.add(c.id);
+  return ids;
+}
+
 /* ─── Ritmo de gente: distribuição no dia (PRD-PROSPECT §14, melhoria 1) ─────── */
 
 /**
@@ -248,11 +290,52 @@ export function janelasConfiguradas(raw: string | undefined): JanelaDeCartas[] {
     if (h1 > 23 || h2 > 23 || m1 > 59 || m2 > 59) throw erro(`"${parte.trim()}" tem hora inexistente`);
     const janela = { startMin: h1 * 60 + m1, endMin: h2 * 60 + m2 };
     if (janela.endMin - janela.startMin < 30) throw erro(`"${parte.trim()}" precisa de pelo menos 30 minutos`);
+    if (janela.startMin < HORARIO_LIMITE.startMin || janela.endMin > HORARIO_LIMITE.endMin) {
+      throw erro(
+        `"${parte.trim()}" passa do teto fixo de ${hhmm(HORARIO_LIMITE.startMin)} a ${hhmm(HORARIO_LIMITE.endMin)} (horário de São Paulo)`,
+      );
+    }
     const anterior = janelas.at(-1);
     if (anterior && janela.startMin < anterior.endMin) throw erro("janelas fora de ordem ou sobrepostas");
     janelas.push(janela);
   }
   return janelas;
+}
+
+/**
+ * Confere a configuração de horário do envio pela caixa contra o teto fixo de
+ * 08:00 a 18:00 em São Paulo (M6). Lança com o que corrigir no `.env.local`.
+ */
+export function conferirTetoDeHorario(config: {
+  window: SendWindow;
+  janelas: readonly JanelaDeCartas[];
+  utcOffset: string;
+}): void {
+  const teto = `${hhmm(HORARIO_LIMITE.startMin)} a ${hhmm(HORARIO_LIMITE.endMin)}`;
+  if (config.utcOffset !== FUSO_DE_SAO_PAULO) {
+    throw new Error(
+      `OUTBOUND_UTC_OFFSET=${config.utcOffset}: o envio pela caixa só roda no fuso de São Paulo (${FUSO_DE_SAO_PAULO}), onde vale o teto fixo de ${teto}. Corrija o .env.local.`,
+    );
+  }
+  if (config.window.startMin < HORARIO_LIMITE.startMin || config.window.endMin > HORARIO_LIMITE.endMin) {
+    throw new Error(
+      `OUTBOUND_SEND_WINDOW ${hhmm(config.window.startMin)} a ${hhmm(config.window.endMin)} passa do teto fixo de ${teto} (horário de São Paulo) para o envio pela caixa. Corrija o .env.local.`,
+    );
+  }
+  for (const j of config.janelas) {
+    if (j.startMin < HORARIO_LIMITE.startMin || j.endMin > HORARIO_LIMITE.endMin) {
+      throw new Error(
+        `Janela de cartas ${hhmm(j.startMin)} a ${hhmm(j.endMin)} passa do teto fixo de ${teto} (horário de São Paulo). Corrija OUTBOUND_CARTAS_JANELAS no .env.local.`,
+      );
+    }
+  }
+}
+
+/** Fora de 08:00 a 18:00 em São Paulo (ou fora de dia útil lá)? Devolve o motivo. Vale com qualquer configuração. */
+export function foraDoHorarioLimite(now: Date): string | undefined {
+  const { minutesOfDay } = localParts(now, FUSO_DE_SAO_PAULO);
+  if (minutesOfDay >= HORARIO_LIMITE.startMin && minutesOfDay < HORARIO_LIMITE.endMin) return undefined;
+  return `fora do teto fixo de horário da caixa (${hhmm(HORARIO_LIMITE.startMin)} a ${hhmm(HORARIO_LIMITE.endMin)} em São Paulo): nada sai agora, seja qual for a configuração`;
 }
 
 /** Peso do dia: 0 fora de dia útil (fim de semana e feriado nacional). */
@@ -419,6 +502,8 @@ export interface EntradaDoPlano {
   sends: readonly SendRecord[];
   suppressions: readonly Suppression[];
   replies: readonly Reply[];
+  /** Inscrições do motor antigo: contato da base antiga descansa até 01/06/2027 (descanso.ts). */
+  enrollments: readonly Enrollment[];
   /**
    * Respostas, descadastros e bounces lidos da caixa pelo vigia (caixa-core).
    * Contato com resposta de gente ou bounce na caixa não recebe mais nenhum toque.
@@ -477,12 +562,92 @@ export interface PlanoDeCartas {
   bloqueio?: string;
 }
 
+/** O canal da caixa está parado (`OutboundState.caixaPausadaAte` no futuro)? Devolve o motivo legível. */
+export function caixaPausada(state: OutboundState, now: Date): string | undefined {
+  const ate = state.caixaPausadaAte ? Date.parse(state.caixaPausadaAte) : NaN;
+  if (Number.isNaN(ate) || ate <= now.getTime()) return undefined;
+  return `caixa parada até ${state.caixaPausadaAte} (${state.caixaPausadaMotivo ?? "recusa do servidor"}): nada sai pela caixa antes disso`;
+}
+
+export interface BloqueioDoVigia {
+  /** "atrasado": o vigia não lê a caixa há mais de `VIGIA_ATRASADO_MIN` (ou nunca leu); "aguardando": leu, mas não depois do último envio. */
+  tipo: "atrasado" | "aguardando";
+  motivo: string;
+}
+
+/**
+ * O vigia da caixa está em dia para mais um envio (C3)? Vale para TODO envio pela
+ * caixa (t1, follow-up e resposta ao lead): um descadastro ou bounce lido na caixa
+ * muda quem pode receber, inclusive colega da mesma empresa. Bloqueia quando a
+ * última leitura gravada no store (`CaixaEstado.ultimaLeituraEm`):
+ * - não existe ou tem mais de `VIGIA_ATRASADO_MIN` minutos (Mac dormiu, vigia parado);
+ * - é anterior ao último envio pela caixa mais `FOLGA_DO_VIGIA_MS` (o vigia ainda
+ *   não viu o que chegou depois dele).
+ * Puro: quem chama relê o estado DENTRO do lock.
+ */
+export function bloqueioDoVigia(
+  caixa: CaixaEstado | undefined,
+  sends: readonly SendRecord[],
+  now: Date,
+  /**
+   * Contatos da mesma empresa do PRÓXIMO destinatário. Com ele, a espera "aguardando"
+   * só considera envios a essa empresa: o que importa é o vigia ter lido uma eventual
+   * resposta de quem vai receber (ou de um colega dele) antes do próximo toque. Sem
+   * ele, vale o último envio da caixa inteira (mais conservador, e derrubava o ritmo
+   * para 1 e-mail por gatilho, porque o vigia só grava a leitura a cada 30 minutos).
+   */
+  contatosDaEmpresaAlvo?: ReadonlySet<string>,
+): BloqueioDoVigia | undefined {
+  const lida = caixa?.ultimaLeituraEm ? Date.parse(caixa.ultimaLeituraEm) : NaN;
+  if (Number.isNaN(lida)) {
+    return {
+      tipo: "atrasado",
+      motivo:
+        "o vigia da caixa nunca registrou leitura: nada sai pela caixa sem ele ler as respostas antes (pnpm outbound:caixa status)",
+    };
+  }
+  const minutos = Math.floor((now.getTime() - lida) / 60_000);
+  if (minutos > VIGIA_ATRASADO_MIN) {
+    return {
+      tipo: "atrasado",
+      motivo: `o vigia da caixa não lê a caixa há ${minutos} minutos (limite ${VIGIA_ATRASADO_MIN}): nada sai antes de ele ler as respostas (o Mac dormiu? pnpm outbound:caixa status)`,
+    };
+  }
+  let ultimo = 0;
+  for (const s of sends) {
+    const ref = quando(s);
+    if (contatosDaEmpresaAlvo && !contatosDaEmpresaAlvo.has(s.contactId)) continue;
+    if (s.canal === "mailbox" && ocupaVaga(s) && ref) ultimo = Math.max(ultimo, Date.parse(ref));
+  }
+  if (ultimo > 0 && lida < ultimo + FOLGA_DO_VIGIA_MS) {
+    return {
+      tipo: "aguardando",
+      motivo: `o vigia ainda não leu a caixa ${FOLGA_DO_VIGIA_MS / 60_000} minutos depois do último envio (leitura às ${new Date(lida).toISOString()}, envio às ${new Date(ultimo).toISOString()}): o próximo fica para quando ele ler`,
+    };
+  }
+  return undefined;
+}
+
+/** Códigos de recusa de LOGIN (não dizem nada do toque): não contam para `MAX_RECUSAS_POR_TOQUE`. */
+const RESPOSTAS_DE_LOGIN = /^SMTP (?:454|530|534|535)\b/;
+
+/**
+ * Registro `failed` gravado por recusa do servidor (código "SMTP 5xx/4xx ..."), que
+ * não seja de login. Falha de conexão (nada chegou ao servidor) e a resolução
+ * manual de um "pending" não contam.
+ */
+export function recusaDoServidor(s: SendRecord): boolean {
+  return s.status === "failed" && /^SMTP [45]\d\d\b/.test(s.error ?? "") && !RESPOSTAS_DE_LOGIN.test(s.error ?? "");
+}
+
 /** Bloqueio que vale para o canal inteiro, na mesma ordem do motor. A automação armada é conferida na execução. */
 function bloqueioGlobal(input: EntradaDoPlano, teto: TetoDoDia, ritmo: RitmoAgora): string | undefined {
   const { state, now, utcOffset, window } = input;
   if (state.breakerTrippedAt) {
     return `circuit breaker global disparado em ${state.breakerTrippedAt} (${state.breakerReason ?? "sem motivo registrado"}). Religar exige outbound:arm reset-breaker --confirm`;
   }
+  const pausa = caixaPausada(state, now);
+  if (pausa) return pausa;
   const pendentes = input.sends.filter((s) => s.status === "pending");
   if (pendentes.length > 0) {
     const daCaixa = pendentes.filter((s) => s.canal === "mailbox").length;
@@ -495,6 +660,8 @@ function bloqueioGlobal(input: EntradaDoPlano, teto: TetoDoDia, ritmo: RitmoAgor
       .join(" e ");
     return `${pendentes.length} envio(s) "pending" de uma execução interrompida: ${como}. Nada sai até a resolução manual`;
   }
+  const foraDoTeto = foraDoHorarioLimite(now);
+  if (foraDoTeto) return foraDoTeto;
   const { date: hoje, minutesOfDay } = localParts(now, utcOffset);
   const feriado = feriadoNacional(hoje);
   if (feriado) return `feriado nacional: ${feriado} (envios só em dia útil)`;
@@ -549,8 +716,11 @@ export function planejarEnvioDeCartas(input: EntradaDoPlano): PlanoDeCartas {
 
   // Um contato, uma carta: com duas liberadas, segue só a que já começou; se nenhuma começou, nenhuma sai.
   const liberadas = input.letters.filter((l) => l.status === "aprovada" || l.status === "enviada");
+  // Base antiga descansa até 01/06/2027 (descanso.ts): nem carta aprovada nem follow-up saem para ela.
+  const descanso = separarContatosEmDescanso(liberadas, { enrollments: input.enrollments, sends: input.sends }, now);
+  pulados.push(...descanso.pulados);
   const porContato = new Map<string, Letter[]>();
-  for (const l of liberadas) {
+  for (const l of descanso.seguem) {
     if (l.simulada === true) {
       pulados.push({ letterId: l.id, contactId: l.contactId, motivo: "carta simulada (calibragem): nunca é enviada" });
       continue;
@@ -590,6 +760,16 @@ export function planejarEnvioDeCartas(input: EntradaDoPlano): PlanoDeCartas {
     if (toqueIndex === -1) continue; // sequência concluída (ou carta sem toques): nada a fazer
     const toque = letter.toques[toqueIndex] as LetterToque;
     let desde = letter.createdAt;
+    const recusas = envios.filter(
+      (s) => s.idempotencyKey === chaveDoToque(letter.id, toque.id) && recusaDoServidor(s),
+    ).length;
+    if (recusas >= MAX_RECUSAS_POR_TOQUE) {
+      pular(
+        `o servidor recusou este toque ${recusas} vezes: a carta saiu do plano (confira o endereço e o texto antes de liberar de novo)`,
+        toque.id,
+      );
+      continue;
+    }
 
     if (toqueIndex === 0) {
       if (!cartaEnviavel(letter)) {
@@ -827,6 +1007,8 @@ export interface DepsDoEnvio {
   esperar: (ms: number) => Promise<void>;
   /** Seção crítica: `runExclusive` na CLI. UM e-mail por seção; a espera entre e-mails fica FORA do lock. */
   exclusivo: <T>(fn: () => Promise<T>) => Promise<T>;
+  /** `OUTBOUND_CARTAS_ATIVO`, relido DENTRO do lock a cada e-mail (`travaDoEnvLocal` em produção). */
+  travaAtiva: () => boolean;
   novoId?: () => string;
   /** Aviso de progresso para a CLI (sem PII). */
   aoAvancar?: (linha: string) => void;
@@ -838,6 +1020,12 @@ export type MotivoDaParada =
   /** Não sobrou carta elegível. */
   | "sem-elegivel"
   | "desarmada"
+  /** `OUTBOUND_CARTAS_ATIVO` desligado no meio da execução. */
+  | "desligada"
+  /** O vigia da caixa não lê há mais de 45 minutos (ou nunca leu): nada sai. */
+  | "vigia-atrasado"
+  /** O vigia está vivo, mas ainda não leu a caixa depois do último envio: fica para o próximo gatilho. */
+  | "aguardando-vigia"
   /** Breaker, pending, dia, janela ou teto (o detalhe diz qual). */
   | "bloqueio"
   /** O próximo e-mail cairia fora da janela. */
@@ -868,21 +1056,136 @@ type Passo =
   | { tipo: "esperar"; ms: number }
   | { tipo: "parar"; motivo: MotivoDaParada; detalhe: string };
 
+/* ─── Desfecho de um envio pela caixa (reaproveitado pela resposta ao lead, resposta.ts) ─── */
+
+/** O erro do canal como `MailChannelError`. Qualquer outro erro é incerto: pode ter saído. */
+export function comoErroDoCanal(err: unknown): MailChannelError {
+  return err instanceof MailChannelError
+    ? err
+    : new MailChannelError(
+        "incerto",
+        "erro inesperado",
+        "Erro inesperado no envio. Não dá para saber se a mensagem saiu.",
+      );
+}
+
+export type DesfechoDoEnvio = { ok: true } | { ok: false; erro: MailChannelError };
+
+/**
+ * Outro registro, que não `proprio`, ocupa a mesma `idempotencyKey`? (I5) Acontece
+ * quando o lock expirou no meio de uma seção lenta e outro processo entrou: a
+ * gravação de quem perdeu o lock é recusada em vez de passar por cima.
+ */
+export function conflitoDeIdempotencia(sends: readonly SendRecord[], proprio: SendRecord): SendRecord | undefined {
+  return sends.find((s) => s.id !== proprio.id && s.idempotencyKey === proprio.idempotencyKey && ocupaVaga(s));
+}
+
+/** Motivo gravado no registro quando o desfecho foi recusado por conflito de idempotência. */
+export const ERRO_DE_CONFLITO = "conflito de idempotencia: outro registro ocupa este toque; conferir na pasta Enviados";
+
+/**
+ * Fecha um envio que já está gravado como "pending" (write-ahead): sucesso vira
+ * "sent" com o evento "sent"; recusa ou falha de conexão vira "failed" com o evento
+ * "failed" (nada saiu); erro "incerto" NÃO mexe em nada: o "pending" fica e bloqueia
+ * novos envios até a conferência na pasta Enviados (`pnpm outbound:cartas pendentes`).
+ *
+ * Gravação CONDICIONAL (I5): relê `sends` e grava SÓ este registro (`upsertSend`),
+ * nunca a coleção inteira a partir de uma foto antiga. Se outro registro já ocupa a
+ * mesma chave, o desfecho é recusado: este fica (ou volta a ficar) "pending", com o
+ * motivo, e bloqueia tudo até a conferência humana. Devolve o status final.
+ */
+export async function gravarDesfechoDoEnvio(
+  store: OutboundStore,
+  registro: SendRecord,
+  desfecho: DesfechoDoEnvio,
+  agora: Date,
+): Promise<"sent" | "failed" | "pending"> {
+  if (!desfecho.ok && desfecho.erro.tipo === "incerto") return "pending";
+  const atuais = await store.sends();
+  if (conflitoDeIdempotencia(atuais, registro)) {
+    registro.status = "pending";
+    registro.error = ERRO_DE_CONFLITO;
+    await store.upsertSend(registro);
+    return "pending";
+  }
+  const quando = agora.toISOString();
+  if (desfecho.ok) {
+    registro.status = "sent";
+    registro.sentAt = quando;
+  } else {
+    registro.status = "failed";
+    registro.error = desfecho.erro.codigo;
+  }
+  await store.upsertSend(registro);
+  await store.appendEvent({
+    sendId: registro.id,
+    campaignSlug: registro.campaignSlug,
+    type: desfecho.ok ? "sent" : "failed",
+    sourceKey: desfecho.ok ? `mailbox:${registro.id}` : `mailbox:${registro.id}:failed`,
+    occurredAt: quando,
+  });
+  return registro.status;
+}
+
+/**
+ * Reação à recusa do servidor (I3, a mesma da resposta ao lead): 5.1.x suprime o
+ * contato como `hard_bounce`; 5.4.5 e 4.x param a caixa até a meia-noite seguinte
+ * (`OutboundState.caixaPausadaAte`). Devolve a frase da consequência ("" se nada).
+ */
+export async function reagirARecusa(
+  store: OutboundStore,
+  erro: MailChannelError,
+  contactId: string,
+  agora: Date,
+  utcOffset: string,
+  origem: string,
+): Promise<string> {
+  const reacao = reacaoARecusa(erro, agora, utcOffset);
+  if (reacao.tipo === "suprimir") {
+    const contacts = await store.contacts();
+    const contato = contacts.find((c) => c.id === contactId);
+    if (contato) {
+      await store.suppress({ email: normalizeEmail(contato.email), reason: "hard_bounce", origin: origem });
+      if (contato.status !== "suppressed") {
+        contato.status = "suppressed";
+        await store.saveContacts(contacts);
+      }
+    }
+    return " O endereço não existe: contato suprimido (hard_bounce).";
+  }
+  if (reacao.tipo === "pausar") {
+    const state = await store.state();
+    await store.saveState({ ...state, caixaPausadaAte: reacao.ate, caixaPausadaMotivo: reacao.motivo });
+    return ` A caixa ficou parada até ${reacao.ate}: nada sai por ela antes disso.`;
+  }
+  return "";
+}
+
 /** UM e-mail, do plano ao registro final, dentro do lock. */
 async function enviarProximo(deps: DepsDoEnvio): Promise<Passo> {
   const { store } = deps;
   const now = deps.agora();
+  // I2: a trava é relida AQUI, a cada e-mail (desligar no .env.local vale para o próximo).
+  if (!deps.travaAtiva()) {
+    return {
+      tipo: "parar",
+      motivo: "desligada",
+      detalhe: "OUTBOUND_CARTAS_ATIVO foi desligado no .env.local: nada mais sai nesta execução",
+    };
+  }
   const state = await store.state();
   if (!state.armed) {
     return { tipo: "parar", motivo: "desarmada", detalhe: "automação desarmada (pnpm outbound:arm arm --confirm)" };
   }
-  const [letters, contacts, sends, suppressions, replies, inbox] = await Promise.all([
+  const [letters, contacts, sends, suppressions, replies, inbox, enrollments, caixa] = await Promise.all([
     store.letters(),
     store.contacts(),
     store.sends(),
     store.suppressions(),
     store.replies(),
     store.inbox(),
+    store.enrollments(),
+    store.caixaEstado(),
   ]);
   const plano = planejarEnvioDeCartas({
     letters,
@@ -891,6 +1194,7 @@ async function enviarProximo(deps: DepsDoEnvio): Promise<Passo> {
     suppressions,
     replies,
     inbox,
+    enrollments,
     state,
     now,
     utcOffset: deps.utcOffset,
@@ -903,7 +1207,19 @@ async function enviarProximo(deps: DepsDoEnvio): Promise<Passo> {
   const item = plano.itens[0];
   if (!item) return { tipo: "parar", motivo: "sem-elegivel", detalhe: "nenhuma carta elegível agora" };
 
+  // C3: o vigia tem de ter lido a caixa depois do último envio (vale para todo toque, t1 incluído).
+  const alvo = contacts.find((c) => c.id === item.contactId);
+  const vigia = bloqueioDoVigia(caixa[0], sends, now, alvo ? contatosDaMesmaEmpresa(alvo, contacts) : undefined);
+  if (vigia) {
+    return {
+      tipo: "parar",
+      motivo: vigia.tipo === "atrasado" ? "vigia-atrasado" : "aguardando-vigia",
+      detalhe: vigia.motivo,
+    };
+  }
+
   // Ritmo entre PROCESSOS: se outra execução enviou há menos de 90 s, esta espera a vez.
+  // (Com a folga do vigia de 2 minutos isto quase nunca dispara; fica como segunda trava.)
   let ultimo = 0;
   for (const s of sends) {
     const ref = quando(s);
@@ -954,8 +1270,17 @@ async function enviarProximo(deps: DepsDoEnvio): Promise<Passo> {
     messageId,
     letterId: letter.id,
   };
-  const comRegistro = [...sends, registro];
-  await store.saveSends(comRegistro);
+  // I5: gravação condicional. Relê `sends` logo antes de gravar e grava SÓ o registro novo.
+  const atuais = await store.sends();
+  if (conflitoDeIdempotencia(atuais, registro) || atuais.some((s) => s.status === "pending")) {
+    return {
+      tipo: "parar",
+      motivo: "bloqueio",
+      detalhe:
+        "outro processo gravou um envio enquanto este planejava (lock expirado?): nada foi gravado nem enviado; rode de novo",
+    };
+  }
+  await store.upsertSend(registro);
   const rotulo = `${item.toqueId} do lote ${letter.lote} (contato ${contact.id.slice(0, 8)})`;
   const refs = { contactId: contact.id, campaignSlug: slug };
 
@@ -963,14 +1288,7 @@ async function enviarProximo(deps: DepsDoEnvio): Promise<Passo> {
   try {
     await deps.canal.send(msg);
   } catch (err) {
-    const erro =
-      err instanceof MailChannelError
-        ? err
-        : new MailChannelError(
-            "incerto",
-            "erro inesperado",
-            "Erro inesperado no envio. Não dá para saber se a mensagem saiu.",
-          );
+    const erro = comoErroDoCanal(err);
     if (erro.tipo === "incerto") {
       // Não dá para saber se saiu: o "pending" fica e bloqueia novos envios (regra da casa).
       await logAgentActivity(store, {
@@ -981,40 +1299,34 @@ async function enviarProximo(deps: DepsDoEnvio): Promise<Passo> {
       });
       return { tipo: "parar", motivo: "incerto", detalhe: erro.message };
     }
-    registro.status = "failed";
-    registro.error = erro.codigo;
-    await store.saveSends(comRegistro);
-    await store.appendEvent({
-      sendId: registro.id,
-      campaignSlug: slug,
-      type: "failed",
-      sourceKey: `mailbox:${registro.id}:failed`,
-      occurredAt: deps.agora().toISOString(),
-    });
+    const status = await gravarDesfechoDoEnvio(store, registro, { ok: false, erro }, deps.agora());
+    if (status === "pending") return pararPorConflito(store, rotulo, refs);
+    const consequencia = await reagirARecusa(store, erro, contact.id, deps.agora(), deps.utcOffset, "cartas");
     await logAgentActivity(store, {
       actor: "mork",
       kind: "observacao",
-      summary: `Envio pela caixa própria falhou e a execução parou: ${rotulo}, ${erro.codigo}. Nada saiu.`,
+      summary: `Envio pela caixa própria falhou e a execução parou: ${rotulo}, ${erro.codigo}. Nada saiu.${consequencia}`,
       refs,
     });
-    return { tipo: "parar", motivo: erro.tipo === "auth" ? "erro-auth" : "erro-envio", detalhe: erro.message };
+    return {
+      tipo: "parar",
+      motivo: erro.tipo === "auth" ? "erro-auth" : "erro-envio",
+      detalhe: `${erro.message}${consequencia}`,
+    };
   }
 
   // 3. Sucesso: pending vira sent, a carta vira "enviada" no primeiro toque.
-  const sentAt = deps.agora().toISOString();
-  registro.status = "sent";
-  registro.sentAt = sentAt;
-  await store.saveSends(comRegistro);
-  await store.appendEvent({
-    sendId: registro.id,
-    campaignSlug: slug,
-    type: "sent",
-    sourceKey: `mailbox:${registro.id}`,
-    occurredAt: sentAt,
-  });
+  const status = await gravarDesfechoDoEnvio(store, registro, { ok: true }, deps.agora());
+  if (status === "pending") return pararPorConflito(store, rotulo, refs);
   // Toque enviado = carta "enviada" (no follow-up isto só conserta um estado que ficou para trás).
+  // Relida agora: a foto do começo da seção pode estar velha.
   if (letter.status !== "enviada") {
-    await store.saveLetters(letters.map((l) => (l.id === letter.id ? { ...l, status: "enviada" as const } : l)));
+    const atuaisCartas = await store.letters();
+    await store.saveLetters(
+      atuaisCartas.map((l) =>
+        l.id === letter.id && l.status !== "enviada" ? { ...l, status: "enviada" as const } : l,
+      ),
+    );
   }
   await logAgentActivity(store, {
     actor: "mork",
@@ -1026,6 +1338,25 @@ async function enviarProximo(deps: DepsDoEnvio): Promise<Passo> {
     tipo: "enviado",
     envio: { sendId: registro.id, letterId: letter.id, contactId: contact.id, toqueId: item.toqueId, messageId },
     restantes: Math.min(plano.elegiveis, plano.teto.disponivel, plano.ritmo.disponivel) - 1,
+  };
+}
+
+async function pararPorConflito(
+  store: OutboundStore,
+  rotulo: string,
+  refs: { contactId: string; campaignSlug: string },
+): Promise<Passo> {
+  await logAgentActivity(store, {
+    actor: "mork",
+    kind: "observacao",
+    summary: `Conflito de idempotência no envio pela caixa própria: ${rotulo}. Outro registro ocupa o mesmo toque; este ficou pending e bloqueia novos envios até a conferência na pasta Enviados.`,
+    refs,
+  });
+  return {
+    tipo: "parar",
+    motivo: "incerto",
+    detalhe:
+      "outro processo gravou o mesmo toque durante o envio (lock expirado?): o registro ficou pending; confira a pasta Enviados e resolva com pnpm outbound:cartas pendentes",
   };
 }
 
@@ -1045,6 +1376,9 @@ export async function executarEnvioDeCartas(deps: DepsDoEnvio): Promise<Resultad
     enviados,
     parada: { motivo, detalhe },
   });
+
+  // M6: configuração de horário fora do teto fixo (08:00 a 18:00 em São Paulo) é erro, antes de tudo.
+  conferirTetoDeHorario({ window: deps.window, janelas: deps.janelas ?? JANELAS_PADRAO, utcOffset: deps.utcOffset });
 
   // O login é conferido ANTES de qualquer gravação: senha errada não deixa rastro no store.
   try {

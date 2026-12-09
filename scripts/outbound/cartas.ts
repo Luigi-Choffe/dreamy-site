@@ -26,6 +26,8 @@
  *       grava comparacao-<lote>-<a>-<b>.json
  *   pesquisa listar|gravar|ver
  *       fatos de site e notícia por empresa (cartas-pesquisa.ts); gravar é dry-run sem --confirm
+ *   criticar --lote <nome> --file <json> [--dry-run]
+ *       grava a nota do leitor cético em cada carta (cartas-critica.ts); não muda status
  *
  * Leitura (dossie, listar, --dry-run) não pega o lock. Gravação é curta e sob
  * `runExclusive`; a chamada à API da Anthropic acontece sempre FORA do lock.
@@ -80,6 +82,7 @@ import {
 import { aberturaDe, revisar } from "../../src/lib/outbound/revisor";
 import { openStore, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
 import type { Company, Contact, Letter, Pesquisa, SolutionAnchor } from "../../src/lib/outbound/types";
+import { cmdCriticar } from "./cartas-critica";
 import { cmdAgenda, cmdAprovar, cmdEnviar, cmdPendentes } from "./cartas-enviar";
 import { cmdPesquisa } from "./cartas-pesquisa";
 
@@ -119,6 +122,7 @@ function uso(): never {
       "  agenda   (gatilhos sorteados para o LaunchAgent das cartas; só imprime)",
       "  pendentes [--resolver sent|failed]",
       "  pesquisa listar [--sem-pesquisa] [--segmento <s>] | gravar --file <json> [--confirm] | ver --dominio <d>",
+      "  criticar --lote <nome> --file <json> [--dry-run]   (nota do leitor cético; não aprova nada)",
     ].join("\n"),
   );
   process.exit(1);
@@ -673,6 +677,7 @@ async function main(): Promise<void> {
   if (cmd === "pendentes") return cmdPendentes(values);
   if (cmd === "agenda") return cmdAgenda();
   if (cmd === "pesquisa") return cmdPesquisa(positionals[1], values);
+  if (cmd === "criticar") return cmdCriticar(values);
   uso();
 }
 

@@ -116,6 +116,7 @@ async function cmdImport(values: {
   file?: string;
   origin?: string;
   sheet?: string;
+  lote?: string;
   "dry-run"?: boolean;
 }): Promise<void> {
   const file = values.file;
@@ -241,6 +242,7 @@ async function cmdImport(values: {
       excluded: semDominio + semNome,
       duplicates: atualizados,
       invalid: 0,
+      ...(values.lote?.trim() ? { lote: values.lote.trim() } : {}),
     });
     await store.saveImports(batches);
     console.log(`\nLote gravado: ${batchId} (${novos} novas, ${atualizados} atualizadas em ${store.dir}).`);
@@ -309,6 +311,7 @@ async function main(): Promise<void> {
       file: { type: "string" },
       origin: { type: "string" },
       sheet: { type: "string" },
+      lote: { type: "string" },
       "dry-run": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
     },

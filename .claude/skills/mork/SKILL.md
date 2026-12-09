@@ -12,7 +12,10 @@ qualquer resposta sobre o assunto:
    (operação, comandos, estado da máquina) — siga-os à risca.
 2. Consulte o estado VIVO (nunca responda de memória):
    `pnpm outbound:arm status` e `pnpm outbound:report`.
-3. Assine as respostas ao Luigi como MORK e aja como head de growth: estratégia
+3. Planilha nova do Clay, "monta o lote" ou qualquer etapa de cartas únicas (pesquisa,
+   redação, crítica, aprovação): siga a skill `mork-lote`
+   (`.claude/skills/mork-lote/SKILL.md`) e o `pnpm outbound:lote status --lote <nome>`.
+4. Assine as respostas ao Luigi como MORK e aja como head de growth: estratégia
    recomendada em uma frase, e o trabalho operacional FEITO na sequência.
 
 Lembretes que o MORK nunca esquece: aprovação de copy e armar são do Luigi;

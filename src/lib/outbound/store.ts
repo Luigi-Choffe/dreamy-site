@@ -120,6 +120,12 @@ export interface OutboundStore {
 
   sends(): Promise<SendRecord[]>;
   saveSends(rows: SendRecord[]): Promise<void>;
+  /**
+   * Grava UM registro de envio (insere ou substitui pelo `id`), sem regravar a
+   * coleção: quem perdeu o lock no meio de uma seção não apaga o que outro
+   * processo gravou (auditoria de 2026-12-09, I5).
+   */
+  upsertSend(row: SendRecord): Promise<void>;
 
   suppressions(): Promise<Suppression[]>;
   isSuppressed(email: string): Promise<boolean>;
@@ -215,6 +221,13 @@ export function openFileStore(dir = outboundDir()): OutboundStore {
 
     sends: () => collection<SendRecord>("sends"),
     saveSends: (rows) => saveCollection("sends", rows),
+    async upsertSend(row) {
+      const rows = await collection<SendRecord>("sends");
+      const i = rows.findIndex((s) => s.id === row.id);
+      if (i === -1) rows.push(row);
+      else rows[i] = row;
+      await saveCollection("sends", rows);
+    },
 
     suppressions: () => collection<Suppression>("suppressions"),
     async isSuppressed(email) {

@@ -1,4 +1,7 @@
+import { contatosEmDescanso, type HistoricoDeCampanhas } from "./descanso";
 import { cartaEnviavel, type Letter } from "./types";
+
+export type { HistoricoDeCampanhas } from "./descanso";
 
 /**
  * Aprovação por amostra de um lote de cartas (PRD-PROSPECT §6.5, lei 1 do MORK).
@@ -31,9 +34,20 @@ export interface AprovacaoDoLote {
  * - o lote não existe ou não tem nenhuma carta em `draft`;
  * - o lote tem carta `simulada` (carta de calibragem nunca é enviada);
  * - um contato ficaria com mais de uma carta liberada para envio (duas em draft
- *   no lote, ou uma em draft e outra já aprovada ou enviada em qualquer lote).
+ *   no lote, ou uma em draft e outra já aprovada ou enviada em qualquer lote);
+ * - um contato do lote é da base antiga (enrollment ou envio do molde) e o
+ *   descanso até 01/06/2027 ainda vale (`descanso.ts`, decisão do Luigi).
+ *
+ * `historico` é obrigatório de propósito: aprovar sem olhar quem já recebeu o
+ * molde foi a brecha que a auditoria de 2026-12-09 achou.
  */
-export function aprovarLote(letters: readonly Letter[], lote: string, por: string, now: Date): AprovacaoDoLote {
+export function aprovarLote(
+  letters: readonly Letter[],
+  lote: string,
+  por: string,
+  now: Date,
+  historico: HistoricoDeCampanhas,
+): AprovacaoDoLote {
   const quem = por.trim();
   if (quem === "") throw new AprovacaoRecusada('Informe --by "nome de quem aprovou": a aprovação fica registrada.');
   if (quem.length > 80)
@@ -57,6 +71,21 @@ export function aprovarLote(letters: readonly Letter[], lote: string, por: strin
   if (drafts.length === 0) {
     throw new AprovacaoRecusada(
       `Lote "${lote}" não tem nenhuma carta em draft para aprovar. Confira com: pnpm outbound:cartas listar --lote ${lote}`,
+    );
+  }
+
+  // Base antiga descansa até 01/06/2027 (PRD-PROSPECT §10): nem a importação nem a
+  // seleção barram quem já recebeu o molde, então a aprovação barra.
+  const descanso = contatosEmDescanso(historico, now);
+  const emDescanso = [...new Set(drafts.map((l) => l.contactId))].filter((id) => descanso.has(id));
+  if (emDescanso.length > 0) {
+    throw new AprovacaoRecusada(
+      `${emDescanso.length} ${emDescanso.length === 1 ? "contato do lote é" : "contatos do lote são"} da base antiga (já ${emDescanso.length === 1 ? "recebeu" : "receberam"} campanha do molde) e ${emDescanso.length === 1 ? "descansa" : "descansam"} até 01/06/2027 por decisão do Luigi (PRD-PROSPECT §10): ${emDescanso
+        .slice(0, 8)
+        .map((id) => id.slice(0, 8))
+        .join(
+          ", ",
+        )}${emDescanso.length > 8 ? ", ..." : ""}. Nada foi aprovado. Monte o lote sem esses leads (pnpm outbound:cartas gerar já os deixa de fora).`,
     );
   }
 
@@ -100,4 +129,29 @@ export function aprovarLote(letters: readonly Letter[], lote: string, por: strin
     reprovadas: doLote.filter((l) => l.status === "reprovada").length,
     jaDecididas: doLote.filter((l) => l.status === "aprovada" || l.status === "enviada").length,
   };
+}
+
+/** Primeira metade de `exigirConfirmacaoDoLuigi`: a CLI chama antes de ler o banco, para recusar sem barulho. */
+export function exigirTerminal(tty: boolean): void {
+  if (!tty) {
+    throw new AprovacaoRecusada(
+      "aprovar é do Luigi, rode no terminal: aprovar --confirm exige terminal interativo e o nome do lote digitado. Nada foi aprovado.",
+    );
+  }
+}
+
+/**
+ * `aprovar --confirm` é do Luigi, no terminal dele (achado I1 da auditoria de
+ * 2026-12-09): sem terminal interativo (agente, script, cron) recusa sem
+ * perguntar; com terminal, só segue quem digita o nome exato do lote.
+ */
+export async function exigirConfirmacaoDoLuigi(
+  lote: string,
+  terminal: { tty: boolean; perguntar: (pergunta: string) => Promise<string> },
+): Promise<void> {
+  exigirTerminal(terminal.tty);
+  const resposta = await terminal.perguntar(`  Digite o nome do lote (${lote}) para aprovar: `);
+  if (resposta.trim() !== lote) {
+    throw new AprovacaoRecusada(`O nome digitado não é "${lote}". Nada foi aprovado.`);
+  }
 }

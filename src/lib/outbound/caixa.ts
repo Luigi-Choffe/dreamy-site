@@ -1,19 +1,21 @@
 import { createHash } from "node:crypto";
 import { logger } from "../observability/logger";
 import {
-  citaIdProprioDesconhecido,
   classificar,
   enderecoDe,
   destinatariosComFalha,
   indexarEstado,
   inicioDaReleitura,
   lerRelatorio,
+  mascararContato,
+  pedeRecarga,
   planoDeLeitura,
   resumoCaixa,
   triar,
   type Classificacao,
   type IndiceDaCaixa,
   type Pasta,
+  type RelatorioDeEntrega,
   type ResumoCaixa,
   type TipoDeClassificacao,
 } from "./caixa-core";
@@ -39,6 +41,12 @@ import type { AgentActivity, CaixaCursor, CaixaEstado, Contact, InboxItem, SendR
 export const BATIMENTO_NO_STORE_MS = 30 * 60_000;
 /** Validade do estado (envios, contatos, supressões) em memória do vigia. */
 export const BASE_TTL_MS = 10 * 60_000;
+/**
+ * Mensagem que chegou depois de (carga do estado menos esta folga) pode ser
+ * resposta a envio que a memória não conhece: cobre relógio do servidor IMAP
+ * adiantado e o intervalo entre o SMTP aceitar e o envio ser gravado no store.
+ */
+export const FOLGA_DA_BASE_MS = 5 * 60_000;
 /** Texto gravado de uma mensagem, no máximo. */
 export const MAX_TEXTO_GRAVADO = 8000;
 const MAX_ASSUNTO_GRAVADO = 300;
@@ -176,8 +184,9 @@ export async function registrarNaCaixa(
       ...(c.letterId ? { letterId: c.letterId } : {}),
       sendId: c.sendId,
       recebidaEm: achado.recebidaEm,
-      assunto: cortar(achado.assunto, MAX_ASSUNTO_GRAVADO),
-      texto: c.tipo === "bounce" ? "" : cortar(c.texto, MAX_TEXTO_GRAVADO),
+      assunto: cortar(mascararContato(achado.assunto), MAX_ASSUNTO_GRAVADO),
+      // Citação e assinatura que ficam (resposta intercalada, ausência) trazem endereço e telefone: nunca vão para o documento.
+      texto: c.tipo === "bounce" ? "" : cortar(mascararContato(c.texto), MAX_TEXTO_GRAVADO),
       messageId: achado.messageId,
       tipo: c.tipo,
       revisar: c.revisar,
@@ -316,6 +325,14 @@ async function carregarBase(deps: DepsDaPassada, sessao: SessaoDaCaixa): Promise
   sessao.baseEm = deps.agora().getTime();
 }
 
+/** Falha ao recarregar o estado no meio da passada: não é defeito da mensagem, a passada inteira pára sem avançar o cursor. */
+class FalhaAoRecarregar extends Error {
+  constructor(readonly causa: unknown) {
+    super("falha ao recarregar o estado da caixa");
+    this.name = "FalhaAoRecarregar";
+  }
+}
+
 function chaveDeReserva(pasta: Pasta, uidValidity: string, uid: number): string {
   return `<sem-id-${chaveDaMensagem(`${pasta}:${uidValidity}:${uid}`)}@caixa.local>`;
 }
@@ -377,36 +394,53 @@ export async function passada(
         resultado.vistas += 1;
         try {
           const quando = new Date(lido.recebidaEm);
+          // A sonda só vai ao servidor uma vez por mensagem, mesmo que a decisão se repita com o estado recarregado.
+          let sondado: { relatorio: RelatorioDeEntrega | undefined } | null = null;
+          const decidir = async (indice: IndiceDaCaixa): Promise<"ler" | "ignorar"> => {
+            const triagem = triar(lido.cabecalhos, indice, pasta, quando);
+            if (triagem.acao !== "sondar") return triagem.acao;
+            if (!sondado) {
+              const partes = await cliente.sondarRelatorio(lido.uid);
+              sondado = { relatorio: partes ? lerRelatorio(partes) : undefined };
+            }
+            if (!sondado.relatorio) return "ignorar";
+            const sondada = classificar(
+              {
+                cabecalhos: lido.cabecalhos,
+                remetente: enderecoDe(lido.cabecalhos.from),
+                recebidaEm: lido.recebidaEm,
+                relatorio: sondado.relatorio,
+              },
+              indice,
+              { pasta, utcOffset: deps.utcOffset },
+            );
+            // Só com o vínculo provado pelos campos de máquina a mensagem pode ser baixada.
+            return sondada.tipo === "ignorar" ? "ignorar" : "ler";
+          };
+
           let indice = sessao.indice as IndiceDaCaixa;
-          let triagem = triar(lido.cabecalhos, indice, pasta, quando);
-          if (triagem.acao === "ignorar" && !baseRecarregada && citaIdProprioDesconhecido(lido.cabecalhos, indice)) {
-            // Cita um Message-ID do nosso domínio que a memória não conhece: envio feito depois da última carga.
-            await carregarBase(deps, sessao);
+          let decisao = await decidir(indice);
+          const chegada = quando.getTime();
+          const chegouDepoisDaBase = Number.isNaN(chegada) || chegada >= (sessao.baseEm ?? 0) - FOLGA_DA_BASE_MS;
+          if (
+            decisao === "ignorar" &&
+            !baseRecarregada &&
+            pedeRecarga(lido.cabecalhos, indice, pasta, chegouDepoisDaBase)
+          ) {
+            // Antes de o cursor passar por cima: o estado pode não conhecer um envio feito depois da última carga.
+            // Uma carga basta para a passada inteira: toda mensagem listada chegou antes dela.
+            try {
+              await carregarBase(deps, sessao);
+            } catch (err) {
+              throw new FalhaAoRecarregar(err);
+            }
             baseRecarregada = true;
             indice = sessao.indice as IndiceDaCaixa;
-            triagem = triar(lido.cabecalhos, indice, pasta, quando);
+            decisao = await decidir(indice);
           }
 
           let classificacao: Classificacao = { tipo: "ignorar" };
-          if (triagem.acao === "sondar") {
-            const partes = await cliente.sondarRelatorio(lido.uid);
-            const relatorio = partes ? lerRelatorio(partes) : undefined;
-            const sondada = relatorio
-              ? classificar(
-                  {
-                    cabecalhos: lido.cabecalhos,
-                    remetente: enderecoDe(lido.cabecalhos.from),
-                    recebidaEm: lido.recebidaEm,
-                    relatorio,
-                  },
-                  indice,
-                  { pasta, utcOffset: deps.utcOffset },
-                )
-              : classificacao;
-            // Só agora, com o vínculo provado pelos campos de máquina, a mensagem pode ser baixada.
-            if (sondada.tipo !== "ignorar") triagem = { acao: "ler" };
-          }
-          if (triagem.acao === "ler") {
+          if (decisao === "ler") {
             const fonte = await cliente.baixar(lido.uid);
             if (fonte) {
               const lida = await parsearMensagem(fonte, lido.recebidaEm);
@@ -432,7 +466,7 @@ export async function passada(
           }
           resultado.contagem[classificacao.tipo] += 1;
         } catch (err) {
-          if (err instanceof ErroDaCaixaImap) throw err;
+          if (err instanceof ErroDaCaixaImap || err instanceof FalhaAoRecarregar) throw err;
           // Uma mensagem com defeito não pára o vigia. No log vai só onde ela está, nunca o que ela diz.
           resultado.falhas += 1;
           falhas.push({ pasta, uid: lido.uid, em: deps.agora().toISOString() });
@@ -446,6 +480,8 @@ export async function passada(
       }
     }
   } catch (err) {
+    // Sem o estado não há como saber o que é nosso: nada desta passada é gravado e o cursor não anda.
+    if (err instanceof FalhaAoRecarregar) throw err.causa;
     if (!(err instanceof ErroDaCaixaImap)) throw err;
     erroDeConexao = err;
   }
@@ -463,7 +499,6 @@ export async function passada(
     ...(cursores.spam ? { spam: cursores.spam } : {}),
     ...(leuTudo ? { ultimaLeituraEm: agora.toISOString() } : {}),
   };
-  sessao.caixa = emMemoria;
   const batimentoVencido = agora.getTime() - (sessao.gravadoEm ?? 0) >= BATIMENTO_NO_STORE_MS;
   if (
     achados.length > 0 ||
@@ -472,6 +507,8 @@ export async function passada(
     batimentoVencido ||
     resultado.recomecos.length > 0
   ) {
+    // O cursor (em memória e no store) só anda depois que os efeitos foram gravados. Se o lock ou o
+    // banco falharem, `sessao.caixa` fica como estava e a próxima passada relê as mesmas mensagens.
     await deps.exclusivo(async () => {
       const registro = await registrarNaCaixa(deps.store, achados, agora);
       resultado.gravadas = registro.gravadas.length;
@@ -497,6 +534,9 @@ export async function passada(
     });
     // O que acabou de ser gravado (supressão, envio devolvido) muda o estado: a próxima passada recarrega.
     if (resultado.gravadas > 0) sessao.baseEm = 0;
+  } else {
+    // Nada a gravar: só mensagens sem relação, decididas com o estado em dia. O cursor anda em memória.
+    sessao.caixa = emMemoria;
   }
   if (erroDeConexao) throw erroDeConexao;
   return resultado;

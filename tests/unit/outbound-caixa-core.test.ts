@@ -14,7 +14,9 @@ import {
   inicioDaReleitura,
   lerDescadastro,
   lerRelatorio,
+  mascararContato,
   motivoDaParada,
+  pedeRecarga,
   parsearCabecalhos,
   partesDoRelatorio,
   planoDeLeitura,
@@ -576,5 +578,44 @@ describe("cursor e reconexão", () => {
       5, 15, 30, 60, 120, 300, 300, 300,
     ]);
     expect(esperaDeReconexao(0, true)).toBe(900_000);
+  });
+});
+
+describe("auditoria: recarga antes de ignorar e máscara de contato", () => {
+  it("pedeRecarga: chegou depois da carga, relatório de entrega ou domínio de contato; própria caixa e spam comum não", () => {
+    const pessoal: Cabecalhos = { from: "Fulana <fulana@familia-fixture.example.net>" };
+    expect(pedeRecarga(pessoal, indice, "entrada", false)).toBe(false);
+    expect(pedeRecarga(pessoal, indice, "entrada", true)).toBe(true);
+    expect(pedeRecarga(pessoal, indice, "spam", true)).toBe(false);
+    expect(pedeRecarga({ from: "outra.pessoa@armazens-sol.example.org" }, indice, "entrada", false)).toBe(true);
+    expect(pedeRecarga({ from: "MAILER-DAEMON@mx.relay.example.net" }, indice, "spam", false)).toBe(true);
+    expect(pedeRecarga({ from: PROPRIO }, indice, "entrada", true)).toBe(false);
+  });
+
+  it("mascararContato: e-mail e telefone viram marcador; datas, valores e anos ficam", () => {
+    expect(mascararContato("Em seg., Dono <dono@remetente.example.com> escreveu:")).toBe(
+      "Em seg., Dono <[e-mail]> escreveu:",
+    );
+    expect(mascararContato("mailto:x.y@z.example.com")).toBe("[e-mail]");
+    for (const tel of [
+      "+55 11 98765-4321",
+      "(11) 3456-7890",
+      "11987654321",
+      "98765-4321",
+      "+5511987654321",
+      "555-123-4567",
+    ]) {
+      expect(mascararContato(`ligue ${tel} hoje`), tel).toBe("ligue [telefone] hoje");
+    }
+    for (const fica of [
+      "2026-12-08",
+      "05/01/2027",
+      "R$ 10.000.000",
+      "2025-2026",
+      "CNPJ 12.345.678/0001-90",
+      "às 15h30",
+    ]) {
+      expect(mascararContato(fica), fica).toBe(fica);
+    }
   });
 });

@@ -566,6 +566,15 @@ Accepted. Ordem do Luigi de 2026-12-08. Em 2026-12-08 as credenciais já estavam
 
 ---
 
+Complemento (2026-12-09, após auditoria de segurança):
+- Toda seção de envio, dentro do lock e logo antes do SMTP, relê: automação armada e breaker, a trava `OUTBOUND_CARTAS_ATIVO` direto do `.env.local`, supressão, descadastro na `inbox`, `pending` e pausa da caixa.
+- Vigia em dia: nada sai se o vigia da caixa não leu nos últimos 45 minutos; e, para a empresa do próximo destinatário, se ele não leu a caixa depois do último envio a essa empresa mais 2 minutos.
+- Recusa do servidor: 5.1.x vira supressão `hard_bounce`; 5.4.5 e 4.x pausam a caixa até a meia-noite seguinte; no máximo 2 recusas por toque.
+- Gravação condicional: `pending` e desfecho gravam só o registro (`upsertSend`) e recusam se outro registro ocupa a mesma chave.
+- Base antiga em descanso até 01/06/2027 (`descanso.ts`): aprovação e plano recusam quem recebeu campanha antiga. Carta `simulada` nunca perde a marca.
+- Teto fixo de horário 08:00 a 18:00 de São Paulo, independente de configuração; a rampa recomeça da semana 1 depois de 14 dias sem envio.
+- `aprovar --confirm` e `enviar --confirm` exigem terminal interativo com confirmação digitada; só o agendamento usa `--yes`, e o log dele não tem nome nem empresa.
+
 # ADR-029
 
 Decision:
@@ -598,3 +607,6 @@ Date:
 
 Status:
 Proposed. Construído e testado sem nenhuma conexão real (mensagens de fixture inventadas e cliente IMAP falso); o vigia ainda não foi ligado. A exceção do degrau 4 (sonda de relatório de entrega) e o tempo de 30 minutos entre batimentos no banco pedem o "de acordo" do Luigi. Complementa o ADR-028 e preserva o ADR-020 e a lei 3 do MORK.
+
+Complemento (2026-12-09, após auditoria de segurança):
+O cursor da caixa só avança depois que os efeitos da mensagem foram gravados; falhou a gravação, a próxima passada relê (dedupe por Message-ID). Antes de ignorar uma mensagem, o vigia recarrega o estado uma vez quando ela chegou depois da última carga (com folga de 5 minutos), é relatório de entrega, cita Message-ID nosso desconhecido ou vem do domínio de um contato; se a recarga falhar, o cursor não passa por cima. Texto e assunto gravados na `inbox` têm e-mail e telefone mascarados.

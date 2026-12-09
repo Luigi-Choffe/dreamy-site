@@ -38,6 +38,24 @@ export interface ImportBatch {
   excluded: number;
   duplicates: number;
   invalid: number;
+  /**
+   * Nome do lote da linha de montagem (`pnpm outbound:lote novo --nome x`). Une
+   * esta importação às cartas do mesmo nome (`Letter.lote`). Ausente nas antigas.
+   */
+  lote?: string;
+  /** Marcas da linha de montagem; só na importação de PESSOAS do lote. */
+  loteMeta?: LoteMeta;
+}
+
+/** Estado que a linha de montagem guarda no lote (aditivo; o motor de envio nunca lê). */
+export interface LoteMeta {
+  /** O agente de pesquisa terminou: empresa sem fato verificável segue sem pesquisa. */
+  pesquisaEncerradaEm?: string;
+  /**
+   * Cartas reprovadas que voltaram ao redator UMA vez: contactId -> `createdAt` da
+   * carta reprovada que foi para a fila. Carta nova reprovada de novo vai para o Luigi.
+   */
+  reescritas?: Record<string, string>;
 }
 
 export type SolutionAnchor = "nova-receita" | "sistema" | "agente-ia";
@@ -218,6 +236,8 @@ export interface Reply {
   notes?: string;
   receivedAt: string;
   recordedAt: string;
+  /** Resposta lida pelo vigia da caixa que originou este registro (InboxItem.id): reclassificar atualiza o mesmo. */
+  inboxId?: string;
 }
 
 /** Estado operacional global (`.outbound/config.json`). */
@@ -232,6 +252,13 @@ export interface OutboundState {
   breakerReason?: string;
   /** Override manual do cap diário (senão vale a rampa). */
   dailyCapOverride?: number;
+  /**
+   * Canal da caixa própria parado até este instante (ISO): o servidor recusou por
+   * limite diário (5.4.5) ou por enquanto (4.x.x). Nenhum e-mail sai pela caixa
+   * antes disso, carta ou resposta ao lead. Some sozinho no dia seguinte.
+   */
+  caixaPausadaAte?: string;
+  caixaPausadaMotivo?: string;
 }
 
 /** Item do plano do dia (saída de `outbound:plan`, entrada de `outbound:send`). */
@@ -541,6 +568,38 @@ export interface Letter {
   /** Aprovação por amostra do lote (lei 1 do MORK): quando e quem deu o "aprovo". */
   aprovadaEm?: string;
   aprovadaPor?: string;
+  /**
+   * Nota do leitor cético (subagente `critico`, PRD-PROSPECT §13.4). Não muda o
+   * `status`: o crítico não aprova nem reprova, só dá nota e sugere reescrita.
+   */
+  critica?: LetterCritica;
+}
+
+/** Rubrica fixa do leitor cético: cada item de 0 a 10, maior é melhor. */
+export const RUBRICA_CRITICA = {
+  gente: "parece escrito por gente",
+  especifico: "específico para esta pessoa",
+  fato: "fato confere com o dossiê",
+  pedido: "pedido fácil de responder",
+  apagaria: "nada que a faria apagar (10 = nada)",
+} as const;
+
+export type ItemDaRubrica = keyof typeof RUBRICA_CRITICA;
+
+export interface LetterCritica {
+  /** Média da rubrica, calculada pelo código (0 a 10, uma casa). */
+  nota: number;
+  rubrica: Record<ItemDaRubrica, number>;
+  /** O que faria a pessoa apagar o e-mail, em uma frase (vazio se nada). */
+  apagaria?: string;
+  comentario?: string;
+  /** Só quando a nota é menor que 7: toques reescritos pelo crítico (sugestão, não substitui a carta). */
+  reescrita?: Array<Pick<LetterToque, "id" | "assunto" | "corpo">>;
+  /** Hash do texto criticado: a carta mudou, a crítica deixa de valer. */
+  textoHash: string;
+  /** Quem criticou ("critico"). */
+  por: string;
+  em: string;
 }
 
 /**
@@ -567,6 +626,16 @@ export interface InboxRascunho {
   criadoEm: string;
   /** "tay", "mork" ou o e-mail da sessão do console. */
   por: string;
+}
+
+/** Desfecho da resposta ao lead (InboxItem.tratamento). */
+export interface InboxTratamento {
+  como: "enviada" | "gmail" | "nada";
+  em: string;
+  /** "tay", "mork" ou o e-mail da sessão do console. */
+  por: string;
+  /** "enviada": o registro de envio da resposta (canal "mailbox", stepId "resposta"). */
+  sendId?: string;
 }
 
 /**
@@ -597,7 +666,18 @@ export interface InboxItem {
   revisar: boolean;
   /** Vazia até alguém classificar: quem decide interesse é o agente TAY em sessão ou o Luigi, nunca o vigia. */
   classificacao?: ReplyClass;
+  /** Quem marcou a classe ("tay", "mork" ou o e-mail da sessão) e quando. */
+  classificadaPor?: string;
+  classificadaEm?: string;
   rascunho?: InboxRascunho;
+  /**
+   * Como a resposta ao lead foi resolvida (PRD-PROSPECT §6.6). Ausente = ainda
+   * esperando alguém. "enviada": saiu pela caixa na mesma conversa (`sendId`).
+   * "gmail": o Luigi respondeu direto no Gmail. "nada": não há o que responder.
+   */
+  tratamento?: InboxTratamento;
+  /** "not_now": dia (YYYY-MM-DD) combinado para retomar o contato. */
+  retomarEm?: string;
   /** "ausencia": data de volta (YYYY-MM-DD) quando o texto diz. */
   voltaEm?: string;
   /** "bounce": definitivo (5.x.x) suprime e pára a sequência; temporário (4.x.x) só fica registrado. */

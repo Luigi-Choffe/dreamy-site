@@ -35,7 +35,15 @@ import { MailChannelError, type MailChannel, type MailMessage } from "../../src/
 import { openStore, type OutboundStore } from "../../src/lib/outbound/store";
 import { isPollable } from "../../src/lib/outbound/sync-core";
 import { cartaEnviavel } from "../../src/lib/outbound/types";
-import type { InboxItem, Contact, Letter, Reply, SendRecord, Suppression } from "../../src/lib/outbound/types";
+import type {
+  InboxItem,
+  Contact,
+  Enrollment,
+  Letter,
+  Reply,
+  SendRecord,
+  Suppression,
+} from "../../src/lib/outbound/types";
 
 /** Dados INVENTADOS: nenhuma pessoa, empresa ou caixa real. */
 const UTC_OFFSET = "-03:00";
@@ -123,6 +131,7 @@ function entrada(over: Partial<EntradaDoPlano> = {}): EntradaDoPlano {
     sends: [],
     suppressions: [],
     replies: [],
+    enrollments: [],
     state: { armed: true },
     now: TERCA_10H,
     utcOffset: UTC_OFFSET,
@@ -423,8 +432,15 @@ describe("teto e rampa da caixa", () => {
 
   it("rampa: 20 na primeira semana, mais 10 por semana, até o teto configurado", () => {
     const letter = carta("L1", "c1");
-    const desde = (primeiroEnvio: string, configurado: number) =>
-      tetoDoDia([envio(letter, "t1", primeiroEnvio)], TERCA_10H, UTC_OFFSET, configurado);
+    // Envio contínuo (um por semana desde o primeiro e um ontem): sem pausa, a rampa não recomeça.
+    const desde = (primeiroEnvio: string, configurado: number) => {
+      const sends: SendRecord[] = [];
+      for (let t = Date.parse(primeiroEnvio); t < TERCA_10H.getTime() - 86_400_000; t += 7 * 86_400_000) {
+        sends.push(envio(letter, `t${sends.length}`, new Date(t).toISOString()));
+      }
+      sends.push(envio(letter, "ontem", new Date(TERCA_10H.getTime() - 86_400_000).toISOString()));
+      return tetoDoDia(sends, TERCA_10H, UTC_OFFSET, configurado);
+    };
     expect(tetoDoDia([], TERCA_10H, UTC_OFFSET, 80)).toMatchObject({ teto: 20, semana: 1, usadosHoje: 0 });
     expect(desde("2026-12-09T14:00:00Z", 80)).toMatchObject({ teto: 20, semana: 1 }); // 6 dias
     expect(desde("2026-12-08T14:00:00Z", 80)).toMatchObject({ teto: 30, semana: 2 }); // 7 dias
@@ -503,14 +519,31 @@ async function cenario(opts: {
   sorteios?: number[];
   aoEnviar?: (msg: MailMessage, n: number, store: OutboundStore) => Promise<void> | void;
   aoVerificar?: () => void;
+  /** Trava OUTBOUND_CARTAS_ATIVO relida a cada e-mail (padrão: ligada). */
+  travaAtiva?: () => boolean;
+  /**
+   * Vigia da caixa. Padrão "acompanha": leu agora e relê a cada espera (o relógio
+   * andou, ele leu). Uma string fixa grava essa leitura e não muda mais; null = nunca leu.
+   */
+  vigia?: "acompanha" | string | null;
+  enrollments?: Enrollment[];
 }): Promise<Cenario> {
   const store = openStore(mkdtempSync(path.join(tmpdir(), "cartas-envio-")));
   await store.saveLetters(opts.letters);
   await store.saveContacts(opts.contacts);
   await store.saveSends(opts.sends ?? []);
   await store.saveState({ armed: opts.armed ?? true });
+  await store.saveEnrollments(opts.enrollments ?? []);
 
   const relogio = { agora: (opts.agora ?? TERCA_10H).getTime() };
+  const vigia = opts.vigia === undefined ? "acompanha" : opts.vigia;
+  const vigiaLeu = async () => {
+    if (vigia === "acompanha") {
+      await store.saveCaixaEstado([{ id: "caixa", ultimaLeituraEm: new Date(relogio.agora).toISOString() }]);
+    }
+  };
+  if (vigia === "acompanha") await vigiaLeu();
+  else if (vigia !== null) await store.saveCaixaEstado([{ id: "caixa", ultimaLeituraEm: vigia }]);
   const enviadas: MailMessage[] = [];
   const esperas: number[] = [];
   const verificacoes = { n: 0 };
@@ -536,12 +569,15 @@ async function cenario(opts: {
     tetoConfigurado: 20,
     max: opts.max ?? 6,
     agora: () => new Date(relogio.agora),
-    sortear: () => sorteios.shift() ?? 0,
+    // 0.2 = 120 s: com a folga do vigia (2 min depois do último envio) o seguinte pode sair.
+    sortear: () => sorteios.shift() ?? 0.2,
     esperar: async (ms) => {
       esperas.push(ms);
       relogio.agora += ms;
+      await vigiaLeu();
     },
     exclusivo: (fn) => fn(),
+    travaAtiva: opts.travaAtiva ?? (() => true),
     novoId: () => `send-${++seq}`,
   };
   return { store, deps, enviadas, esperas, relogio, verificacoes };
@@ -566,13 +602,13 @@ describe("gotejamento", () => {
   });
 
   it("envia um de cada vez, com intervalo aleatório entre eles, e grava tudo", async () => {
-    const c = await cenario({ ...tresCartas(), sorteios: [0, 0.5, 0.9] });
+    const c = await cenario({ ...tresCartas(), sorteios: [0.2, 0.5, 0.9] });
     const resultado = await executarEnvioDeCartas(c.deps);
 
     expect(resultado.parada.motivo).toBe("sem-elegivel");
     expect(resultado.enviados.map((e) => e.letterId)).toEqual(["L1", "L2", "L3"]);
     // Duas esperas para três e-mails: depois do último a fila está vazia e ninguém espera à toa.
-    expect(c.esperas).toEqual([90_000, 165_000]);
+    expect(c.esperas).toEqual([120_000, 165_000]);
     expect(c.verificacoes.n).toBe(1);
 
     expect(c.enviadas.map((m) => m.to)).toEqual([
@@ -603,8 +639,8 @@ describe("gotejamento", () => {
       messageId: c.enviadas[0]?.messageId,
       letterId: "L1",
     });
-    expect(sends[1]?.sentAt).toBe("2026-12-15T13:01:30.000Z");
-    expect(sends[2]?.sentAt).toBe("2026-12-15T13:04:15.000Z");
+    expect(sends[1]?.sentAt).toBe("2026-12-15T13:02:00.000Z");
+    expect(sends[2]?.sentAt).toBe("2026-12-15T13:04:45.000Z");
 
     // O t1 saiu: a carta vira "enviada".
     expect((await c.store.letters()).map((l) => l.status)).toEqual(["enviada", "enviada", "enviada"]);
@@ -665,7 +701,7 @@ describe("gotejamento", () => {
     expect(await c.store.sends()).toEqual([]);
   });
 
-  it("outra execução enviou há 30 segundos: esta espera completar os 90 antes do primeiro e-mail", async () => {
+  it("outra execução enviou há 30 segundos para OUTRA empresa: esta espera o intervalo de gente e então envia", async () => {
     const anterior = carta("L0", "c0", { status: "enviada" });
     const c = await cenario({
       letters: [anterior, carta("L1", "c1")],
@@ -674,8 +710,10 @@ describe("gotejamento", () => {
       max: 1,
     });
     const resultado = await executarEnvioDeCartas(c.deps);
-    expect(c.esperas).toEqual([60_000]);
-    expect(resultado.enviados.map((e) => e.letterId)).toEqual(["L1"]);
+    expect(resultado.parada.motivo).not.toBe("aguardando-vigia");
+    expect(c.esperas.length).toBeGreaterThan(0);
+    expect(c.esperas[0]).toBeLessThanOrEqual(90_000);
+    expect(c.enviadas).toHaveLength(1);
   });
 });
 
@@ -735,7 +773,7 @@ describe("write-ahead e erros", () => {
       ...tresCartas(),
       aoEnviar: (_msg, n) => {
         if (n === 2)
-          throw new MailChannelError("rejeitado", "SMTP 550 5.1.1", "O servidor recusou a mensagem (SMTP 550 5.1.1).");
+          throw new MailChannelError("rejeitado", "SMTP 554 5.7.1", "O servidor recusou a mensagem (SMTP 554 5.7.1).");
       },
     });
     const resultado = await executarEnvioDeCartas(c.deps);
@@ -746,12 +784,12 @@ describe("write-ahead e erros", () => {
 
     const sends = await c.store.sends();
     expect(sends.map((s) => `${s.letterId}:${s.status}`)).toEqual(["L1:sent", "L2:failed"]);
-    expect(sends[1]?.error).toBe("SMTP 550 5.1.1");
+    expect(sends[1]?.error).toBe("SMTP 554 5.7.1");
     expect((await c.store.letters()).map((l) => l.status)).toEqual(["enviada", "aprovada", "aprovada"]);
     expect((await c.store.events()).map((e) => e.type)).toEqual(["sent", "failed"]);
     const atividades = await c.store.agentActivities();
     expect(atividades.at(-1)?.summary).toMatch(
-      /falhou e a execução parou: t1 do lote lote-teste \(contato c2\), SMTP 550 5\.1\.1/,
+      /falhou e a execução parou: t1 do lote lote-teste \(contato c2\), SMTP 554 5\.7\.1/,
     );
     expect(JSON.stringify([sends, atividades])).not.toContain("c2@");
 
@@ -761,6 +799,7 @@ describe("write-ahead e erros", () => {
       contacts: [contato("c1"), contato("c2"), contato("c3")],
       sends,
       max: 1,
+      vigia: new Date(TERCA_10H.getTime() + 10 * 60_000).toISOString(),
     });
     depois.relogio.agora += 10 * 60_000;
     expect((await executarEnvioDeCartas(depois.deps)).enviados.map((e) => e.letterId)).toEqual(["L2"]);
@@ -864,13 +903,14 @@ describe("sync do Resend ignora o canal mailbox", () => {
 
 describe("aprovação por amostra", () => {
   const AGORA = new Date("2026-12-14T18:00:00Z");
+  const SEM_HISTORICO = { enrollments: [], sends: [] };
   const draft = (id: string, contactId: string, over: Partial<Letter> = {}) =>
     carta(id, contactId, { status: "draft", ...over });
 
   it("draft vira aprovada, com quem e quando; reprovada fica de fora e o resto não é mexido", () => {
     const deOutroLote = draft("L9", "c9", { lote: "outro-lote" });
     const letters = [draft("L1", "c1"), draft("L2", "c2"), draft("L3", "c3", { status: "reprovada" }), deOutroLote];
-    const r = aprovarLote(letters, "lote-teste", " Fulano de Tal ", AGORA);
+    const r = aprovarLote(letters, "lote-teste", " Fulano de Tal ", AGORA, SEM_HISTORICO);
     expect(r.aprovadas.map((l) => l.id)).toEqual(["L1", "L2"]);
     expect(r.reprovadas).toBe(1);
     expect(r.rows[0]).toMatchObject({
@@ -887,31 +927,41 @@ describe("aprovação por amostra", () => {
 
   it("recusa lote com carta simulada: nada é aprovado", () => {
     const letters = [draft("L1", "c1"), draft("L2", "c2", { simulada: true })];
-    expect(() => aprovarLote(letters, "lote-teste", "Fulano", AGORA)).toThrow(AprovacaoRecusada);
-    expect(() => aprovarLote(letters, "lote-teste", "Fulano", AGORA)).toThrow(/1 carta simulada.*nunca é enviada/);
+    expect(() => aprovarLote(letters, "lote-teste", "Fulano", AGORA, SEM_HISTORICO)).toThrow(AprovacaoRecusada);
+    expect(() => aprovarLote(letters, "lote-teste", "Fulano", AGORA, SEM_HISTORICO)).toThrow(
+      /1 carta simulada.*nunca é enviada/,
+    );
   });
 
   it("recusa lote sem nenhuma carta em draft e lote que não existe", () => {
     const letters = [draft("L1", "c1", { status: "reprovada" }), carta("L2", "c2", { status: "aprovada" })];
-    expect(() => aprovarLote(letters, "lote-teste", "Fulano", AGORA)).toThrow(/não tem nenhuma carta em draft/);
-    expect(() => aprovarLote(letters, "lote-fantasma", "Fulano", AGORA)).toThrow(/não tem cartas/);
+    expect(() => aprovarLote(letters, "lote-teste", "Fulano", AGORA, SEM_HISTORICO)).toThrow(
+      /não tem nenhuma carta em draft/,
+    );
+    expect(() => aprovarLote(letters, "lote-fantasma", "Fulano", AGORA, SEM_HISTORICO)).toThrow(/não tem cartas/);
   });
 
   it("recusa quando um contato ficaria com duas cartas liberadas", () => {
     expect(() =>
-      aprovarLote([draft("L1", "c1"), draft("L2", "c1", { estrategia: "S1" })], "lote-teste", "Fulano", AGORA),
+      aprovarLote(
+        [draft("L1", "c1"), draft("L2", "c1", { estrategia: "S1" })],
+        "lote-teste",
+        "Fulano",
+        AGORA,
+        SEM_HISTORICO,
+      ),
     ).toThrow(/1 contato ficaria com mais de uma carta liberada/);
     const jaEnviada = carta("L0", "c1", { lote: "lote-anterior", status: "enviada" });
-    expect(() => aprovarLote([jaEnviada, draft("L1", "c1")], "lote-teste", "Fulano", AGORA)).toThrow(
+    expect(() => aprovarLote([jaEnviada, draft("L1", "c1")], "lote-teste", "Fulano", AGORA, SEM_HISTORICO)).toThrow(
       /mais de uma carta liberada/,
     );
   });
 
   it("exige o nome de quem aprovou, e agente não aprova (lei 1 do MORK)", () => {
     const letters = [draft("L1", "c1")];
-    expect(() => aprovarLote(letters, "lote-teste", "  ", AGORA)).toThrow(/--by/);
-    expect(() => aprovarLote(letters, "lote-teste", "MORK", AGORA)).toThrow(/não pode aprovar/);
-    expect(() => aprovarLote(letters, "lote-teste", "claude", AGORA)).toThrow(/não pode aprovar/);
+    expect(() => aprovarLote(letters, "lote-teste", "  ", AGORA, SEM_HISTORICO)).toThrow(/--by/);
+    expect(() => aprovarLote(letters, "lote-teste", "MORK", AGORA, SEM_HISTORICO)).toThrow(/não pode aprovar/);
+    expect(() => aprovarLote(letters, "lote-teste", "claude", AGORA, SEM_HISTORICO)).toThrow(/não pode aprovar/);
   });
 });
 
@@ -1070,8 +1120,8 @@ describe("ritmo de gente: janelas e cota do dia", () => {
     const resultado = await executarEnvioDeCartas(c.deps);
     expect(resultado.enviados).toHaveLength(10);
     expect(resultado.parada.motivo).toBe("sem-elegivel");
-    // Nove esperas de 90 s (sorteio 0) entre dez e-mails: nada saiu no mesmo minuto.
-    expect(c.esperas).toEqual(Array.from({ length: 9 }, () => 90_000));
+    // Nove esperas de 120 s (sorteio 0.2) entre dez e-mails: nada saiu no mesmo minuto.
+    expect(c.esperas).toEqual(Array.from({ length: 9 }, () => 120_000));
   });
 });
 

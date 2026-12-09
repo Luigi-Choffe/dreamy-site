@@ -41,6 +41,15 @@ batendo com as empresas de contato único). Ler antes de qualquer lista nova.
 
 ## 1. Base nova do Clay (novo ICP ou reforço)
 
+**Carta única (desde 2026-12-09): use a linha de montagem.** Planilha nova vira lote com
+`pnpm outbound:lote novo --file <planilha> --nome <lote> --dry-run|--confirm`; entre as
+etapas, `pnpm outbound:lote status --lote <lote>` diz o próximo comando exato e
+`pnpm outbound:lote fila --lote <lote> --etapa pesquisa|redacao|critica` gera o pacote de
+cada agente (THAO, NIX por segmento, MIRA a leitora cética; nota gravada com
+`pnpm outbound:cartas criticar`). Roteiro completo, prompts e limites: skill
+`.claude/skills/mork-lote/SKILL.md`. O passo a passo manual abaixo continua valendo para
+base de molde e para conferir uma etapa à mão.
+
 O Clay exporta EMPRESAS e PESSOAS (abas ou arquivos separados). Planilhas vão
 para `docs/CONTATOS/` (gitignored — PII nunca no git).
 
@@ -300,7 +309,8 @@ como tendência; número ruim se reporta igual número bom.
 | Agenda (futuro da operação, dia a dia) | src/lib/outbound/agenda-core.ts (forecast puro do computePlan + merge de tarefas/reuniões) · página /interno/outbound/agenda · Stat Amanhã na cadência na visão geral                                                                                                                                                                      |
 | Cartas únicas e caixa própria          | `src/lib/outbound/mailbox.ts` (canal SMTP, mensagem, erros), `cartas-envio.ts` (plano e gotejamento), `cartas-aprovacao.ts`, `mailbox-setup.ts` · CLIs `scripts/outbound/cartas.ts` + `cartas-enviar.ts` (aprovar, enviar, pendentes) e `scripts/outbound/mailbox.ts` (setup, test, status) · ADR-027 e ADR-028                            |
 | Vigia da caixa (IMAP, só leitura)      | `src/lib/outbound/caixa-core.ts` (triagem, classificação, `sequenciaParada`, `resumoCaixa`; puro), `caixa-imap.ts` (único arquivo que fala IMAP), `caixa.ts` (efeitos e passada), `caixa-vigia.ts` (laço, aviso do Mac) · CLI `scripts/outbound/caixa.ts` · `scripts/outbound/install-caixa-mac.sh` · coleções `inbox` e `caixa` · ADR-029 |
-| Time de agentes (subagentes do MORK)   | `.claude/agents/` (slugs internos estáveis): NIX=verbo (copy), THAO=garimpo (leads/ICP), TAY=trato (respostas/CRM), ZED=forja (plataforma) — nomes públicos curtos desde 2026-09-02; 5ª vaga MIRA reservada; demitir só com permissão do Luigi                                                                                             |
+| Time de agentes (subagentes do MORK)   | `.claude/agents/` (slugs internos estáveis): NIX=verbo (copy), THAO=garimpo (leads/ICP), TAY=trato (respostas/CRM), ZED=forja (plataforma) — nomes públicos curtos desde 2026-09-02; 5ª vaga MIRA ocupada em 2026-12-09 pela leitora cética (`critico`, rubrica de 0 a 10, não aprova nada); demitir só com permissão do Luigi             |
+| Linha de montagem do lote              | `src/lib/outbound/lote-core.ts` (etapa por lead, próximo passo, pacotes; puro) e `critica.ts` (rubrica do leitor cético) · CLIs `scripts/outbound/lote.ts` (`outbound:lote`) e `cartas-critica.ts` (`outbound:cartas criticar`) · skill `.claude/skills/mork-lote/SKILL.md` · lote = `ImportBatch.lote` + `Letter.lote`                    |
 | Spec e decisões                        | `docs/PRD-EMAIL-OUTBOUND.md` (§28 operação, §29 plataforma) · ADR-019…024 em `docs/DECISIONS.md`                                                                                                                                                                                                                                           |
 
 ## 6. Estado em 2026-09-01 (atualizar quando mudar de fase)

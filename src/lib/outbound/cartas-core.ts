@@ -194,12 +194,23 @@ function mesmoTexto(a: Letter, b: Letter): boolean {
 }
 
 /**
+ * A marca de simulada só sobe, nunca desce (falha C4 da auditoria de 2026-12-09):
+ * reimportar um arquivo de calibragem sem `--simulada` não pode transformar carta
+ * de calibragem, escrita para lead da base antiga, em carta aprovável e enviável.
+ * Vale para a carta substituída e para a carta nova que entra num lote que já tem
+ * carta simulada (lote de calibragem continua sendo de calibragem).
+ */
+function marcaDeSimulada(simulada: boolean): { simulada?: true } {
+  return simulada ? { simulada: true } : {};
+}
+
+/**
  * Encaixa cartas novas no que já existe. Reimportar ou regerar substitui a
  * anterior no lugar, a não ser que ela já tenha sido aprovada ou enviada:
  * decisão humana não é sobrescrita por máquina.
  *
  * A nota do Calibrador (`avaliacao` e `avaliacoes`, de qualquer avaliador) também é decisão humana: se o texto é o
- * mesmo, a carta nova entra (com atributos ou a marca de simulada atualizados) e
+ * mesmo, a carta nova entra (com atributos atualizados; a marca de simulada só sobe) e
  * a nota fica; se o texto mudou, a nota era de outra carta e a antiga é mantida.
  *
  * `chave` diz o que é "a mesma carta" dentro do lote:
@@ -214,6 +225,7 @@ export function mesclarLetters(
 ): Mescla {
   const rows = [...existentes];
   const out: Mescla = { rows, novas: 0, substituidas: 0, preservadas: [] };
+  const lotesSimulados = new Set(existentes.filter((l) => l.simulada === true).map((l) => l.lote));
   for (const nova of novas) {
     const i = rows.findIndex(
       (l) =>
@@ -223,7 +235,7 @@ export function mesclarLetters(
     );
     const atual = i >= 0 ? rows[i] : undefined;
     if (atual === undefined) {
-      rows.push(nova);
+      rows.push({ ...nova, ...marcaDeSimulada(nova.simulada === true || lotesSimulados.has(nova.lote)) });
       out.novas += 1;
     } else if (atual.status === "aprovada" || atual.status === "enviada") {
       out.preservadas.push(nova);
@@ -234,13 +246,14 @@ export function mesclarLetters(
           id: atual.id,
           ...(atual.avaliacao ? { avaliacao: atual.avaliacao } : {}),
           ...(atual.avaliacoes ? { avaliacoes: atual.avaliacoes } : {}),
+          ...marcaDeSimulada(atual.simulada === true || nova.simulada === true),
         };
         out.substituidas += 1;
       } else {
         out.preservadas.push(nova);
       }
     } else {
-      rows[i] = { ...nova, id: atual.id };
+      rows[i] = { ...nova, id: atual.id, ...marcaDeSimulada(atual.simulada === true || nova.simulada === true) };
       out.substituidas += 1;
     }
   }

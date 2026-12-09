@@ -152,6 +152,8 @@ export interface IndiceDaCaixa {
   enderecoProprio: string;
   /** Domínio dos `Message-ID` que nós geramos (o da própria caixa). "" quando não se sabe. */
   dominioProprio: string;
+  /** Domínios dos endereços de contato: mensagem vinda de um deles pode ser resposta a envio que a memória ainda não conhece. */
+  dominiosDeContato: ReadonlySet<string>;
 }
 
 function quandoSaiu(send: SendRecord): number {
@@ -181,8 +183,13 @@ export function indexarEstado(estado: EstadoDaCaixa): IndiceDaCaixa {
     enviosPorContato,
     suprimidos: new Set(estado.supressoes.map((s) => normalizeEmail(s.email))),
     enderecoProprio: proprio,
-    dominioProprio: proprio.includes("@") ? proprio.slice(proprio.lastIndexOf("@") + 1) : "",
+    dominioProprio: dominioDe(proprio),
+    dominiosDeContato: new Set(estado.contatos.map((c) => dominioDe(normalizeEmail(c.email))).filter((d) => d !== "")),
   };
+}
+
+function dominioDe(email: string): string {
+  return email.includes("@") ? email.slice(email.lastIndexOf("@") + 1) : "";
 }
 
 /** Último envio pela caixa ao contato dentro da janela, até o momento da mensagem. */
@@ -245,6 +252,31 @@ export function citaIdProprioDesconhecido(cabecalhos: Cabecalhos, indice: Indice
   if (indice.dominioProprio === "") return false;
   const sufixo = `@${indice.dominioProprio}>`;
   return idsCitados(cabecalhos).some((id) => id.endsWith(sufixo) && !indice.porMessageId.has(id));
+}
+
+/**
+ * Uma mensagem que a triagem mandou ignorar pede nova carga do estado antes de o
+ * cursor passar por ela? Sim quando o estado em memória pode estar velho para ela:
+ * chegou depois da última carga (`chegouDepoisDaBase`, com folga de relógio),
+ * cita um `Message-ID` nosso desconhecido, é relatório de entrega, ou vem do
+ * domínio de um contato conhecido. Só olha cabeçalhos da triagem; nada é baixado.
+ */
+export function pedeRecarga(
+  cabecalhos: Cabecalhos,
+  indice: IndiceDaCaixa,
+  pasta: Pasta,
+  chegouDepoisDaBase: boolean,
+): boolean {
+  const remetente = enderecoDe(cabecalhos.from);
+  // Mensagem da própria caixa é ignorada com qualquer estado.
+  if (remetente !== "" && remetente === indice.enderecoProprio) return false;
+  const relatorio = ehRelatorioDeEntrega(cabecalhos, remetente);
+  // No spam só relatório de entrega interessa: o resto é ignorado com qualquer estado.
+  if (pasta === "spam" && !relatorio) return false;
+  if (chegouDepoisDaBase || relatorio) return true;
+  if (citaIdProprioDesconhecido(cabecalhos, indice)) return true;
+  const dominio = dominioDe(remetente);
+  return dominio !== "" && indice.dominiosDeContato.has(dominio);
 }
 
 /* ─── Relatório de entrega (campos de máquina) ─────────────────────────────── */
@@ -448,6 +480,35 @@ export function textoEscrito(texto: string): { texto: string; cortou: boolean } 
   const escrito = linhas.join("\n").trim();
   if (escrito === "") return { texto: inteiro, cortou: false };
   return { texto: escrito, cortou };
+}
+
+/* ─── Dado de contato no texto guardado ────────────────────────────────────── */
+
+const EMAIL_NO_TEXTO = /(?:mailto:)?[^\s<>()\[\]",;:]+@[^\s<>()\[\]",;:]+\.[^\s<>()\[\]",;:]+/gi;
+/**
+ * Telefone: "+55 11 98765-4321", "(11) 3456-7890", "11987654321", "555-123-4567".
+ * Datas (2026-12-08, 05/01/2027), valores (10.000.000) e anos (2025-2026) não casam.
+ */
+const TELEFONE_NO_TEXTO =
+  /(?<![\w+])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,3}\)[\s.-]?|\d{2,3}[\s.-]?)?(?:\d{4,5}[\s.-]?\d{4}|\d{3}[\s.-]\d{4})(?!\w)/g;
+
+function pareceTelefone(trecho: string): boolean {
+  const digitos = trecho.replace(/\D/g, "").length;
+  if (digitos >= 10 && digitos <= 15) return true;
+  // Sem DDD: só o formato de celular (9xxxx-xxxx) ou com marca de telefone ("+", parênteses).
+  if (digitos >= 8 && digitos <= 9) return /^[+(]/.test(trecho) || /^9\d{4}[\s.-]?\d{4}$/.test(trecho);
+  return false;
+}
+
+/**
+ * Mascara endereço de e-mail e telefone antes de guardar texto de mensagem
+ * (citação do nosso e-mail com o endereço de quem escreveu, assinatura com
+ * telefone). O documento da `inbox` nunca guarda e-mail de ninguém (ADR-029).
+ */
+export function mascararContato(texto: string): string {
+  return texto
+    .replace(EMAIL_NO_TEXTO, "[e-mail]")
+    .replace(TELEFONE_NO_TEXTO, (trecho) => (pareceTelefone(trecho) ? "[telefone]" : trecho));
 }
 
 /* ─── Descadastro ──────────────────────────────────────────────────────────── */

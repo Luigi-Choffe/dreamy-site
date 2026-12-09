@@ -166,6 +166,11 @@ export interface MensagemPessoalInput {
     messageIdDoPrimeiroToque: string;
     /** `Message-ID` dos follow-ups já enviados, em ordem (entram em `References` depois do primeiro). */
     messageIdsSeguintes?: string[];
+    /**
+     * Resposta a uma mensagem do lead (PRD-PROSPECT §6.6): o `Message-ID` dela vira
+     * `In-Reply-To` e entra no fim de `References`, e a resposta cai na conversa dele.
+     */
+    respondendoA?: string;
   };
 }
 
@@ -185,6 +190,7 @@ export function mensagemPessoal(input: MensagemPessoalInput): MailMessage {
   const ids = [
     input.messageId,
     ...(input.conversa ? [input.conversa.messageIdDoPrimeiroToque, ...(input.conversa.messageIdsSeguintes ?? [])] : []),
+    ...(input.conversa?.respondendoA !== undefined ? [input.conversa.respondendoA] : []),
   ];
   if (ids.some((id) => !MESSAGE_ID_RE.test(id))) {
     throw new Error("Message-ID fora do formato <id@dominio>: a mensagem não é enviada.");
@@ -199,6 +205,11 @@ export function mensagemPessoal(input: MensagemPessoalInput): MailMessage {
   if (input.conversa) {
     msg.inReplyTo = input.conversa.messageIdDoPrimeiroToque;
     msg.references = [input.conversa.messageIdDoPrimeiroToque, ...(input.conversa.messageIdsSeguintes ?? [])];
+    const respondendoA = input.conversa.respondendoA;
+    if (respondendoA !== undefined) {
+      msg.inReplyTo = respondendoA;
+      if (!msg.references.includes(respondendoA)) msg.references.push(respondendoA);
+    }
   }
   return msg;
 }

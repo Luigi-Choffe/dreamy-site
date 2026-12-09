@@ -20,6 +20,8 @@ import { getOutboundEnv, sendDateKey } from "@/lib/outbound/config";
 import { dailyCap, usedTodayCount } from "@/lib/outbound/engine";
 import { evaluateGuardRails } from "@/lib/outbound/guardrails";
 import { campaignMetrics, meetingStats, stepFunnel } from "@/lib/outbound/metrics";
+import { falaDoMork } from "@/lib/outbound/mork-fala";
+import { filaDeRespostas } from "@/lib/outbound/resposta-core";
 import { SIGNATURE_TEXT } from "@/lib/outbound/signature";
 import { consoleHref, demoRequested, loadDashboardData, type SearchParams } from "../data";
 import {
@@ -35,8 +37,10 @@ import {
   fmtQuando,
   plural,
 } from "../ui";
+import { MorkCrt } from "../mork-crt";
 import { lerAutoLog } from "./auto-log";
 import { BlocoCartas } from "./cartas";
+import { RespostasEsperando } from "./respostas";
 import { AutoAtualiza, PreviaEmails, type PreviaCampanhaProps } from "./central-client";
 import {
   AgoraItem,
@@ -252,6 +256,30 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
   const falhasNaFaixa = estados.filter((e) => e === "falhou").length;
   const ultimaFalha = [...faixa].reverse().find((c) => estadoDoCiclo(c, now) === "falhou");
 
+  // ── A fala do MORK (mork-fala.ts): mesmos números do Agora, na voz dele ─────
+  const fila = filaDeRespostas(data.inbox, data.deals, now);
+  const fala = falaDoMork({
+    agora: now,
+    utcOffset: fuso,
+    nome: data.settings.operadorNome,
+    respostas: {
+      interessados: fila.filter((f) => f.quente).length,
+      outras: fila.filter((f) => !f.quente && f.estado !== "aguardando-reuniao").length,
+    },
+    alertas: {
+      breaker: Boolean(breakerAt),
+      pendentes,
+      cicloPerdido,
+      ultimoCicloFalhou: estadoUltimo === "falhou",
+      vigiaAtrasado: caixa.vigiaAtrasado,
+      vigiaNuncaLeu: caixa.ultimaLeituraEm === undefined,
+    },
+    reunioes: reunioes.geradas,
+    automacao: { armada: data.state.armed },
+    enviosHoje: { usados, limite: cap },
+    proximoCiclo,
+  });
+
   const semDados = data.contacts.length === 0 && data.sends.length === 0 && data.enrollments.length === 0;
 
   return (
@@ -285,8 +313,8 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
           <p className="eyebrow">{data.settings.empresaNome} · MORK nas campanhas</p>
           <h1 className="mt-1.5 font-display text-h2 font-bold">Central</h1>
           <p className="mt-2 max-w-[62ch] text-small text-foreground-muted">
-            Tudo o que a máquina fez, está fazendo e vai fazer nas campanhas, numa tela só. Aqui só se olha: para
-            operar, use o console.
+            Tudo o que a máquina fez, está fazendo e vai fazer nas campanhas, numa tela só. Aqui você responde quem
+            respondeu; para o resto da operação, use o console.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -300,7 +328,21 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
         </div>
       </header>
 
-      <div className="mt-8 flex flex-col gap-10 lg:gap-12">
+      {/* O MORK em pessoa: monitor de tubo falando o resumo do momento. */}
+      <section aria-label="O MORK agora" className="mt-6">
+        <MorkCrt tamanho="lg" estado={fala.estado} frases={fala.frases} />
+      </section>
+
+      <div className="mt-10 flex flex-col gap-10 lg:gap-12">
+        {/* 0. Respostas esperando você (PRD-PROSPECT §6.6): o que vira reunião vem antes de tudo. */}
+        <Secao
+          id="respostas"
+          titulo="Respostas esperando você"
+          nota="Responder em menos de 1 hora é o que mais converte. Nada sai sem o seu clique."
+        >
+          <RespostasEsperando data={data} agora={now} utcOffset={fuso} />
+        </Secao>
+
         {/* 1. Agora */}
         <Secao id="agora" titulo="Agora">
           <dl

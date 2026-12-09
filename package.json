@@ -41,8 +41,10 @@
     "outbound:crm": "tsx scripts/outbound/crm.ts",
     "outbound:demandas": "tsx scripts/outbound/demandas.ts",
     "outbound:cartas": "tsx scripts/outbound/cartas.ts",
+    "outbound:lote": "tsx scripts/outbound/lote.ts",
     "outbound:mailbox": "tsx scripts/outbound/mailbox.ts",
-    "outbound:caixa": "tsx scripts/outbound/caixa.ts"
+    "outbound:caixa": "tsx scripts/outbound/caixa.ts",
+    "outbound:respostas": "tsx scripts/outbound/respostas.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",
