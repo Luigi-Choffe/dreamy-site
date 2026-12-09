@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { MorkCrt } from "./mork-crt";
 
 /**
  * Chat com o MORK na lateral do console: perguntas sobre as ações, os dados e
@@ -124,16 +125,7 @@ export function AquarioChat({
             </p>
           ) : (
             <div key={i} className="flex max-w-[92%] items-start gap-1.5 self-start">
-              <span
-                aria-hidden
-                className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full font-display text-[0.5rem] font-extrabold text-[#052012]"
-                style={{
-                  background: "linear-gradient(135deg, #46eb7e 0%, #bff5d1 100%)",
-                  boxShadow: "0 0 0 1px rgb(255 255 255 / 0.85)",
-                }}
-              >
-                MK
-              </span>
+              <MorkCrt tamanho="sm" px={30} rotulo="MORK" className="-mt-1 shrink-0" />
               <p className="min-w-0 rounded-2xl rounded-bl-md border border-border bg-white/70 px-3 py-1.5 text-[0.74rem] leading-snug break-words whitespace-pre-wrap text-foreground">
                 {m.texto}
               </p>
@@ -143,13 +135,7 @@ export function AquarioChat({
 
         {loading ? (
           <div className="flex items-center gap-1.5 self-start px-1" aria-label="O MORK está escrevendo">
-            <span
-              aria-hidden
-              className="inline-flex size-5 items-center justify-center rounded-full font-display text-[0.5rem] font-extrabold text-[#052012]"
-              style={{ background: "linear-gradient(135deg, #46eb7e 0%, #bff5d1 100%)" }}
-            >
-              MK
-            </span>
+            <MorkCrt tamanho="sm" px={30} estado="pensando" rotulo="MORK pensando" className="shrink-0" />
             <span aria-hidden className="flex gap-1">
               {[0, 1, 2].map((k) => (
                 <span

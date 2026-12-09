@@ -1,0 +1,642 @@
+/*
+ * MORK em corpo de monitor de tubo (pedido do Luigi, 2026-12-09).
+ * Caixas em CSS 3D de verdade: cada gabinete tem 6 faces posicionadas com
+ * translateZ/rotate sobre `preserve-3d`. Tudo é medido em `--u` (um "tijolinho"
+ * do gabinete), e o tamanho só troca o `--u`. É o único elemento retrô do
+ * console: o resto da página segue limpo.
+ */
+
+.raiz {
+  --u: 18px;
+  /* gabinete bege, de computador de 1987 */
+  --bege: #ece2c4;
+  --bege-claro: #f7f1df;
+  --bege-sombra: #d3c49c;
+  --bege-escuro: #bcab7e;
+  --bege-fundo: #a8976b;
+  --tinta: #5c5136;
+  /* fósforo P1 */
+  --fosforo: #86ffa8;
+  --fosforo-glow: rgb(110 255 150 / 0.55);
+  --vidro-centro: #11331d;
+  --vidro-borda: #03100a;
+  /* pose de repouso e inclinação vinda do mouse (o JS mexe só em --mx/--my) */
+  --rx: -11deg;
+  --ry: -22deg;
+  --mx: 0deg;
+  --my: 0deg;
+
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.9);
+  min-width: 0;
+}
+
+.raiz[data-tamanho="md"] {
+  --u: 10px;
+}
+
+.raiz[data-tamanho="sm"] {
+  --u: 3.5px;
+  display: inline-flex;
+  gap: 0;
+}
+
+/* ─── Palco 3D ──────────────────────────────────────────────────────────── */
+
+.palco {
+  position: relative;
+  flex: none;
+  width: calc(var(--u) * 17);
+  height: calc(var(--u) * 17);
+  perspective: calc(var(--u) * 70);
+  perspective-origin: 50% 30%;
+}
+
+.objeto {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(calc(var(--rx) + var(--mx))) rotateY(calc(var(--ry) + var(--my)));
+  transition: transform 900ms cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+
+.raiz[data-seguindo="1"] .objeto {
+  transition-duration: 260ms;
+  transition-timing-function: cubic-bezier(0.25, 0.8, 0.35, 1);
+}
+
+/* O monitor respira: um quiquezinho a cada poucos segundos, bem de leve. */
+.corpo {
+  position: absolute;
+  transform-style: preserve-3d;
+  animation: respira 5.2s ease-in-out infinite;
+}
+
+@keyframes respira {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(calc(var(--u) * -0.18));
+  }
+}
+
+.sombra {
+  position: absolute;
+  left: 50%;
+  top: 84%;
+  width: calc(var(--u) * 13);
+  height: calc(var(--u) * 2.4);
+  translate: -50% 0;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(60 48 20 / 0.28), rgb(60 48 20 / 0) 100%);
+  filter: blur(calc(var(--u) * 0.2));
+}
+
+/* ─── Caixa genérica: 6 faces ───────────────────────────────────────────── */
+
+.caixa {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--w) * var(--u));
+  height: calc(var(--h) * var(--u));
+  transform-style: preserve-3d;
+  transform: translate3d(
+    calc(var(--w) * var(--u) / -2 + var(--x, 0) * var(--u)),
+    calc(var(--h) * var(--u) / -2 + var(--y, 0) * var(--u)),
+    calc(var(--z, 0) * var(--u))
+  );
+}
+
+.face {
+  position: absolute;
+  backface-visibility: hidden;
+}
+
+.frente,
+.tras {
+  inset: 0;
+}
+
+.frente {
+  transform: translateZ(calc(var(--d) * var(--u) / 2));
+}
+
+.tras {
+  transform: rotateY(180deg) translateZ(calc(var(--d) * var(--u) / 2));
+}
+
+.dir,
+.esq {
+  top: 0;
+  height: 100%;
+  width: calc(var(--d) * var(--u));
+  left: calc((var(--w) - var(--d)) * var(--u) / 2);
+}
+
+.dir {
+  transform: rotateY(90deg) translateZ(calc(var(--w) * var(--u) / 2));
+}
+
+.esq {
+  transform: rotateY(-90deg) translateZ(calc(var(--w) * var(--u) / 2));
+}
+
+.topo,
+.baixo {
+  left: 0;
+  width: 100%;
+  height: calc(var(--d) * var(--u));
+  top: calc((var(--h) - var(--d)) * var(--u) / 2);
+}
+
+.topo {
+  transform: rotateX(90deg) translateZ(calc(var(--h) * var(--u) / 2));
+}
+
+.baixo {
+  transform: rotateX(-90deg) translateZ(calc(var(--h) * var(--u) / 2));
+}
+
+/* ─── Materiais ─────────────────────────────────────────────────────────── */
+
+.gabinete .frente {
+  border-radius: calc(var(--u) * 0.55);
+  background:
+    radial-gradient(120% 90% at 30% 0%, rgb(255 255 255 / 0.55), transparent 60%),
+    linear-gradient(180deg, var(--bege-claro), var(--bege) 55%, #e3d7b4);
+  box-shadow:
+    inset 0 calc(var(--u) * 0.12) 0 rgb(255 255 255 / 0.7),
+    inset 0 calc(var(--u) * -0.18) 0 rgb(120 100 50 / 0.18);
+}
+
+.gabinete .topo {
+  border-radius: calc(var(--u) * 0.35);
+  background: linear-gradient(180deg, #f2ead2, var(--bege-claro));
+}
+
+.gabinete .dir {
+  background: linear-gradient(90deg, var(--bege-sombra), var(--bege-escuro));
+}
+
+.gabinete .esq {
+  background: linear-gradient(90deg, var(--bege-escuro), var(--bege-sombra));
+}
+
+.gabinete .tras,
+.gabinete .baixo {
+  background: var(--bege-fundo);
+}
+
+/* Traseira do tubo: a corcunda com fendas de ventilação. */
+.tubo .topo {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 calc(var(--u) * 0.55),
+      rgb(90 74 36 / 0.35) calc(var(--u) * 0.55) calc(var(--u) * 0.85)
+    ),
+    linear-gradient(180deg, #e7dcbc, #d9cba4);
+  background-size:
+    70% 60%,
+    100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.tubo .dir {
+  background: linear-gradient(90deg, #c8b88c, #b3a275);
+}
+
+.tubo .esq {
+  background: linear-gradient(90deg, #b3a275, #c8b88c);
+}
+
+.tubo .tras {
+  background: #a5946a;
+}
+
+.tubo .baixo,
+.tubo .frente {
+  background: #9c8b60;
+}
+
+.pescoco .frente,
+.pescoco .tras {
+  background: linear-gradient(180deg, #cdbd93, #b9a87b);
+}
+
+.pescoco .dir,
+.pescoco .esq {
+  background: #ad9c6f;
+}
+
+.pe .frente {
+  border-radius: 0 0 calc(var(--u) * 0.3) calc(var(--u) * 0.3);
+  background: linear-gradient(180deg, #e6dbbb, #cbbb90);
+}
+
+.pe .topo {
+  border-radius: calc(var(--u) * 0.6);
+  background: radial-gradient(60% 70% at 50% 40%, #d8caa3, #efe6cc);
+}
+
+.pe .dir,
+.pe .esq {
+  background: #b7a67a;
+}
+
+.pe .tras,
+.pe .baixo {
+  background: #a3925f;
+}
+
+/* ─── Frente do monitor: moldura, tela e painel ─────────────────────────── */
+
+.moldura {
+  position: absolute;
+  left: calc(var(--u) * 0.95);
+  right: calc(var(--u) * 0.95);
+  top: calc(var(--u) * 0.85);
+  height: calc(var(--u) * 7.4);
+  border-radius: calc(var(--u) * 0.9);
+  background: linear-gradient(180deg, #cfc199, #e2d6b3);
+  box-shadow:
+    inset 0 calc(var(--u) * 0.2) calc(var(--u) * 0.3) rgb(80 64 30 / 0.45),
+    0 calc(var(--u) * 0.08) 0 rgb(255 255 255 / 0.6);
+  padding: calc(var(--u) * 0.42);
+}
+
+.tela {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  /* curvatura do tubo: cantos bem arredondados e vinheta forte nas bordas */
+  border-radius: 22% / 26%;
+  background: radial-gradient(110% 100% at 50% 45%, var(--vidro-centro) 0%, #082214 55%, var(--vidro-borda) 100%);
+  box-shadow:
+    inset 0 0 calc(var(--u) * 0.9) rgb(0 0 0 / 0.85),
+    inset 0 0 calc(var(--u) * 0.25) rgb(0 0 0 / 0.9);
+}
+
+/* linhas de varredura */
+.tela::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    180deg,
+    rgb(0 0 0 / 0) 0 calc(var(--u) * 0.11),
+    rgb(0 0 0 / 0.32) calc(var(--u) * 0.11) calc(var(--u) * 0.2)
+  );
+  animation: varre 7s linear infinite;
+}
+
+/* reflexo do vidro */
+.tela::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    radial-gradient(60% 40% at 28% 14%, rgb(255 255 255 / 0.16), transparent 70%),
+    linear-gradient(115deg, rgb(255 255 255 / 0.07) 0 30%, transparent 31%);
+}
+
+@keyframes varre {
+  to {
+    background-position: 0 calc(var(--u) * 2);
+  }
+}
+
+.rosto {
+  position: absolute;
+  inset: 6% 8% 8%;
+  z-index: 1;
+  width: 84%;
+  height: 86%;
+  shape-rendering: crispEdges;
+  fill: var(--fosforo);
+  filter: drop-shadow(0 0 calc(var(--u) * 0.18) var(--fosforo-glow))
+    drop-shadow(0 0 calc(var(--u) * 0.55) rgb(90 255 140 / 0.28));
+  animation: tremula 3.3s steps(1) infinite;
+}
+
+.raiz[data-tamanho="sm"] .rosto {
+  filter: drop-shadow(0 0 0.6px var(--fosforo-glow));
+}
+
+@keyframes tremula {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  47% {
+    opacity: 0.93;
+  }
+  48% {
+    opacity: 1;
+  }
+}
+
+.fraco {
+  opacity: 0.4;
+}
+
+.ponto {
+  animation: ponto 1.2s steps(1) infinite;
+}
+
+.ponto:nth-of-type(2) {
+  animation-delay: 0.2s;
+}
+
+.ponto:nth-of-type(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes ponto {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  30%,
+  70% {
+    opacity: 1;
+  }
+}
+
+.zzz {
+  animation: zzz 3.4s ease-in-out infinite;
+  transform-box: fill-box;
+}
+
+.zzz2 {
+  animation-delay: 1.7s;
+}
+
+@keyframes zzz {
+  0% {
+    opacity: 0;
+    transform: translate(0, 1.5px);
+  }
+  25%,
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(0.6px, -1.5px);
+  }
+}
+
+.painel {
+  position: absolute;
+  left: calc(var(--u) * 1.1);
+  right: calc(var(--u) * 1.1);
+  bottom: calc(var(--u) * 0.55);
+  height: calc(var(--u) * 1.4);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+}
+
+.marca {
+  font-family: var(--font-display), system-ui, sans-serif;
+  font-weight: 800;
+  font-size: calc(var(--u) * 0.62);
+  letter-spacing: 0.14em;
+  color: #9a8a5f;
+  text-shadow:
+    0 1px 0 rgb(255 255 255 / 0.75),
+    0 -1px 0 rgb(80 64 30 / 0.25);
+  line-height: 1;
+}
+
+.grade {
+  flex: 1;
+  height: calc(var(--u) * 0.6);
+  background: repeating-linear-gradient(
+    90deg,
+    rgb(110 94 52 / 0.38) 0 calc(var(--u) * 0.14),
+    transparent calc(var(--u) * 0.14) calc(var(--u) * 0.34)
+  );
+  border-radius: 2px;
+  opacity: 0.8;
+}
+
+.led {
+  width: calc(var(--u) * 0.32);
+  height: calc(var(--u) * 0.32);
+  border-radius: 50%;
+  background: #46eb7e;
+  box-shadow:
+    0 0 calc(var(--u) * 0.3) rgb(70 235 126 / 0.9),
+    inset 0 -1px 1px rgb(0 0 0 / 0.25);
+}
+
+.raiz[data-estado="dormindo"] .led {
+  background: #f0b23a;
+  box-shadow: 0 0 calc(var(--u) * 0.3) rgb(240 178 58 / 0.9);
+  animation: led-sono 3.2s ease-in-out infinite;
+}
+
+.raiz[data-estado="alerta"] .led {
+  background: #ff6a4d;
+  box-shadow: 0 0 calc(var(--u) * 0.35) rgb(255 106 77 / 0.95);
+  animation: led-alerta 1s steps(1) infinite;
+}
+
+@keyframes led-sono {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes led-alerta {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.botao {
+  width: calc(var(--u) * 0.85);
+  height: calc(var(--u) * 0.85);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fbf6e6, #d6c79e 70%);
+  box-shadow:
+    0 calc(var(--u) * 0.08) 0 rgb(120 100 50 / 0.45),
+    inset 0 0 0 1px rgb(120 100 50 / 0.25);
+}
+
+/* No avatar, o painel vira só o LED: detalhe demais some em 48 px. */
+.raiz[data-tamanho="sm"] .marca,
+.raiz[data-tamanho="sm"] .grade,
+.raiz[data-tamanho="sm"] .botao {
+  display: none;
+}
+
+.raiz[data-tamanho="sm"] .painel {
+  justify-content: flex-end;
+}
+
+.raiz[data-tamanho="sm"] .palco {
+  width: calc(var(--u) * 15);
+  height: calc(var(--u) * 15);
+}
+
+.raiz[data-tamanho="sm"] .tela::before {
+  display: none;
+}
+
+/* ─── Balão do terminal ─────────────────────────────────────────────────── */
+
+.balao {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 44rem;
+  border-radius: 14px;
+  padding: 16px 18px 18px;
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgb(40 110 64 / 0.35), transparent 60%),
+    linear-gradient(180deg, #0a1d11, #06140b);
+  box-shadow:
+    0 0 0 1px rgb(134 255 168 / 0.18),
+    inset 0 0 24px rgb(0 0 0 / 0.6),
+    0 18px 40px -22px rgb(6 40 20 / 0.55);
+}
+
+.balao::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: repeating-linear-gradient(180deg, transparent 0 2px, rgb(0 0 0 / 0.22) 2px 3px);
+}
+
+/* Rabicho em degraus de pixel, apontando para o monitor. */
+.rabicho {
+  position: absolute;
+  left: -13px;
+  top: 30px;
+  width: 14px;
+  height: 24px;
+  background: #0e2616;
+  clip-path: polygon(
+    100% 0,
+    100% 100%,
+    75% 100%,
+    75% 83.3%,
+    50% 83.3%,
+    50% 66.6%,
+    25% 66.6%,
+    25% 58.3%,
+    0 58.3%,
+    0 41.6%,
+    25% 41.6%,
+    25% 33.3%,
+    50% 33.3%,
+    50% 16.6%,
+    75% 16.6%,
+    75% 0
+  );
+}
+
+.cabecalho {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-family: ui-monospace, Menlo, Monaco, monospace;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: rgb(134 255 168 / 0.72);
+  text-transform: uppercase;
+}
+
+.cabecalho::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, rgb(134 255 168 / 0.3), transparent);
+}
+
+.terminal {
+  position: relative;
+  display: block;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 0 2px rgb(110 255 150 / 0.6)) drop-shadow(0 0 7px rgb(90 255 140 / 0.25));
+}
+
+.medidor {
+  width: 100%;
+}
+
+.raiz[data-tamanho="md"] .balao {
+  padding: 12px 14px 14px;
+  border-radius: 12px;
+}
+
+.raiz[data-tamanho="md"] .rabicho {
+  top: 24px;
+}
+
+/* Celular: o balão desce para baixo do monitor e o rabicho aponta para cima. */
+@media (max-width: 639px) {
+  .raiz[data-tamanho="lg"] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .raiz[data-tamanho="lg"] .palco {
+    align-self: center;
+    height: calc(var(--u) * 15);
+  }
+  .raiz[data-tamanho="lg"] .rabicho {
+    left: 50%;
+    top: -18px;
+    translate: -50% 0;
+    rotate: 90deg;
+  }
+  .raiz[data-tamanho="lg"] {
+    --u: 14px;
+  }
+}
+
+/* ─── Movimento reduzido: nada mexe, o texto aparece pronto ─────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .objeto,
+  .raiz[data-seguindo="1"] .objeto {
+    transition: none;
+  }
+  .corpo,
+  .rosto,
+  .tela::before,
+  .ponto,
+  .zzz,
+  .led,
+  .raiz[data-estado] .led {
+    animation: none !important;
+  }
+  .ponto {
+    opacity: 1;
+  }
+  .zzz {
+    opacity: 1;
+  }
+}

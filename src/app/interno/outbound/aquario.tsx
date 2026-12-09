@@ -1,5 +1,6 @@
 import { seatFalas, seatStatus, TEAM, teamGraph, type SeatStatus, type TeamSeat } from "@/lib/outbound/team";
 import { AquarioRede } from "./aquario-rede";
+import { MorkCrt } from "./mork-crt";
 import { ICONE_DO_AGENTE } from "./team-icones";
 import type { DashboardData } from "./data";
 import { plural } from "./ui";
@@ -145,7 +146,17 @@ function NoDaRede({
         className="aqua-corpo relative flex flex-col items-center"
         style={{ animationDuration: `${10.5 + fase * 1.1}s`, animationDelay: `${fase * -2.3}s` }}
       >
-        {seat.hired ? (
+        {isMork ? (
+          // O MORK em pessoa (mork-crt.tsx): o monitor de tubo no lugar do círculo, com o ponto de vida.
+          <span aria-hidden className="relative inline-flex shrink-0">
+            <MorkCrt tamanho="sm" px={60} estado={status.live ? "ok" : "dormindo"} />
+            <span
+              className={`aqua-dot absolute top-1 right-1 size-2 rounded-full border border-background ${
+                status.live ? "aqua-viva bg-[#46eb7e]" : "bg-border-strong"
+              }`}
+            />
+          </span>
+        ) : seat.hired ? (
           <span
             aria-hidden
             className={`aqua-respira relative inline-flex shrink-0 items-center justify-center rounded-full text-[#052012] ${

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { MorkCrt } from "./mork-crt";
 
 export interface BriefingView {
   content: string;
@@ -14,8 +15,8 @@ export interface BriefingView {
 
 /**
  * Briefing do dia escrito pelo MORK via IA. Só texto para ler: a IA nunca age
- * sozinha. É o momento de assinatura do produto, por isso o monograma do MORK
- * (o mesmo do Aquário) e o esqueleto animado enquanto a IA escreve.
+ * sozinha. É o momento de assinatura do produto, por isso o MORK em pessoa
+ * (o monitor de tubo, mork-crt.tsx) e o esqueleto animado enquanto a IA escreve.
  */
 export function BriefingCard({ initial, isDemo }: { initial: BriefingView | null; isDemo: boolean }) {
   const [briefing, setBriefing] = useState<BriefingView | null>(initial);
@@ -60,16 +61,13 @@ export function BriefingCard({ initial, isDemo }: { initial: BriefingView | null
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="flex items-center gap-2.5">
-          <span
-            aria-hidden
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-full font-display text-[0.66rem] font-extrabold text-[#052012]"
-            style={{
-              background: "linear-gradient(135deg, #46eb7e 0%, #bff5d1 100%)",
-              boxShadow: "0 0 0 1px rgb(255 255 255 / 0.85), 0 6px 14px -6px rgb(15 124 71 / 0.45)",
-            }}
-          >
-            MK
-          </span>
+          <MorkCrt
+            tamanho="sm"
+            px={44}
+            estado={loading ? "pensando" : error ? "alerta" : "ok"}
+            rotulo={loading ? "MORK escrevendo o briefing" : "MORK"}
+            className="-my-2"
+          />
           <h3 className="text-xs font-semibold tracking-wide text-foreground-subtle uppercase">Briefing do MORK</h3>
           {briefing?.stale ? (
             <span

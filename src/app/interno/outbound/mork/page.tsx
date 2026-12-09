@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/outbound/auth";
 import type { AgentActivity } from "@/lib/outbound/types";
 import { Aquario } from "../aquario";
 import { consoleHref, demoRequested, loadDashboardData, type SearchParams } from "../data";
+import { MorkCrt } from "../mork-crt";
 import { FluxoDoAgente } from "./fluxo";
 import { BiDaOperacao, GestaoDoTime } from "./gestao";
 import { ConsoleShell } from "../shell";
@@ -60,6 +61,14 @@ export default async function MorkPage({ searchParams }: { searchParams: Promise
       data={data}
       title="MORK"
       subtitle="O agente de vendas da Dreamy presta contas aqui: demandas, pipeline, briefings e sugestões."
+      headerExtra={
+        <MorkCrt
+          tamanho="sm"
+          px={56}
+          estado={data.state.armed ? "ok" : "dormindo"}
+          rotulo={data.state.armed ? "MORK, automação armada" : "MORK, automação desarmada"}
+        />
+      }
     >
       <div className="flex flex-col gap-8">
         {/* O antigo cartão "Resumo" morreu por redundância (padrão Apple: nada
