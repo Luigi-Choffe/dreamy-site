@@ -30,13 +30,13 @@ import type { Company } from "../../src/lib/outbound/types";
  */
 const FIELD_ALIASES: Record<string, string[]> = {
   nome: ["name", "company name", "use ai company name", "empresa"],
-  descricao: ["description", "descricao", "about"],
+  descricao: ["company description", "descricao da empresa", "company about", "description", "descricao", "about"],
   industria: ["primary industry", "industry", "industria", "setor"],
-  porte: ["size", "company size", "employees", "headcount", "funcionarios"],
+  porte: ["size", "company size", "employees", "employee count", "number of employees", "headcount", "funcionarios"],
   tipo: ["type", "company type"],
-  local: ["location", "city", "cidade"],
+  local: ["company location", "company city", "headquarters", "sede", "location", "city", "cidade"],
   dominio: ["domain", "company domain", "website", "use ai company domain"],
-  linkedin: ["linkedin url", "linkedin", "company linkedin"],
+  linkedin: ["company linkedin url", "company linkedin", "linkedin url", "linkedin"],
 };
 
 /** Colunas extras que viram `custom` do contato no join (variáveis de template). */
@@ -65,9 +65,23 @@ function planColumns(headers: string[]): ColumnPlan {
   const custom = new Map<number, string>();
   const unmapped: string[] = [];
   const taken = new Set<string>();
-  headers.forEach((raw, idx) => {
+  // Tabela única (pessoa + empresa na mesma linha, docs/CLAY-PLANILHA.md): colunas da PESSOA
+  // ("About", "LinkedIn URL", "City", "Location") não podem virar dado da empresa.
+  const normalizados = headers.map(normalizeHeader);
+  const tabelaUnica = normalizados.includes("first name") || normalizados.includes("full name");
+  const DA_PESSOA = new Set(["about", "linkedin url", "linkedin", "city", "cidade", "location"]);
+  // Na tabela única, o alias específico da empresa vence o genérico mesmo vindo depois.
+  const ordem = headers
+    .map((_, i) => i)
+    .sort((a, b) => especificidade(normalizados[b]!) - especificidade(normalizados[a]!));
+  function especificidade(h: string): number {
+    return h.startsWith("company ") || h === "headquarters" || h === "sede" || h === "descricao da empresa" ? 1 : 0;
+  }
+  ordem.forEach((idx) => {
+    const raw = headers[idx]!;
     const h = normalizeHeader(raw);
     if (h === "" || IGNORED.has(h) || h.startsWith("update people search")) return;
+    if (tabelaUnica && DA_PESSOA.has(h)) return;
     for (const [field, aliases] of Object.entries(FIELD_ALIASES)) {
       if (aliases.includes(h) && !taken.has(field)) {
         fields.set(idx, field);
@@ -202,6 +216,9 @@ async function cmdImport(values: {
   console.log(`  Sem nome (puladas) ..... ${semNome}`);
   console.log(`  Com nº de clientes ..... ${comClientes}`);
   console.log(`  Com ticket médio ....... ${comTicket}`);
+  console.log(
+    `\nCampos lidos: ${[...plan.fields.entries()].map(([idx, campo]) => `${campo} ← ${table.headers[idx]}`).join(" · ")}`,
+  );
   console.log("\nPor indústria:");
   for (const [k, v] of [...industrias.entries()].sort((a, b) => b[1] - a[1])) {
     console.log(`  ${k.padEnd(30)} ${v}`);

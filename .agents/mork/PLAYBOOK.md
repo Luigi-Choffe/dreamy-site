@@ -102,6 +102,178 @@ Tarefa Windows **DreamyOutboundAuto** roda `pnpm outbound:auto` (dias úteis
 | Demanda nova na fila (aba Demandas)       | `pnpm outbound:demandas claim --id <id>` ao começar · `done --id <id> --resolution "..."` ao entregar · recusar exige `--motivo`; toda transição vira prestação de contas na aba MORK                                          |
 | Interessado classificado                  | a tarefa de follow-up nasce sozinha; conferir em `pnpm outbound:crm task list --today` e mover o negócio no pipeline quando marcar reunião                                                                                     |
 
+### Cartas únicas pela caixa própria (ADR-028, desde 2026-12-08)
+
+As cartas (coleção `letters`) NÃO saem pelo Resend nem pelo `outbound:auto`: saem
+da caixa real do Luigi, por SMTP com senha de app. Ordem de uso:
+
+```bash
+pnpm outbound:mailbox status                  # variáveis presentes? login ok? (não envia nada)
+pnpm outbound:mailbox setup                   # só o Luigi, no terminal: endereço + senha de app (oculta), grava no .env.local
+pnpm outbound:mailbox test --to <endereço>    # UM e-mail de teste, só para o próprio domínio
+pnpm outbound:cartas aprovar --lote <nome> --by "<nome>"            # dry-run da aprovação por amostra
+pnpm outbound:cartas aprovar --lote <nome> --by "<nome>" --confirm  # só depois do "aprovo" do Luigi (lei 1)
+pnpm outbound:cartas enviar --dry-run         # o que sairia agora, teto do dia, quem foi pulado e por quê
+pnpm outbound:cartas enviar --confirm [--max n|auto] [--yes]   # envia até n (padrão 6; auto = cota da janela / 3), 90 a 240 s entre um e outro
+pnpm outbound:cartas pendentes                # envio interrompido no meio: conferir em Enviados e resolver
+pnpm outbound:cartas agenda                   # sorteia os gatilhos do LaunchAgent das cartas (só imprime)
+bash scripts/outbound/install-cartas-mac.sh   # só com ordem do Luigi: LaunchAgent com.dreamy.prospect.cartas (log em .outbound/cartas.log)
+```
+
+Regras do canal: carta aprovada e não simulada, contato ativo e verificado, fora
+da supressão, sem resposta; t2 e t3 em dias ÚTEIS depois do toque anterior, na
+mesma conversa ("Re:"); 1 contato por empresa por dia e colegas só com 2 dias
+úteis de distância (follow-up incluído); teto de 20 por dia com rampa de +10 por
+semana até `OUTBOUND_MAILBOX_DAILY_CAP` (máximo 80). Exige automação armada,
+respeita breaker, janela e feriados. Qualquer erro de SMTP pára a execução.
+
+Ritmo de gente (PRD-PROSPECT §14): cota do dia = teto da rampa x peso (terça a
+quinta 100%, segunda 80%, sexta 50% e só de manhã), repartida entre as janelas de
+cartas (09:00 a 11:30 e 14:00 a 16:30, `OUTBOUND_CARTAS_JANELAS`); a cota de uma
+janela não passa para a seguinte. Teto 20: segunda 8+8, terça a quinta 10+10,
+sexta 10+0. O envio real (manual ou agendado) só sai com `OUTBOUND_CARTAS_ATIVO=1`
+no `.env.local`; ausente, o `enviar --confirm` só avisa e não envia. Instalar o
+LaunchAgent não liga nada: ligar é decisão do Luigi.
+
+| Situação (cartas)                  | Ação                                                                                                                                                                              |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Resposta de quem recebeu carta     | `pnpm outbound:reply --email <e-mail> --class <classe> --campaign cartas:<lote>` no MESMO dia: é o que impede o follow-up (o contato não tem enrollment, por isso o `--campaign`) |
+| Pedido de remoção                  | o mesmo comando com `--suppress`: não existe link de descadastro neste canal                                                                                                      |
+| E-mail voltou (devolução na caixa) | suprimir à mão o endereço e avisar o Luigi: o guard-rail de bounce está CEGO para este canal até o leitor de caixa existir                                                        |
+| `enviar` parou com "pending"       | `pnpm outbound:cartas pendentes` mostra a busca `rfc822msgid:` para a pasta Enviados; depois `--resolver sent` ou `--resolver failed`                                             |
+| Login recusado                     | `pnpm outbound:mailbox status` traduz o erro; senha nova só pelo `setup`, digitada pelo Luigi                                                                                     |
+
+### Vigia da caixa: resposta e bounce lidos por IMAP (ADR-029)
+
+A caixa de onde as cartas saem é LIDA pela plataforma, em modo somente leitura
+(nunca marca como lida, move, apaga ou arquiva). Mensagem sem relação com envio
+nosso não é baixada, gravada nem citada em log. Usa as mesmas credenciais do
+envio. Ordem para ligar, sempre com o `--dry-run` primeiro:
+
+```bash
+pnpm outbound:caixa status              # caixa configurada? cursor, última leitura, contagem por tipo, vigia rodando?
+pnpm outbound:caixa check --dry-run     # lê e classifica o que chegou desde o cursor, SEM gravar nada
+pnpm outbound:caixa check               # uma passada de verdade (idempotente: repetir não duplica)
+pnpm outbound:caixa watch               # fica conectado (IMAP IDLE) e trata cada mensagem ao chegar; Ctrl+C encerra
+bash scripts/outbound/install-caixa-mac.sh   # só com ordem do Luigi: LaunchAgent com.dreamy.prospect.caixa (watch permanente, log em .outbound/caixa.log)
+```
+
+O que o vigia faz sozinho, na hora: resposta de gente vai para a coleção `inbox`
+e pára a sequência daquela carta; pedido claro de descadastro vira supressão
+`unsubscribe` e cancela os toques seguintes; bounce 5.x.x vira supressão
+`hard_bounce` e marca o envio; bounce 4.x.x e resposta automática de ausência só
+ficam registrados (ausência com a data de volta, sem parar a sequência). O que
+ele NUNCA faz: decidir se a pessoa tem interesse e responder. Isso é do TAY em
+sessão ou do Luigi (campos `classificacao` e `rascunho` do documento).
+
+| Situação (vigia)                                  | Ação                                                                                                                                                    |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Aviso do Mac "resposta na caixa"                  | abrir a sessão: TAY classifica e rascunha; o Luigi envia. O aviso traz só primeiro nome e empresa                                                       |
+| `status` mostra itens "marcados para revisão"     | ler o item: pode ser pedido de descadastro escrito de forma ambígua (suprimir à mão com `outbound:reply --suppress`) ou bounce sem código legível       |
+| `status` mostra "vigia parado" ou leitura velha   | conferir `tail -n 20 .outbound/caixa.log`; Mac dormindo não lê (ao acordar ele reconecta sozinho); `pnpm outbound:caixa check` cobre o intervalo na mão |
+| Log com `reconectando` e motivo `auth`            | senha de app revogada: `pnpm outbound:mailbox setup` (o vigia espera 15 minutos entre tentativas, não martela o login)                                  |
+| Vigia desligado (antes de instalar o LaunchAgent) | valem as linhas manuais da tabela de cartas acima (`outbound:reply` no mesmo dia, supressão à mão do bounce)                                            |
+
+### Calibrador por avaliador e pela rede local (rodadas 3 e 4)
+
+Cada carta guarda uma nota por pessoa (`avaliacoes.<nome>`; a do Luigi também
+fica em `avaliacao`, como antes). Quem avalia vem da URL: `?avaliador=alice`
+(só letras minúsculas); sem o parâmetro, vale o Luigi. A tela mostra "Avaliando
+como Alice" e o progresso é o dela.
+
+Para a Alice avaliar do aparelho dela, na MESMA Wi-Fi do Mac:
+
+```bash
+grep OUTBOUND_AUTH_DISABLED .env.local     # precisa ser true: pela rede não há tela de login
+pnpm dev                                   # o next dev já escuta na rede (linha "Network:" na saída); -H 0.0.0.0 deixa explícito
+ipconfig getifaddr en0                     # IP do Mac na Wi-Fi, ex.: 192.168.15.2
+```
+
+Link para ela: `http://<IP do Mac>:3000/interno/outbound/calibrar?lote=<lote>&avaliador=alice`.
+Se o macOS perguntar se o `node` pode aceitar conexões de entrada, permitir. Pela
+rede, SÓ o Calibrador abre (e as Server Actions dele, que só gravam nota): o resto
+do console, o login e a API respondem 403 ("só abre no próprio Mac"), e o link da
+Central some da tela dela. No próprio Mac nada muda. A recarga automática do `next
+dev` não funciona no aparelho dela (o Next bloqueia o websocket de outra origem):
+é esperado e não atrapalha a avaliação.
+
+Limites: com o login local desligado, qualquer pessoa na mesma Wi-Fi que abrir o
+link consegue gravar nota. A trava lê os cabeçalhos da requisição, que podem ser
+forjados por quem quiser atacar: serve contra acesso por engano, não contra
+ataque. Use só na rede de casa e durante a sessão. Fora de casa seria preciso um
+túnel, e túnel com `OUTBOUND_AUTH_DISABLED=true` publica o Calibrador na internet:
+não fazer.
+
+Depois da rodada:
+
+```bash
+pnpm outbound:cartas aprender --lote <lote> --avaliador alice     # preferências dela (arquivo preferencias-<lote>-alice.json)
+pnpm outbound:cartas aprender --lote <lote> --comparar luigi,alice  # onde concordam, onde discordam, reescritas de cada um
+```
+
+### Pesquisa da empresa antes da carta (THAO, PRD-PROSPECT §14 melhoria 3)
+
+"Genérico" é o 1º motivo de reprovação do Luigi. A pesquisa dá à carta um fato da
+EMPRESA com fonte, para ela poder dizer "vi no site de vocês que..." ou "vi uma notícia
+sobre vocês que..." de verdade. Quem coleta é o THAO em sessão, com as ferramentas web
+(busca e leitura de página); o código só valida e guarda. Fica na coleção `pesquisas`,
+um documento por domínio, e entra sozinho no dossiê de todo contato daquela empresa
+(ids `site-1`, `noticia-1`, `linkedin-empresa-1`; fonte `pesquisa.<fonte>`).
+
+```bash
+pnpm outbound:cartas pesquisa listar --sem-pesquisa [--segmento logística] [--limite 20]   # a fila
+# THAO pesquisa cada empresa e escreve .outbound/pesquisa/<data>.json (formato abaixo)
+pnpm outbound:cartas pesquisa gravar --file .outbound/pesquisa/<data>.json        # dry-run: confira rejeitados
+pnpm outbound:cartas pesquisa gravar --file .outbound/pesquisa/<data>.json --confirm
+pnpm outbound:cartas pesquisa ver --dominio <dominio>
+pnpm outbound:cartas dossie --contact <id>                                         # o fato já aparece
+```
+
+Procedimento do THAO, por empresa da fila (comece pelas de mais contatos):
+
+1. Ler o site do domínio (home e "sobre"/"quem somos"). Anotar 1 a 3 fatos concretos:
+   o que fazem, estrutura, números, onde operam, segmento atendido.
+2. Buscar notícias da empresa dos últimos 12 meses (nome + "notícia" + ano). Abrir a
+   matéria e conferir data e fato na página; resultado de busca sozinho não vale.
+3. Opcional: página da empresa no LinkedIn (`linkedin.com/company/...`), só se abrir sem login.
+4. Escrever o JSON e rodar `gravar` em dry-run; corrigir o que foi rejeitado; `--confirm`.
+
+```json
+{
+  "pesquisas": [
+    {
+      "dominio": "exemplo.com.br",
+      "empresa": "Exemplo Logística",
+      "fatos": [
+        { "fonte": "site", "texto": "A Exemplo opera três armazéns...", "url": "https://exemplo.com.br/sobre" },
+        {
+          "fonte": "noticia",
+          "texto": "A Exemplo inaugurou...",
+          "url": "https://jornal.com.br/...",
+          "data": "2026-10-20"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Regras (o `gravar` cobra as marcadas com \*):
+
+- Só fato que está escrito na página, com a `url` dela\*. Nada de opinião, palpite ou
+  adjetivo do site ("líder", "referência") virando fato.
+- Texto em português, 1 a 2 frases, sem e-mail, telefone nem link no texto\*.
+- `site` só com url do próprio domínio\*; matéria de outro site é `noticia`, com `data`
+  (AAAA-MM-DD ou AAAA-MM)\*. Notícia com mais de 12 meses entra, mas não é "recente":
+  o revisor reprova carta que chama de recente notícia antiga ou sem notícia usada.
+- `linkedin-empresa` só com url `linkedin.com/company/...`\*. Perfil de pessoa não entra.
+- Nada sobre pessoas além do que a própria empresa publica; sem nome de funcionário,
+  vida pessoal ou cargo de terceiros. Notícia ruim para a empresa (queda, processo,
+  demissão) pode ficar registrada, mas a carta não abre com ela.
+- Empresa sem nada verificável fica sem pesquisa: melhor "sem gancho" que fato inventado.
+- `gravar` soma aos fatos que já existem (ids antigos não mudam). `--substituir` troca tudo
+  e reinicia os ids: só usar se nenhuma carta do lote atual cita os ids antigos.
+
 ## 4. Relatório semanal ao Luigi (sexta ou quando pedir)
 
 Fonte: `outbound:report` + console. Formato: (1) respostas e INTERESSADOS
@@ -112,22 +284,24 @@ como tendência; número ruim se reporta igual número bom.
 
 ## 5. Mapa de arquivos
 
-| O quê                                  | Onde                                                                                                                                                                                                                                           |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Identidade/regras do MORK              | `.agents/mork/MORK.md`                                                                                                                                                                                                                         |
-| Motor, store, lint, assinatura         | `src/lib/outbound/` (assinatura: `signature.ts`)                                                                                                                                                                                               |
-| CLIs                                   | `scripts/outbound/` · utilitários one-shot em `scripts/dev/`                                                                                                                                                                                   |
-| Copy das campanhas + guia              | `src/content/outbound/`                                                                                                                                                                                                                        |
-| Console (código)                       | `src/app/interno/outbound/` · guard de login `src/proxy.ts` · rotas `/interno/login`, `/api/outbound/auth/callback`, `/interno/logout`                                                                                                         |
-| Console (hospedado)                    | https://mork.bedreamy.com.br/interno/outbound — Vercel, login por link mágico (allowlist `OUTBOUND_TEAM_EMAILS`)                                                                                                                               |
-| Dados vivos (PII)                      | banco Postgres Neon (`OUTBOUND_DATABASE_URL`, compartilhado console ↔ CLIs) · sem a env: `.outbound/` (dev/demo) · planilhas em `docs/CONTATOS/` · backups `pnpm outbound:db pull` (gitignored)                                                |
-| Env (chave Resend, from/reply, banco)  | `.env.local` no PC · Vercel → Settings → Environment Variables (nomes em `.env.example`)                                                                                                                                                       |
-| Deploy da plataforma                   | `docs/DEPLOY-PLATAFORMA.md`                                                                                                                                                                                                                    |
-| CRM piloto (núcleo, IA, demandas)      | `src/lib/outbound/crm-core.ts`, `demands-core.ts`, `ai.ts`, `agent-log.ts` · CLIs `outbound:crm`, `outbound:demandas` · páginas pipeline, hoje, contatos/[id], demandas, mork, configuracao                                                    |
-| Aquário (organograma vivo do time)     | src/lib/outbound/team.ts (cadeiras + status derivado das demandas) · src/app/interno/outbound/aquario.tsx + aquario-rede.tsx (canvas) · fixo à direita em telas largas; aba MORK nas demais                                                    |
-| Agenda (futuro da operação, dia a dia) | src/lib/outbound/agenda-core.ts (forecast puro do computePlan + merge de tarefas/reuniões) · página /interno/outbound/agenda · Stat Amanhã na cadência na visão geral                                                                          |
-| Time de agentes (subagentes do MORK)   | `.claude/agents/` (slugs internos estáveis): NIX=verbo (copy), THAO=garimpo (leads/ICP), TAY=trato (respostas/CRM), ZED=forja (plataforma) — nomes públicos curtos desde 2026-09-02; 5ª vaga MIRA reservada; demitir só com permissão do Luigi |
-| Spec e decisões                        | `docs/PRD-EMAIL-OUTBOUND.md` (§28 operação, §29 plataforma) · ADR-019…024 em `docs/DECISIONS.md`                                                                                                                                               |
+| O quê                                  | Onde                                                                                                                                                                                                                                                                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Identidade/regras do MORK              | `.agents/mork/MORK.md`                                                                                                                                                                                                                                                                                                                     |
+| Motor, store, lint, assinatura         | `src/lib/outbound/` (assinatura: `signature.ts`)                                                                                                                                                                                                                                                                                           |
+| CLIs                                   | `scripts/outbound/` · utilitários one-shot em `scripts/dev/`                                                                                                                                                                                                                                                                               |
+| Copy das campanhas + guia              | `src/content/outbound/`                                                                                                                                                                                                                                                                                                                    |
+| Console (código)                       | `src/app/interno/outbound/` · guard de login `src/proxy.ts` · rotas `/interno/login`, `/api/outbound/auth/callback`, `/interno/logout`                                                                                                                                                                                                     |
+| Console (hospedado)                    | https://mork.bedreamy.com.br/interno/outbound — Vercel, login por link mágico (allowlist `OUTBOUND_TEAM_EMAILS`)                                                                                                                                                                                                                           |
+| Dados vivos (PII)                      | banco Postgres Neon (`OUTBOUND_DATABASE_URL`, compartilhado console ↔ CLIs) · sem a env: `.outbound/` (dev/demo) · planilhas em `docs/CONTATOS/` · backups `pnpm outbound:db pull` (gitignored)                                                                                                                                            |
+| Env (chave Resend, from/reply, banco)  | `.env.local` no PC · Vercel → Settings → Environment Variables (nomes em `.env.example`)                                                                                                                                                                                                                                                   |
+| Deploy da plataforma                   | `docs/DEPLOY-PLATAFORMA.md`                                                                                                                                                                                                                                                                                                                |
+| CRM piloto (núcleo, IA, demandas)      | `src/lib/outbound/crm-core.ts`, `demands-core.ts`, `ai.ts`, `agent-log.ts` · CLIs `outbound:crm`, `outbound:demandas` · páginas pipeline, hoje, contatos/[id], demandas, mork, configuracao                                                                                                                                                |
+| Aquário (organograma vivo do time)     | src/lib/outbound/team.ts (cadeiras + status derivado das demandas) · src/app/interno/outbound/aquario.tsx + aquario-rede.tsx (canvas) · fixo à direita em telas largas; aba MORK nas demais                                                                                                                                                |
+| Agenda (futuro da operação, dia a dia) | src/lib/outbound/agenda-core.ts (forecast puro do computePlan + merge de tarefas/reuniões) · página /interno/outbound/agenda · Stat Amanhã na cadência na visão geral                                                                                                                                                                      |
+| Cartas únicas e caixa própria          | `src/lib/outbound/mailbox.ts` (canal SMTP, mensagem, erros), `cartas-envio.ts` (plano e gotejamento), `cartas-aprovacao.ts`, `mailbox-setup.ts` · CLIs `scripts/outbound/cartas.ts` + `cartas-enviar.ts` (aprovar, enviar, pendentes) e `scripts/outbound/mailbox.ts` (setup, test, status) · ADR-027 e ADR-028                            |
+| Vigia da caixa (IMAP, só leitura)      | `src/lib/outbound/caixa-core.ts` (triagem, classificação, `sequenciaParada`, `resumoCaixa`; puro), `caixa-imap.ts` (único arquivo que fala IMAP), `caixa.ts` (efeitos e passada), `caixa-vigia.ts` (laço, aviso do Mac) · CLI `scripts/outbound/caixa.ts` · `scripts/outbound/install-caixa-mac.sh` · coleções `inbox` e `caixa` · ADR-029 |
+| Time de agentes (subagentes do MORK)   | `.claude/agents/` (slugs internos estáveis): NIX=verbo (copy), THAO=garimpo (leads/ICP), TAY=trato (respostas/CRM), ZED=forja (plataforma) — nomes públicos curtos desde 2026-09-02; 5ª vaga MIRA reservada; demitir só com permissão do Luigi                                                                                             |
+| Spec e decisões                        | `docs/PRD-EMAIL-OUTBOUND.md` (§28 operação, §29 plataforma) · ADR-019…024 em `docs/DECISIONS.md`                                                                                                                                                                                                                                           |
 
 ## 6. Estado em 2026-09-01 (atualizar quando mudar de fase)
 

@@ -1,0 +1,81 @@
+Received: from AM0PR01MB0008.eurprd01.prod.exchangelabs.example.net (2603:10a6:208:1::30)
+ by mx.remetente.example.com with HTTPS; Mon, 7 Dec 2026 12:20:12 +0000
+MIME-Version: 1.0
+From: Microsoft Outlook
+	<MicrosoftExchange329e71ec88ae4615bbc36ab6ce41109e@grupo-oeste.example.com>
+To: <dono@remetente.example.com>
+Date: Mon, 7 Dec 2026 12:20:11 +0000
+Content-Type: multipart/report; report-type=delivery-status;
+	boundary="f1x7ure8-a1b2-4c3d-8e9f-000000000008"
+X-MS-Exchange-Organization-SCL: -1
+X-MS-Exchange-Message-Is-Ndr:
+Content-Language: pt-BR
+Message-ID: <f1x7ure8-0008-4c3d-8e9f-aaaaaaaaaaaa@AM0PR01MB0008.eurprd01.prod.exchangelabs.example.net>
+In-Reply-To: <0a1b2c3d-0008-4000-8000-000000000001@remetente.example.com>
+References: <0a1b2c3d-0008-4000-8000-000000000001@remetente.example.com>
+Thread-Topic: =?utf-8?B?ZnJldGUgZSBjb3Rhw6fDo28=?=
+Thread-Index: AQHbFixture0008
+Subject: =?utf-8?B?TsOjbyDDqSBwb3Nzw612ZWwgZW50cmVnYXI6IGZyZXRlIGUgY290YcOnw6Nv?=
+Auto-Submitted: auto-replied
+
+--f1x7ure8-a1b2-4c3d-8e9f-000000000008
+Content-Type: multipart/alternative; differences=Content-Type;
+	boundary="f1x7ure8-a1b2-4c3d-8e9f-00000000000b"
+
+--f1x7ure8-a1b2-4c3d-8e9f-00000000000b
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Falha na entrega para estes destinat=C3=A1rios ou grupos:
+
+helena@grupo-oeste.example.com<mailto:helena@grupo-oeste.example.com>
+O endere=C3=A7o de email inserido n=C3=A3o p=C3=B4de ser encontrado. Verifi=
+que o endere=C3=A7o de email do destinat=C3=A1rio e tente reenviar a mensag=
+em.
+
+Informa=C3=A7=C3=B5es de diagn=C3=B3stico para administradores:
+
+Servidor gerador: AM0PR01MB0008.eurprd01.prod.exchangelabs.example.net
+
+helena@grupo-oeste.example.com
+Remote server returned '550 5.1.10 RESOLVER.ADR.RecipientNotFound; Recipien=
+t not found by SMTP address lookup'
+
+--f1x7ure8-a1b2-4c3d-8e9f-00000000000b
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><p><b>Falha na entrega para estes destinat=C3=A1rios ou grupos:=
+</b></p><p>helena@grupo-oeste.example.com</p></body></html>
+
+--f1x7ure8-a1b2-4c3d-8e9f-00000000000b--
+
+--f1x7ure8-a1b2-4c3d-8e9f-000000000008
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns;AM0PR01MB0008.eurprd01.prod.exchangelabs.example.net
+Received-From-MTA: dns;mail-sor-f41.google.example.com
+Arrival-Date: Mon, 7 Dec 2026 12:20:10 +0000
+
+Final-Recipient: rfc822;helena@grupo-oeste.example.com
+Action: failed
+Status: 5.1.10
+Diagnostic-Code: smtp;550 5.1.10 RESOLVER.ADR.RecipientNotFound; Recipient not found by SMTP address lookup
+
+--f1x7ure8-a1b2-4c3d-8e9f-000000000008
+Content-Type: message/rfc822
+
+Received: from mail-sor-f41.google.example.com (203.0.113.41) by
+ AM0PR01MB0008.eurprd01.prod.exchangelabs.example.net with Microsoft SMTP Server;
+ Mon, 7 Dec 2026 12:20:10 +0000
+From: Dono da Caixa <dono@remetente.example.com>
+To: helena@grupo-oeste.example.com
+Subject: =?utf-8?B?ZnJldGUgZSBjb3Rhw6fDo28=?=
+Message-ID: <0a1b2c3d-0008-4000-8000-000000000001@remetente.example.com>
+Date: Mon, 07 Dec 2026 09:20:05 -0300
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Helena, uma pergunta sobre o frete.
+
+--f1x7ure8-a1b2-4c3d-8e9f-000000000008--

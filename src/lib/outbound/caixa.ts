@@ -1,0 +1,552 @@
+import { createHash } from "node:crypto";
+import { logger } from "../observability/logger";
+import {
+  citaIdProprioDesconhecido,
+  classificar,
+  enderecoDe,
+  destinatariosComFalha,
+  indexarEstado,
+  inicioDaReleitura,
+  lerRelatorio,
+  planoDeLeitura,
+  resumoCaixa,
+  triar,
+  type Classificacao,
+  type IndiceDaCaixa,
+  type Pasta,
+  type ResumoCaixa,
+  type TipoDeClassificacao,
+} from "./caixa-core";
+import { ErroDaCaixaImap, parsearMensagem, type ClienteDaCaixa } from "./caixa-imap";
+import { isTerminalSendStatus } from "./sync-core";
+import { newId, normalizeEmail, type OutboundStore } from "./store";
+import type { AgentActivity, CaixaCursor, CaixaEstado, Contact, InboxItem, SendRecord, StopReason } from "./types";
+
+/**
+ * Vigia da caixa (PRD-PROSPECT §6.6, ADR-029): efeitos e a passada de leitura.
+ *
+ * Uma passada tem duas metades que nunca se misturam:
+ * 1. REDE, fora do lock: lê cabeçalhos desde o cursor, tria, baixa só o que é
+ *    nosso e classifica (`caixa-core.ts`, sem IA).
+ * 2. STORE, curta e sob o lock que quem chama entrega em `exclusivo`: grava o
+ *    que foi achado (`registrarNaCaixa`) e o cursor.
+ *
+ * Nada de mensagem sem relação com envio nosso chega à metade 2: dela só se
+ * guarda o número do UID já lido. Log daqui leva só ids, tipo e contagem.
+ */
+
+/** Com que frequência o vigia grava "estou lendo" no store quando não há nada novo (o banco hospedado cobra por tempo acordado). */
+export const BATIMENTO_NO_STORE_MS = 30 * 60_000;
+/** Validade do estado (envios, contatos, supressões) em memória do vigia. */
+export const BASE_TTL_MS = 10 * 60_000;
+/** Texto gravado de uma mensagem, no máximo. */
+export const MAX_TEXTO_GRAVADO = 8000;
+const MAX_ASSUNTO_GRAVADO = 300;
+const MAX_FALHAS_GUARDADAS = 50;
+
+export type ClassificacaoNossa = Exclude<Classificacao, { tipo: "ignorar" }>;
+
+/** Uma mensagem da caixa já classificada como nossa, pronta para gravar. */
+export interface Achado {
+  classificacao: ClassificacaoNossa;
+  /** `Message-ID` normalizado da mensagem recebida (ou a chave de reserva quando ela não tem). */
+  messageId: string;
+  assunto: string;
+  recebidaEm: string;
+  /**
+   * Endereços ligados à mensagem (quem pediu para sair, quem não recebeu). Ficam
+   * SÓ em memória, para a supressão: nunca vão para o documento nem para o log.
+   */
+  enderecos: string[];
+}
+
+export interface AvisoDeResposta {
+  tipo: "resposta" | "descadastro";
+  primeiroNome: string;
+  empresa: string;
+  revisar: boolean;
+}
+
+export interface ResultadoDoRegistro {
+  gravadas: InboxItem[];
+  duplicadas: number;
+  suprimidos: number;
+  avisos: AvisoDeResposta[];
+}
+
+/** Chave de evento sem expor o `Message-ID` de terceiros. */
+export function chaveDaMensagem(messageId: string): string {
+  return createHash("sha256").update(messageId).digest("hex").slice(0, 20);
+}
+
+function cortar(texto: string, max: number): string {
+  return texto.length <= max ? texto : `${texto.slice(0, max - 1)}…`;
+}
+
+function primeiroNome(contato: Contact | undefined): string {
+  return contato?.nome.trim().split(/\s+/)[0] ?? "";
+}
+
+const RESUMO_DA_ATIVIDADE: Record<string, string> = {
+  resposta: "Resposta de gente recebida na caixa. Aguardando classificação.",
+  "resposta-revisar":
+    "Resposta de gente recebida na caixa, marcada para revisão: pode ser pedido de descadastro. Aguardando classificação.",
+  descadastro: "Pedido de descadastro recebido na caixa. Supressão aplicada na hora e toques seguintes cancelados.",
+  bounce: "Bounce definitivo lido na caixa. Endereço suprimido e sequência parada.",
+  "bounce-revisar": "Relatório de entrega sem código legível na caixa. Sequência parada até alguém conferir.",
+};
+
+/**
+ * Grava o que o vigia achou. Chame SOB o lock (`runExclusive`); aqui não há rede.
+ *
+ * Idempotente: dedupe pelo `Message-ID` da mensagem recebida, e cada efeito é
+ * seguro de repetir. A ordem é a do que não pode falhar primeiro: supressão,
+ * depois contato, sequências e envio, e por último o documento da `inbox` (que é
+ * a marca de "já tratado"). Se o processo morrer no meio, a próxima passada refaz.
+ */
+export async function registrarNaCaixa(
+  store: OutboundStore,
+  achados: readonly Achado[],
+  agora: Date,
+): Promise<ResultadoDoRegistro> {
+  const resultado: ResultadoDoRegistro = { gravadas: [], duplicadas: 0, suprimidos: 0, avisos: [] };
+  if (achados.length === 0) return resultado;
+
+  const [inbox, sends, contacts, enrollments] = await Promise.all([
+    store.inbox(),
+    store.sends(),
+    store.contacts(),
+    store.enrollments(),
+  ]);
+  const jaTratadas = new Set(inbox.map((i) => i.messageId));
+  const contatoPorId = new Map(contacts.map((c) => [c.id, c]));
+  const sendPorId = new Map(sends.map((s) => [s.id, s]));
+  let contatosMudaram = false;
+  let sequenciasMudaram = false;
+  let enviosMudaram = false;
+  const atividades: AgentActivity[] = [];
+
+  const pararSequencias = (contactId: string, status: "replied" | "stopped", stopReason: StopReason) => {
+    for (const e of enrollments) {
+      if (e.contactId !== contactId || e.status !== "active") continue;
+      e.status = status;
+      e.stopReason = stopReason;
+      sequenciasMudaram = true;
+    }
+  };
+
+  const suprimir = async (
+    contato: Contact | undefined,
+    extras: readonly string[],
+    reason: "unsubscribe" | "hard_bounce",
+  ) => {
+    const emails = new Set([contato?.email ?? "", ...extras].map((e) => normalizeEmail(e)).filter((e) => e !== ""));
+    for (const email of emails) {
+      if (await store.suppress({ email, reason, origin: "caixa" })) resultado.suprimidos += 1;
+    }
+    if (contato && contato.status !== "suppressed") {
+      contato.status = "suppressed";
+      contatosMudaram = true;
+    }
+  };
+
+  for (const achado of achados) {
+    if (jaTratadas.has(achado.messageId)) {
+      resultado.duplicadas += 1;
+      continue;
+    }
+    jaTratadas.add(achado.messageId);
+    const c = achado.classificacao;
+    const contato = contatoPorId.get(c.contactId);
+    const send = sendPorId.get(c.sendId);
+    const campaignSlug = send?.campaignSlug ?? "caixa";
+    const chave = chaveDaMensagem(achado.messageId);
+    const evento = (type: "suppressed" | "bounced" | "delivery_delayed") =>
+      store.appendEvent({
+        sendId: c.sendId,
+        campaignSlug,
+        type,
+        sourceKey: `caixa:${chave}:${type}`,
+        occurredAt: achado.recebidaEm,
+      });
+
+    const item: InboxItem = {
+      id: newId(),
+      contactId: c.contactId,
+      ...(c.letterId ? { letterId: c.letterId } : {}),
+      sendId: c.sendId,
+      recebidaEm: achado.recebidaEm,
+      assunto: cortar(achado.assunto, MAX_ASSUNTO_GRAVADO),
+      texto: c.tipo === "bounce" ? "" : cortar(c.texto, MAX_TEXTO_GRAVADO),
+      messageId: achado.messageId,
+      tipo: c.tipo,
+      revisar: c.revisar,
+      registradaEm: agora.toISOString(),
+    };
+    let atividade: string | undefined;
+
+    if (c.tipo === "descadastro") {
+      // Lei 3 do MORK: fora para sempre, em todas as campanhas, na hora.
+      await suprimir(contato, achado.enderecos, "unsubscribe");
+      pararSequencias(c.contactId, "stopped", "unsubscribe");
+      await evento("suppressed");
+      atividade = "descadastro";
+      resultado.avisos.push({
+        tipo: "descadastro",
+        primeiroNome: primeiroNome(contato),
+        empresa: contato?.empresa ?? "",
+        revisar: false,
+      });
+    } else if (c.tipo === "bounce") {
+      item.bounce = { definitivo: c.definitivo, ...(c.status ? { status: c.status } : {}) };
+      if (c.definitivo) {
+        await suprimir(contato, achado.enderecos, "hard_bounce");
+        pararSequencias(c.contactId, "stopped", "bounce");
+        if (send && !isTerminalSendStatus(send.status)) {
+          send.status = "bounced";
+          send.error = c.status ? `DSN ${c.status}` : "DSN sem código";
+          enviosMudaram = true;
+        }
+        await evento("bounced");
+        await evento("suppressed");
+        atividade = "bounce";
+      } else if (c.revisar) {
+        atividade = "bounce-revisar";
+      } else {
+        await evento("delivery_delayed");
+      }
+    } else if (c.tipo === "ausencia") {
+      if (c.voltaEm) item.voltaEm = c.voltaEm;
+      // Resposta automática não é resposta de gente: nenhuma sequência pára.
+    } else {
+      // Resposta de gente: nenhum toque a mais. Quem decide interesse é o TAY ou o Luigi.
+      pararSequencias(c.contactId, "replied", "reply");
+      atividade = c.revisar ? "resposta-revisar" : "resposta";
+      resultado.avisos.push({
+        tipo: "resposta",
+        primeiroNome: primeiroNome(contato),
+        empresa: contato?.empresa ?? "",
+        revisar: c.revisar,
+      });
+    }
+
+    resultado.gravadas.push(item);
+    if (atividade) {
+      atividades.push({
+        id: newId(),
+        actor: "sistema",
+        kind: "crm",
+        summary: RESUMO_DA_ATIVIDADE[atividade] as string,
+        refs: { contactId: c.contactId, campaignSlug },
+        at: agora.toISOString(),
+      });
+    }
+  }
+
+  if (resultado.gravadas.length === 0) return resultado;
+  if (contatosMudaram) await store.saveContacts(contacts);
+  if (sequenciasMudaram) await store.saveEnrollments(enrollments);
+  if (enviosMudaram) await store.saveSends(sends);
+  await store.saveInbox([...inbox, ...resultado.gravadas]);
+  if (atividades.length > 0) {
+    await store.saveAgentActivities([...(await store.agentActivities()), ...atividades]);
+  }
+  for (const item of resultado.gravadas) {
+    logger.info("outbound.caixa.registrada", {
+      tipo: item.tipo,
+      inboxId: item.id,
+      contactId: item.contactId,
+      letterId: item.letterId ?? null,
+      revisar: item.revisar,
+    });
+  }
+  return resultado;
+}
+
+/* ─── Passada ──────────────────────────────────────────────────────────────── */
+
+/** O que o vigia mantém em memória entre uma passada e outra. Uma execução de `check` usa uma sessão nova. */
+export interface SessaoDaCaixa {
+  caixa?: CaixaEstado;
+  indice?: IndiceDaCaixa;
+  sends?: SendRecord[];
+  baseEm?: number;
+  /** Última vez em que cursor e última leitura foram para o store. */
+  gravadoEm?: number;
+}
+
+export interface DepsDaPassada {
+  store: OutboundStore;
+  /** Lock do store. A CLI passa `(fn) => runExclusive("caixa", fn)`. */
+  exclusivo: <T>(fn: () => Promise<T>) => Promise<T>;
+  agora: () => Date;
+  /** Endereço da própria caixa (`OUTBOUND_SMTP_USER`). */
+  enderecoProprio: string;
+  utcOffset?: string;
+}
+
+export interface OpcoesDaPassada {
+  /** Classifica e conta, sem gravar nada (nem o cursor). */
+  dryRun?: boolean;
+  pastas?: readonly Pasta[];
+  /** Grava cursor e última leitura mesmo sem nada novo (`check`). O vigia grava só quando há o que gravar ou no batimento. */
+  gravarSempre?: boolean;
+}
+
+export interface ResultadoDaPassada {
+  /** Mensagens novas cujos cabeçalhos foram triados. */
+  vistas: number;
+  contagem: Record<TipoDeClassificacao, number>;
+  gravadas: number;
+  duplicadas: number;
+  falhas: number;
+  avisos: AvisoDeResposta[];
+  /** Pastas em que a leitura recomeçou (primeira vez ou UIDVALIDITY novo). */
+  recomecos: Array<{ pasta: Pasta; motivo: "primeira-leitura" | "uidvalidity-mudou" }>;
+}
+
+async function carregarBase(deps: DepsDaPassada, sessao: SessaoDaCaixa): Promise<void> {
+  const [sends, contatos, supressoes] = await Promise.all([
+    deps.store.sends(),
+    deps.store.contacts(),
+    deps.store.suppressions(),
+  ]);
+  sessao.sends = sends;
+  sessao.indice = indexarEstado({ sends, contatos, supressoes, enderecoProprio: deps.enderecoProprio });
+  sessao.baseEm = deps.agora().getTime();
+}
+
+function chaveDeReserva(pasta: Pasta, uidValidity: string, uid: number): string {
+  return `<sem-id-${chaveDaMensagem(`${pasta}:${uidValidity}:${uid}`)}@caixa.local>`;
+}
+
+/** O cursor em memória vale, salvo quando outro processo já leu mais longe no MESMO UIDVALIDITY. */
+function mesclarCursor(salvo: CaixaCursor | undefined, lido: CaixaCursor | undefined): CaixaCursor | undefined {
+  if (!lido) return salvo;
+  if (salvo && salvo.uidValidity === lido.uidValidity && salvo.ultimoUid > lido.ultimoUid) return salvo;
+  return lido;
+}
+
+/**
+ * Uma passada: lê o que chegou desde o cursor nas pastas pedidas e grava o que é
+ * nosso. Idempotente. Erro de UMA mensagem não derruba a passada (vira falha
+ * registrada por pasta e UID); erro de conexão interrompe, grava o que já foi
+ * lido e sobe como `ErroDaCaixaImap`.
+ */
+export async function passada(
+  cliente: ClienteDaCaixa,
+  deps: DepsDaPassada,
+  sessao: SessaoDaCaixa,
+  opts: OpcoesDaPassada = {},
+): Promise<ResultadoDaPassada> {
+  const pastas = opts.pastas ?? (["spam", "entrada"] as const);
+  const resultado: ResultadoDaPassada = {
+    vistas: 0,
+    contagem: { ignorar: 0, resposta: 0, descadastro: 0, ausencia: 0, bounce: 0 },
+    gravadas: 0,
+    duplicadas: 0,
+    falhas: 0,
+    avisos: [],
+    recomecos: [],
+  };
+  if (!sessao.caixa) sessao.caixa = (await deps.store.caixaEstado())[0] ?? { id: "caixa" };
+  if (!sessao.indice || deps.agora().getTime() - (sessao.baseEm ?? 0) > BASE_TTL_MS) await carregarBase(deps, sessao);
+
+  const achados: Achado[] = [];
+  const falhas: NonNullable<CaixaEstado["falhas"]> = [];
+  const cursores: Partial<Record<Pasta, CaixaCursor>> = {};
+  let baseRecarregada = false;
+  let erroDeConexao: ErroDaCaixaImap | null = null;
+
+  try {
+    for (const pasta of pastas) {
+      const info = await cliente.abrir(pasta);
+      if (!info) continue;
+      const plano = planoDeLeitura(sessao.caixa[pasta], info);
+      let depois: number;
+      if (plano.modo === "continuar") depois = plano.depoisDoUid;
+      else {
+        const desde = inicioDaReleitura(sessao.sends ?? [], deps.agora());
+        const primeiro = desde ? await cliente.primeiroUidDesde(desde) : null;
+        depois = primeiro === null ? info.uidNext - 1 : primeiro - 1;
+        resultado.recomecos.push({ pasta, motivo: plano.motivo });
+      }
+      cursores[pasta] = { uidValidity: info.uidValidity, ultimoUid: depois };
+
+      for (const lido of await cliente.listarCabecalhos(depois)) {
+        resultado.vistas += 1;
+        try {
+          const quando = new Date(lido.recebidaEm);
+          let indice = sessao.indice as IndiceDaCaixa;
+          let triagem = triar(lido.cabecalhos, indice, pasta, quando);
+          if (triagem.acao === "ignorar" && !baseRecarregada && citaIdProprioDesconhecido(lido.cabecalhos, indice)) {
+            // Cita um Message-ID do nosso domínio que a memória não conhece: envio feito depois da última carga.
+            await carregarBase(deps, sessao);
+            baseRecarregada = true;
+            indice = sessao.indice as IndiceDaCaixa;
+            triagem = triar(lido.cabecalhos, indice, pasta, quando);
+          }
+
+          let classificacao: Classificacao = { tipo: "ignorar" };
+          if (triagem.acao === "sondar") {
+            const partes = await cliente.sondarRelatorio(lido.uid);
+            const relatorio = partes ? lerRelatorio(partes) : undefined;
+            const sondada = relatorio
+              ? classificar(
+                  {
+                    cabecalhos: lido.cabecalhos,
+                    remetente: enderecoDe(lido.cabecalhos.from),
+                    recebidaEm: lido.recebidaEm,
+                    relatorio,
+                  },
+                  indice,
+                  { pasta, utcOffset: deps.utcOffset },
+                )
+              : classificacao;
+            // Só agora, com o vínculo provado pelos campos de máquina, a mensagem pode ser baixada.
+            if (sondada.tipo !== "ignorar") triagem = { acao: "ler" };
+          }
+          if (triagem.acao === "ler") {
+            const fonte = await cliente.baixar(lido.uid);
+            if (fonte) {
+              const lida = await parsearMensagem(fonte, lido.recebidaEm);
+              classificacao = classificar(lida.mensagem, indice, { pasta, utcOffset: deps.utcOffset });
+              if (classificacao.tipo !== "ignorar") {
+                achados.push({
+                  classificacao,
+                  messageId: lida.messageId || chaveDeReserva(pasta, info.uidValidity, lido.uid),
+                  assunto: lida.mensagem.assunto ?? "",
+                  recebidaEm: lido.recebidaEm,
+                  enderecos:
+                    classificacao.tipo === "descadastro"
+                      ? [lida.mensagem.remetente]
+                      : classificacao.tipo === "bounce"
+                        ? [
+                            ...destinatariosComFalha(lida.mensagem.cabecalhos),
+                            lida.mensagem.relatorio?.destinatario ?? "",
+                          ]
+                        : [],
+                });
+              }
+            }
+          }
+          resultado.contagem[classificacao.tipo] += 1;
+        } catch (err) {
+          if (err instanceof ErroDaCaixaImap) throw err;
+          // Uma mensagem com defeito não pára o vigia. No log vai só onde ela está, nunca o que ela diz.
+          resultado.falhas += 1;
+          falhas.push({ pasta, uid: lido.uid, em: deps.agora().toISOString() });
+          logger.warn("outbound.caixa.mensagem_falhou", {
+            pasta,
+            uid: lido.uid,
+            erro: err instanceof Error ? err.name : "erro",
+          });
+        }
+        (cursores[pasta] as CaixaCursor).ultimoUid = Math.max((cursores[pasta] as CaixaCursor).ultimoUid, lido.uid);
+      }
+    }
+  } catch (err) {
+    if (!(err instanceof ErroDaCaixaImap)) throw err;
+    erroDeConexao = err;
+  }
+
+  if (opts.dryRun) {
+    if (erroDeConexao) throw erroDeConexao;
+    return resultado;
+  }
+
+  const agora = deps.agora();
+  const leuTudo = erroDeConexao === null;
+  const emMemoria: CaixaEstado = {
+    ...sessao.caixa,
+    ...(cursores.entrada ? { entrada: cursores.entrada } : {}),
+    ...(cursores.spam ? { spam: cursores.spam } : {}),
+    ...(leuTudo ? { ultimaLeituraEm: agora.toISOString() } : {}),
+  };
+  sessao.caixa = emMemoria;
+  const batimentoVencido = agora.getTime() - (sessao.gravadoEm ?? 0) >= BATIMENTO_NO_STORE_MS;
+  if (
+    achados.length > 0 ||
+    falhas.length > 0 ||
+    opts.gravarSempre ||
+    batimentoVencido ||
+    resultado.recomecos.length > 0
+  ) {
+    await deps.exclusivo(async () => {
+      const registro = await registrarNaCaixa(deps.store, achados, agora);
+      resultado.gravadas = registro.gravadas.length;
+      resultado.duplicadas = registro.duplicadas;
+      resultado.avisos = registro.avisos;
+      const salvo = (await deps.store.caixaEstado())[0];
+      const novo: CaixaEstado = {
+        id: "caixa",
+        ...(mesclarCursor(salvo?.entrada, emMemoria.entrada)
+          ? { entrada: mesclarCursor(salvo?.entrada, emMemoria.entrada) }
+          : {}),
+        ...(mesclarCursor(salvo?.spam, emMemoria.spam) ? { spam: mesclarCursor(salvo?.spam, emMemoria.spam) } : {}),
+        ...((emMemoria.ultimaLeituraEm ?? salvo?.ultimaLeituraEm)
+          ? { ultimaLeituraEm: emMemoria.ultimaLeituraEm ?? salvo?.ultimaLeituraEm }
+          : {}),
+        ...([...(salvo?.falhas ?? []), ...falhas].length > 0
+          ? { falhas: [...(salvo?.falhas ?? []), ...falhas].slice(-MAX_FALHAS_GUARDADAS) }
+          : {}),
+      };
+      await deps.store.saveCaixaEstado([novo]);
+      sessao.caixa = novo;
+      sessao.gravadoEm = agora.getTime();
+    });
+    // O que acabou de ser gravado (supressão, envio devolvido) muda o estado: a próxima passada recarrega.
+    if (resultado.gravadas > 0) sessao.baseEm = 0;
+  }
+  if (erroDeConexao) throw erroDeConexao;
+  return resultado;
+}
+
+/** Grava o cursor que está em memória (o vigia chama ao encerrar). */
+export async function gravarCursor(deps: DepsDaPassada, sessao: SessaoDaCaixa): Promise<void> {
+  const emMemoria = sessao.caixa;
+  if (!emMemoria) return;
+  await deps.exclusivo(async () => {
+    const salvo = (await deps.store.caixaEstado())[0];
+    const entrada = mesclarCursor(salvo?.entrada, emMemoria.entrada);
+    const spam = mesclarCursor(salvo?.spam, emMemoria.spam);
+    const ultimaLeituraEm = emMemoria.ultimaLeituraEm ?? salvo?.ultimaLeituraEm;
+    await deps.store.saveCaixaEstado([
+      {
+        id: "caixa",
+        ...(entrada ? { entrada } : {}),
+        ...(spam ? { spam } : {}),
+        ...(ultimaLeituraEm ? { ultimaLeituraEm } : {}),
+        ...(salvo?.falhas ? { falhas: salvo.falhas } : {}),
+      },
+    ]);
+    sessao.gravadoEm = deps.agora().getTime();
+  });
+}
+
+/* ─── Status ───────────────────────────────────────────────────────────────── */
+
+export interface StatusDaCaixa {
+  estado: CaixaEstado | undefined;
+  resumo: ResumoCaixa;
+}
+
+/** Leitura pura do store para `pnpm outbound:caixa status` (sem lock, sem rede). */
+export async function statusDaCaixa(
+  store: OutboundStore,
+  opts: { agora: Date; utcOffset?: string; batimentoLocalEm?: string },
+): Promise<StatusDaCaixa> {
+  const [estados, inbox, sends] = await Promise.all([store.caixaEstado(), store.inbox(), store.sends()]);
+  const estado = estados[0];
+  const noStore = estado?.ultimaLeituraEm;
+  const local = opts.batimentoLocalEm;
+  const ultimaLeituraEm = noStore && local ? (noStore > local ? noStore : local) : (noStore ?? local);
+  return {
+    estado,
+    resumo: resumoCaixa(inbox, sends, {
+      agora: opts.agora,
+      ...(ultimaLeituraEm ? { ultimaLeituraEm } : {}),
+      ...(opts.utcOffset ? { utcOffset: opts.utcOffset } : {}),
+    }),
+  };
+}

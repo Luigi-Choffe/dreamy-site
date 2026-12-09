@@ -491,6 +491,26 @@
     [data-app="console"] .pulse-live {
       animation: console-viva 2.6s ease-in-out infinite;
     }
+    /* Calibrador: a carta entra, o carimbo do veredito bate. `scale` e `translate`
+       soltos (não `transform`) para não brigar com o arrasto do dedo nem com o giro. */
+    @keyframes calibrar-entra {
+      from {
+        opacity: 0;
+        translate: 0 10px;
+      }
+    }
+    @keyframes calibrar-carimbo {
+      from {
+        opacity: 0;
+        scale: 1.45;
+      }
+    }
+    [data-app="console"] .calibrar-entra {
+      animation: calibrar-entra 200ms var(--ease-out) backwards;
+    }
+    [data-app="console"] .calibrar-carimbo {
+      animation: calibrar-carimbo 170ms var(--ease-out) backwards;
+    }
   }
   /* Rolagem interna visível e discreta (coluna lateral do console). */
   [data-app="console"] .scroll-slim {

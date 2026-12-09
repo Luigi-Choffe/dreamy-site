@@ -18,6 +18,7 @@ import { Code, fmtDateTime, fmtInt, fmtPct, plural } from "./ui";
  */
 
 export type ConsoleTab =
+  | "central"
   | "visao-geral"
   | "hoje"
   | "agenda"
@@ -32,6 +33,8 @@ export type ConsoleTab =
   | "configuracao";
 
 const TABS: Array<{ id: ConsoleTab; label: string; href: string }> = [
+  // A Central (PRD-PROSPECT §6.7) é tela cheia, fora desta casca: a aba só leva até lá.
+  { id: "central", label: "Central", href: "/interno/outbound/central" },
   { id: "visao-geral", label: "Visão geral", href: "/interno/outbound" },
   { id: "hoje", label: "Hoje", href: "/interno/outbound/hoje" },
   { id: "agenda", label: "Agenda", href: "/interno/outbound/agenda" },
@@ -44,6 +47,9 @@ const TABS: Array<{ id: ConsoleTab; label: string; href: string }> = [
   { id: "supressao", label: "Supressão", href: "/interno/outbound/supressao" },
   { id: "configuracao", label: "Configuração", href: "/interno/outbound/configuracao" },
 ];
+
+/** Alt+1..9 continuam nas abas de sempre: a Central entrou na frente sem empurrar os atalhos. */
+const TABS_COM_ATALHO = TABS.filter((tab) => tab.id !== "central").slice(0, 9);
 
 export interface ConsoleShellProps {
   active: ConsoleTab;
@@ -133,7 +139,7 @@ export function ConsoleShell({
   return (
     <div data-app="console" className="mx-auto flex max-w-[105rem] justify-center gap-10 px-4 py-6 sm:px-6 sm:py-8">
       {/* Atalhos: "/" foca a busca; Alt+1..9 troca de aba (P1 #9 do plano). */}
-      <AtalhosDoConsole hrefs={TABS.slice(0, 9).map((tab) => consoleHref(tab.href, data.isDemo))} />
+      <AtalhosDoConsole hrefs={TABS_COM_ATALHO.map((tab) => consoleHref(tab.href, data.isDemo))} />
       {/* Toasts (portal fora deste wrapper) herdam o vidro do console (P2 #10). */}
       <MaterialRoot />
       {/* Luz ambiente do app (decorativa): dá matéria para o vidro fosco desfocar. */}
@@ -273,11 +279,11 @@ export function ConsoleShell({
           aria-label="Seções do console"
           className="mb-8 flex flex-wrap gap-1 rounded-2xl border border-border bg-surface p-1.5 text-small shadow-sm"
         >
-          {TABS.map((tab, idx) => (
+          {TABS.map((tab) => (
             <Link
               key={tab.id}
               href={consoleHref(tab.href, data.isDemo)}
-              title={idx < 9 ? `Alt+${idx + 1}` : undefined}
+              title={TABS_COM_ATALHO.includes(tab) ? `Alt+${TABS_COM_ATALHO.indexOf(tab) + 1}` : undefined}
               aria-current={tab.id === activeTab ? "page" : undefined}
               className={
                 tab.id === activeTab

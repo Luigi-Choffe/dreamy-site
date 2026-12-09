@@ -13,6 +13,15 @@
  */
 import type { HeaderMapping } from "../../src/lib/outbound/import-core";
 
+/**
+ * Coluna de STATUS DE E-MAIL do Clay ("Email Status", "Validation", "Email
+ * Verification", "Work Email Status"...). Não é campo de Contact: cai em
+ * `custom` e é respeitada pelo `pnpm outbound:verify --gratis` (invalid =
+ * invalid; catch-all/unknown = risky). Aliases novos vão na lista em
+ * src/lib/outbound/verifica-gratis.ts (re-exportada aqui para quem revisa o mapa).
+ */
+export { CLAY_EMAIL_STATUS_HEADERS } from "../../src/lib/outbound/verifica-gratis";
+
 export const CLAY_HEADER_MAP: HeaderMapping = {
   email: [
     "email",

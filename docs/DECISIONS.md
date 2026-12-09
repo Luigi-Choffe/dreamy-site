@@ -481,3 +481,120 @@ Date:
 
 Status:
 Accepted. Complementa ADR-019/023 (mesmas garantias de store para as coleções novas) e preserva integralmente ADR-020.
+
+---
+
+# ADR-026
+
+Decision:
+Carta única por lead (PRD-PROSPECT §6.2 a §6.5, fase 2): para a REDAÇÃO de cada carta, um **dossiê redigido** do lead é enviado à API da Anthropic (modelo `claude-fable-5-2`, chave `OUTBOUND_ANTHROPIC_API_KEY`, fetch direto com saída estruturada validada por zod). O dossiê (`src/lib/outbound/dossie.ts`) leva: primeiro nome, cargo, empresa, primeiros nomes dos colegas da mesma empresa e os fatos tirados do enriquecimento do Clay (headline, "Sobre", resumo do perfil, cidade e estado, descrição, setor, porte e local da empresa, notas de enriquecimento), cada fato com o campo de origem. O dossiê NÃO leva, por construção: e-mail, telefone, URL (inclusive a do LinkedIn) e sobrenome do contato. A redação roda antes de o fato existir e `carta.ts` só aceita o tipo `Dossie`, nunca `Contact`: não há parâmetro por onde o contato cru chegue ao prompt. Sem a chave da Anthropic não há carta (erro claro; a OpenAI nunca recebe dossiê). Recusa do modelo, resposta cortada e JSON fora do formato viram erro, nunca carta. O repasse da Anthropic para outro modelo dela em caso de recusa (`fallbacks`) fica desligado por padrão, porque a ordem é carta escrita pelo Fable 5.2. Toda carta passa pelo revisor determinístico (`revisor.ts`: fato, humanidade, semelhança de até 35% no lote, abertura nunca repetida entre colegas, lint de e-mail) e fica gravada com a nota na coleção aditiva `letters` (store duplo, `outbound_documents`, zero DDL). Nada disto envia e-mail: o caminho de envio e os gates do ADR-020 ficam intocados, e carta em "draft" espera a aprovação por amostra (PRD-PROSPECT §6.5).
+
+Reason:
+O molde com uma frase variável rendeu 1.444 envios, 2 respostas e 0 reuniões (PRD-PROSPECT §2 e §3). Escrever do zero para cada pessoa exige que o modelo leia o que o perfil dela diz; os agregados que o ADR-025 deixa sair (primeiro nome, cargo, indústria) são exatamente o "fato de crachá" que o diagnóstico aponta como defeito. O dossiê com fonte por fato é também o que permite ao revisor barrar afirmação inventada.
+
+Trade-off frente à regra de `ai.ts` ("PII nunca sai", ADR-025):
+A regra antiga continua valendo, sem mudança, para briefing, triagem de resposta e chat do console. Para a carta ela é relaxada de forma delimitada, e o custo é real: (1) o que sai é dado pessoal de fonte profissional pública (perfil do LinkedIn, via Clay), e primeiro nome mais cargo mais empresa mais o texto do "Sobre" podem identificar a pessoa mesmo sem sobrenome; (2) a Anthropic passa a ser operadora desse dado, e segundo a documentação da API o Fable 5.2 exige retenção de dados de 30 dias na conta e não é oferecido com retenção zero; (3) a redação é por padrão (e-mail, telefone, URL, sobrenome do contato) e não enxerga o que a própria pessoa escreveu no "Sobre" sobre terceiros ou sobre a vida pessoal. O que mitiga: o dado mínimo necessário para a tarefa, nenhum identificador de contato direto, um único operador, e o registro em `Letter.fatosUsados` e `Letter.dossieHash` do que foi usado em cada carta. A base legal do outbound (legítimo interesse, PRD-EMAIL-OUTBOUND §18) precisa cobrir este tratamento; a origem declarada do dado (`ImportBatch.origin`) continua sendo a mesma.
+
+Alternatives:
+Manter "PII nunca sai" e mandar só agregados (é o molde atual, com o resultado medido); escrever as cartas só dentro de uma sessão aberta do Claude e importar o arquivo (`outbound:cartas importar`, que é o que o piloto usa enquanto não há chave: funciona, mas não roda no ciclo automático e o dado sai do mesmo jeito); mandar o contato inteiro (mais dado do que a tarefa pede); usar a chave da OpenAI que já existe (segundo operador para o mesmo dado, e a ordem é Fable 5.2); modelo local (sem a qualidade de texto que motivou a mudança).
+
+Date:
+2026-12-08
+
+Status:
+Accepted. Confirmado pelo Luigi em 2026-12-08 ("eu aprovo os dois"). Rota principal de redação, por decisão dele no mesmo dia: as cartas são escritas por agentes dentro da sessão aberta do Claude neste Mac (tokens do plano, sem custo de API) e entram pelo `outbound:cartas importar`; a geração por API (`OUTBOUND_ANTHROPIC_API_KEY`) fica como caminho opcional, sem chave configurada. O dado tratado é o mesmo dossiê redigido nas duas rotas. Emenda o ADR-025 só no ponto da regra de PII e só para a carta. Quanto ao ADR-020: armar a automação continua sendo do Luigi; a aprovação de copy por campanha dá lugar à aprovação do guia de voz mais uma amostra por lote (lei 1 do MORK, atualizada na mesma data).
+
+---
+
+# ADR-027
+
+Decision:
+Dependência nova: `nodemailer` (`^10.6.4`, instalada a 10.6.4, licença MIT-0, zero dependências transitivas, sem script de instalação, tipos TypeScript próprios, por isso sem `@types/nodemailer`). É o único cliente SMTP do projeto e só é importado em `src/lib/outbound/mailbox.ts`, atrás da interface `MailChannel { send(msg); verify() }`: o plano e a execução de envio (`cartas-envio.ts`) não conhecem a biblioteca, e os testes trocam o transporte por um falso (`streamTransport` do próprio nodemailer para conferir os cabeçalhos, e um `MailChannel` de mentira para o resto). O transporte é criado com acesso a arquivo e a URL desligado (`disableFileAccess`, `disableUrlAccess`), TLS direto na porta 465 e STARTTLS obrigatório em qualquer outra porta, e tempos limite de conexão, saudação e socket. A versão 10.6.5 saiu no mesmo dia da instalação e ficou de fora pela trava de idade mínima de publicação do pnpm.
+
+Reason:
+A regra da casa é zero dependência nova sem ordem; a ordem veio com a decisão do Luigi de enviar pela caixa própria (ADR-028). O Node não tem cliente SMTP. Fazer com API nativa (`node:tls`) significaria escrever e manter à mão: o diálogo SMTP (EHLO, respostas de várias linhas, AUTH, MAIL FROM, RCPT TO, DATA com escape de ponto no começo de linha), a subida para TLS sem cair para texto claro, a montagem MIME (multipart/alternative, quoted-printable, assunto e nome com acento em palavra codificada da RFC 2047, dobra de cabeçalho), a defesa contra injeção de cabeçalho e a classificação de erro (o que foi recusado e o que ficou incerto). Cada um desses pontos, errado, vira mensagem malformada (sinal de spam justamente no canal em que a mensagem tem de parecer de uma pessoa), senha de app trafegando em claro, ou um destinatário extra injetado pelo assunto. É código de protocolo e de segurança que uma biblioteca madura e sem dependências resolve melhor do que nós.
+
+Alternatives:
+Cliente SMTP próprio sobre `node:tls` (os riscos acima, sem ganho); API do Gmail por `fetch`, sem dependência (exige projeto no Google Cloud, tela de consentimento, OAuth com token de atualização guardado e renovado, e ainda assim a mensagem RFC 5322 teria de ser montada à mão, porque a API recebe o texto cru; fica como caminho se o Google desligar a senha de app); `emailjs` e `smtp-client` (comunidade e manutenção menores para o mesmo papel); chamar `curl smtp://` ou `msmtp` por processo filho (senha em argumento ou em mais um arquivo de configuração, MIME à mão); manter o Resend (proibido pela política do provedor, ADR-028).
+
+Risco assumido:
+Cadeia de suprimentos de um pacote a mais (mitigado por zero dependências transitivas, versão travada no lockfile e uso isolado em um módulo). O separador MIME que o nodemailer gera (`--_NmP-...`) identifica a biblioteca para quem abrir o código-fonte da mensagem; quem lê o e-mail não vê, filtro pode ver. A data sai em UTC (`+0000`), como em vários clientes; não é ajustada.
+
+Date:
+2026-12-08
+
+Status:
+Accepted. Ordem do Luigi de 2026-12-08, repassada pelo MORK na tarefa da fase 2b. Não muda nenhuma outra regra de dependência.
+
+---
+
+# ADR-028
+
+Decision:
+Canal de envio: caixa própria no lugar do Resend. As cartas únicas (coleção `letters`) saem da caixa real do Luigi no Google Workspace (domínio bedreamy.com.br), por SMTP autenticado com senha de app (`smtp.gmail.com:465`), e não por provedor de disparo. Peças: `src/lib/outbound/mailbox.ts` (canal, mensagem, tradução de erro), `src/lib/outbound/cartas-envio.ts` (plano puro e execução), `src/lib/outbound/cartas-aprovacao.ts` (aprovação por amostra), CLIs `pnpm outbound:cartas aprovar|enviar|pendentes` e `pnpm outbound:mailbox setup|test|status`.
+
+- **Mensagem de uma pessoa.** Texto puro mais o HTML mínimo e a assinatura oficial que a casa já usa (`textToMinimalHtml`, `signature.ts`). Cabeçalhos: From, To, Subject, Message-ID, Date, MIME-Version e Content-Type; em follow-up, In-Reply-To e References. Fica de fora o que o envio pelo Resend punha: `List-Unsubscribe` (marca a mensagem como lista), `X-Entity-Ref-ID` (servia para o Gmail NÃO agrupar; aqui o follow-up tem de agrupar), as tags de campanha, contato e passo, e `Reply-To` (a resposta volta para a própria caixa). Sem pixel e sem link de rastreio.
+- **Conversa.** O `Message-ID` é gerado por nós no domínio do remetente e gravado no registro de envio ANTES do SMTP. O t2 e o t3 saem com assunto "Re: <assunto do t1>", `In-Reply-To` no t1 e `References` com a conversa.
+- **Elegível** = carta aprovada pelo Luigi (`cartaEnviavel`), não simulada, contato ativo e com e-mail verificado, fora da supressão, sem resposta registrada, sem bounce, toque vencido (t2 e t3 em dias ÚTEIS contados do toque anterior), no máximo 1 contato por empresa (domínio) por dia, colegas com 2 dias úteis de distância (ajustado em 2026-12-08, Consequência 8) e uma carta por contato.
+- **Gates do motor, sem editar o motor.** Automação armada, breaker global, janela (09:00 a 17:30, dias úteis, feriados nacionais), supressão e a regra de que um `pending` bloqueia tudo até resolução manual. `engine.ts`, `guardrails.ts`, `send.ts`, `auto.ts` e `resend.ts` não mudaram; no caminho antigo só `isPollable` ganhou uma linha, para o sync do Resend nunca consultar envio do canal `mailbox`.
+- **Teto próprio.** `OUTBOUND_MAILBOX_DAILY_CAP` (padrão 20; acima de 80 é erro de configuração), com rampa de 20 na primeira semana de envio pelo canal e mais 10 por semana até o teto. Conta só envios do canal `mailbox`.
+- **Gotejamento.** A caixa não agenda no futuro: cada execução envia no máximo `--max` (padrão 6) e-mails, com intervalo aleatório de 90 a 240 segundos, e pára se o próximo cairia fora da janela. O plano é refeito a cada e-mail. Um e-mail por seção crítica sob `runExclusive`; a espera fica fora do lock, que expira em 10 minutos.
+- **Write-ahead.** Registro `pending` (chave `carta/<letterId>/<toqueId>`) antes do SMTP, `sent` depois. Recusa do servidor ou falha de login: `failed`, sem PII, e a execução pára. Conexão que cai no meio: o registro fica `pending` e bloqueia até a conferência na pasta Enviados (`outbound:cartas pendentes`).
+
+Reason:
+PRD-PROSPECT §13.1: a política de uso do Resend proíbe e-mail frio e prevê encerramento da conta sem aviso; nenhum provedor transacional aceita. E a ordem do Luigi de 2026-12-08: "Não iremos usar nenhum provedor, iremos enviar o e-mail por nós mesmos, sem Resend, não quero que vá como e-mail marketing, mesmo que isso limite a 80 e-mails por dia."
+
+Consequências (sem enfeite):
+
+1. **Não há evento de entrega.** `sent` passa a significar "o servidor do Google aceitou a mensagem", não "chegou". O bounce volta como e-mail de devolução na própria caixa e a resposta também chega lá. Ler a caixa é a PRÓXIMA tarefa e não faz parte desta entrega. Até o leitor existir, o guard-rail de bounce está CEGO para este canal (nenhum envio `mailbox` vira `bounced` sozinho) e uma resposta só pára o follow-up se for registrada à mão (`pnpm outbound:reply --email ... --class ... --campaign cartas:<lote>`). Por isso: **volume real só depois do leitor de caixa.** Antes dele, no máximo um lote pequeno, com a caixa conferida à mão todos os dias.
+2. **O risco muda de lugar, não some.** Sai da conta do Resend e vai para a conta do Workspace e para a reputação do domínio que o Luigi usa com clientes. O Google também tem regra contra envio em massa não solicitado. O que reduz o risco é o volume baixo, a carta de fato pessoal e a lista limpa.
+3. **Sem `List-Unsubscribe`, o descadastro é por resposta.** Quem pedir para sair tem de ser suprimido no mesmo dia (lei 3 do MORK), à mão enquanto o leitor não automatiza. A linha de identificação legal continua na assinatura.
+4. **O envio depende da máquina.** Não há fila no provedor: o Mac precisa estar ligado dentro da janela, e uma execução de 6 e-mails leva até 20 minutos. O agendamento atual chama `outbound:auto`, que não envia cartas; ligar `outbound:cartas enviar` ao agendamento mexe no motor ou na instalação do agendamento e precisa de ordem do Luigi.
+5. **A senha de app dá acesso à caixa inteira**, não só ao envio. Fica no `.env.local` com permissão 600, nunca na Vercel nem em log; em caso de dúvida, revogar em myaccount.google.com/apppasswords.
+6. **A conferir no primeiro envio real:** que o Gmail mantém o nosso `Message-ID` (o comando de teste imprime o gerado para comparar com "Mostrar original") e que a mensagem enviada por SMTP aparece na pasta Enviados (é dela que depende a resolução de `pending`).
+7. **Toque no LinkedIn e relatórios** continuam olhando o passo `e1` e as campanhas do molde: carta enviada aparece na linha do tempo com o slug `cartas:<lote>`, mas não gera a tarefa de convite no LinkedIn nem entra no funil por campanha. Fica para a tela de cartas.
+8. **Ritmo de gente (2026-12-08, PRD-PROSPECT §14 melhoria 1).** O envio antigo era rajada (71% às 9h, 31% na sexta). Agora a cota do dia é o teto da rampa vezes o peso do dia (terça a quinta 100%, segunda 80%, sexta 50% e só de manhã; feriado 0), repartida entre as janelas de cartas (padrão 09:00 a 11:30 e 14:00 a 16:30, `OUTBOUND_CARTAS_JANELAS`), cada janela com cota rígida que não passa para a seguinte; o gotejamento de 90 a 240 s continua e pára no fim da janela. Por empresa: 1 contato por dia (era 2) e colegas só com 2 dias úteis de distância, follow-up incluído. O LaunchAgent `com.dreamy.prospect.cartas` (`scripts/outbound/install-cartas-mac.sh`, 3 gatilhos sorteados por janela, `--max auto`) existe mas NÃO foi instalado, e mesmo instalado e com a automação armada nada sai sem `OUTBOUND_CARTAS_ATIVO=1` no `.env.local`: ligar é decisão do Luigi. Isso fecha a pendência do item 4 sem mexer no motor nem no agendamento do `outbound:auto`.
+
+Alternatives:
+Continuar no Resend (fora da política do provedor, com a conta podendo ser encerrada sem aviso); outro provedor transacional (nenhum aceita e-mail frio); ferramenta de sequência de e-mail frio (é provedor de novo, contra a ordem); API do Gmail com OAuth (ADR-027: mais configuração e segredo maior para o mesmo resultado); caixas em domínio secundário (é a prática de mercado descrita no §13.1 e o caminho para escalar além de 80 por dia; o Luigi escolheu começar pela caixa real dele).
+
+Date:
+2026-12-08
+
+Status:
+Accepted. Ordem do Luigi de 2026-12-08. Em 2026-12-08 as credenciais já estavam no `.env.local` e o login foi conferido por `pnpm outbound:mailbox status` (conexão e autenticação; nenhuma mensagem enviada). A construção deste canal não enviou nenhum e-mail: tudo foi testado contra transporte falso. Preserva o ADR-020 (armar e aprovar continuam sendo do Luigi, pela CLI) e a lei 1 do MORK (aprovação por amostra). Substitui o Resend como canal das cartas; o motor antigo fica intacto, com as 7 campanhas do molde pausadas.
+
+---
+
+# ADR-029
+
+Decision:
+Vigia da caixa: a plataforma LÊ por IMAP a caixa de onde as cartas saem (ADR-028), porque sem provedor de disparo ninguém avisa de resposta nem de bounce. Leitura **somente leitura, por construção**: toda pasta é aberta com EXAMINE (`readOnly: true`) e a sessão é recusada se o servidor não confirmar esse modo; o adaptador (`src/lib/outbound/caixa-imap.ts`) é o único arquivo que importa `imapflow` e só usa `connect`, `list`, `mailboxOpen`, `search`, `fetch`, `fetchOne`, `logout` e `close` (teste falha se aparecer método de escrita); todo conteúdo é pedido com PEEK. O vigia nunca marca como lida, move, apaga, arquiva nem cria nada. Pastas são achadas pela função que o servidor declara (`\Inbox`, `\Junk`), nunca pelo nome (no Gmail em português elas têm nome traduzido). Credenciais: as mesmas do envio (`OUTBOUND_SMTP_USER`, `OUTBOUND_SMTP_APP_PASSWORD`); `OUTBOUND_IMAP_HOST` (padrão imap.gmail.com) e `OUTBOUND_IMAP_PORT` (padrão 993), sempre TLS direto.
+
+A caixa é pessoal do Luigi, então a leitura é em degraus:
+
+1. De TODA mensagem nova o vigia pede seis cabeçalhos (`From`, `In-Reply-To`, `References`, `Content-Type`, `X-Failed-Recipients`, `X-MS-Exchange-Message-Is-Ndr`) e a data de chegada. Assunto, destinatários e corpo não são pedidos. Com isso `triar` (núcleo puro, `caixa-core.ts`) decide se a mensagem tem relação com um envio nosso: cita um `Message-ID` que nós geramos, ou vem do endereço de um contato que recebeu carta pela caixa nos últimos 60 dias, ou é relatório de entrega que cita um envio nosso.
+2. Sem relação: fim. O corpo não é baixado, nada é gravado, nada vai para log. Do que foi visto, o store guarda só o número do UID até onde a leitura chegou.
+3. Com relação: a mensagem é baixada (até 1 MB) e classificada sem IA em resposta, descadastro, ausencia ou bounce.
+4. Única exceção ao degrau 2: relatório de entrega gerado por máquina (remetente mailer-daemon ou postmaster, `multipart/report`) que não traz o vínculo no cabeçalho. Dele o vigia pede só a parte `message/delivery-status` e os CABEÇALHOS da mensagem original devolvida, para saber se o original era um envio nosso. Não era: descartado, sem baixar o texto. Era: segue para o degrau 3. Sem isso, bounce de servidor que não seja Gmail nem Exchange passaria em branco e a sequência continuaria para um endereço morto.
+
+O que fica guardado, e só de mensagem ligada a envio nosso, na coleção aditiva `inbox` (store duplo, `outbound_documents`, zero DDL): id do contato, da carta e do envio, data de chegada, assunto, `Message-ID` da mensagem recebida (chave de dedupe), tipo, `revisar`, e o texto: em resposta e descadastro só o que a pessoa escreveu (citação do nosso e-mail e assinatura cortadas quando dá para reconhecer com segurança; na dúvida o texto inteiro), em ausencia o texto da resposta automática e a data de volta, em bounce nada além do código. Limite de 8.000 caracteres. `classificacao` e `rascunho` nascem vazios. O que NÃO é guardado: e-mail de qualquer pessoa, anexos, HTML, cabeçalhos, a mensagem crua, e qualquer coisa de mensagem sem relação com envio nosso. A coleção `caixa` (um documento) guarda os cursores (UIDVALIDITY e último UID por pasta), a hora da última leitura e, de mensagem que deu erro ao ler, só pasta e UID. O log leva ids, tipo e contagem; nunca endereço, assunto, texto ou mensagem de erro do servidor (o registro do `imapflow` fica desligado).
+
+Efeitos, todos em gravação curta sob `runExclusive` e idempotentes (rede sempre fora do lock): resposta de gente pára a sequência daquela carta (`sequenciaParada(letterId, { inbox })`, que o módulo de envio consulta); descadastro claro e curto vira supressão `unsubscribe` na hora, contato suprimido e toques cancelados, sem esperar ninguém (lei 3 do MORK); na dúvida entre descadastro e resposta comum fica como resposta com `revisar`; bounce 5.x.x vira supressão `hard_bounce`, envio `bounced` e sequência parada; bounce 4.x.x só fica registrado; relatório sem código legível não suprime, pára a sequência e pede revisão; resposta automática não pára nada. O vigia NUNCA decide se a pessoa tem interesse: isso é do agente TAY em sessão ou do Luigi.
+
+Dependências novas, por ordem do Luigi via MORK na tarefa do vigia: `imapflow` (`^2.12.2`, MIT) e `mailparser` (`^3.15.2`, MIT), as duas do mesmo autor do `nodemailer` (ADR-027), com tipos próprios e sem script de instalação. Trazem dependências transitivas (o `imapflow` 8 diretas, entre elas `pino`, que fica sem uso porque o registro está desligado; o `mailparser` 9, entre elas `html-to-text` e uma segunda cópia do `nodemailer`). Só entram no processo da CLI: nenhuma página do console importa `caixa-imap.ts` (a Central usa o `resumoCaixa` de `caixa-core.ts`, que é puro).
+
+Reason:
+Ordem do Luigi (2026-12-08): "quero mesmo que isso tenha acesso ao envio e à identificação da resposta em tempo real". Com o envio pela caixa própria o sync por polling do Resend não enxerga nada (ADR-028): sem ler a caixa, um follow-up sairia depois de a pessoa responder, um pedido de remoção esperaria alguém abrir o e-mail e o guard-rail de bounce ficaria cego. Por que não fazer com API nativa: o Node não tem cliente IMAP. Escrever um sobre `node:tls` é implementar à mão o parser do protocolo (literais, respostas não solicitadas, continuação), IDLE com reinício, UIDVALIDITY, SPECIAL-USE e BODYSTRUCTURE; e ler mensagem sem `mailparser` é reimplementar MIME aninhado, charsets (ISO-8859-1 do Outlook, quoted-printable, base64), palavra codificada no assunto e a conversão de HTML em texto quando a resposta não traz parte de texto. Um erro de parser aqui tem dois custos ruins: perder uma resposta de lead ou ler o que não devia de uma caixa pessoal. O que é regra de negócio e de privacidade (triagem, classificação, corte de citação, leitura dos campos de máquina do relatório de entrega) ficou em código nosso, puro e testado com mensagens inventadas.
+
+Limite honesto de "tempo real":
+A DETECÇÃO é em segundos: o vigia fica em IMAP IDLE e o servidor avisa quando a mensagem chega; a pasta de spam, onde o Gmail às vezes põe relatório de entrega, é conferida a cada 10 minutos. Isso vale enquanto o Mac está ligado e acordado (LaunchAgent `com.dreamy.prospect.caixa`, `scripts/outbound/install-caixa-mac.sh`). Com a tampa fechada nada é lido; ao acordar o vigia reconecta e lê o que chegou no intervalo, então o atraso é o tempo de sono. Parar a sequência, suprimir descadastro e suprimir bounce acontecem na detecção, sem ninguém. CLASSIFICAR INTERESSE e RASCUNHAR A RESPOSTA não são automáticos: dependem de uma sessão aberta do Claude (agente TAY) ou do Luigi (PRD-PROSPECT §12). O aviso do macOS a cada resposta de gente (primeiro nome e empresa, sem o texto) existe para encurtar esse intervalo. Outros limites conhecidos: resposta que o Luigi arquiva antes de o vigia ler não é vista (só a caixa de entrada é lida); resposta de gente que cai no spam não é lida (no spam só bounce); relatório de entrega fora do formato `multipart/report` e sem vínculo no cabeçalho é ignorado; e o corte de citação é por padrões conhecidos (Gmail, Outlook, Apple Mail), com o texto inteiro como reserva.
+
+Alternatives:
+API do Gmail com push (Pub/Sub): detecção sem máquina ligada, mas exige projeto no Google Cloud, OAuth com escopo de leitura da caixa inteira guardado no servidor e um endpoint público, e o dado pessoal passaria pela nuvem (fica como caminho se o Mac ligado virar gargalo). Encaminhamento automático das respostas para um endereço de inbound de provedor: recoloca um serviço de terceiro no caminho, contra a ordem, e manda para fora cópia de e-mail da caixa pessoal ou exige filtro por remetente mantido à mão a cada lote. Polling por POP3: sem pastas (o spam fica invisível), sem aviso de chegada e sem pedir só os cabeçalhos escolhidos. Baixar toda mensagem e decidir depois: mais simples e mais robusto para achar bounce, recusado porque lê o que não é nosso. Cliente IMAP próprio (riscos acima). Deixar a IA classificar tudo: a ordem é classificação técnica determinística; interesse é decisão de gente ou de agente em sessão. Registrar a resposta como `Reply` (coleção do motor): exigiria uma classe de interesse que o vigia não pode dar.
+
+Date:
+2026-12-08
+
+Status:
+Proposed. Construído e testado sem nenhuma conexão real (mensagens de fixture inventadas e cliente IMAP falso); o vigia ainda não foi ligado. A exceção do degrau 4 (sonda de relatório de entrega) e o tempo de 30 minutos entre batimentos no banco pedem o "de acordo" do Luigi. Complementa o ADR-028 e preserva o ADR-020 e a lei 3 do MORK.

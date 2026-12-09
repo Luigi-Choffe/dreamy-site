@@ -60,6 +60,18 @@ async function copyStore(from: OutboundStore, to: OutboundStore): Promise<Record
   const settings = await from.workspaceSettings();
   await to.saveWorkspaceSettings(settings);
   counts.settings = settings.length;
+  const letters = await from.letters();
+  await to.saveLetters(letters);
+  counts.letters = letters.length;
+  const inbox = await from.inbox();
+  await to.saveInbox(inbox);
+  counts.inbox = inbox.length;
+  const caixa = await from.caixaEstado();
+  await to.saveCaixaEstado(caixa);
+  counts.caixa = caixa.length;
+  const pesquisas = await from.pesquisas();
+  await to.savePesquisas(pesquisas);
+  counts.pesquisas = pesquisas.length;
   let suppressed = 0;
   for (const s of await from.suppressions()) {
     if (await to.suppress({ email: s.email, reason: s.reason, origin: s.origin })) suppressed += 1;
@@ -135,6 +147,10 @@ async function main(): Promise<void> {
       agentActivities: (await pg.agentActivities()).length,
       briefings: (await pg.briefings()).length,
       settings: (await pg.workspaceSettings()).length,
+      letters: (await pg.letters()).length,
+      inbox: (await pg.inbox()).length,
+      caixa: (await pg.caixaEstado()).length,
+      pesquisas: (await pg.pesquisas()).length,
       events: (await pg.events()).length,
     };
     printCounts("Banco (Postgres):", counts);

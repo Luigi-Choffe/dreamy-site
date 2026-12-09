@@ -60,7 +60,18 @@ export interface CandidatoToque {
 const E1_SAIU: ReadonlySet<SendRecord["status"]> = new Set(["sent", "delivered"]);
 
 /**
- * Quem JÁ RECEBEU o E1 (processado pelo provedor), está ativo, tem perfil no
+ * O primeiro e-mail da sequência: o `e1` das campanhas e, desde a carta única
+ * (PRD-PROSPECT §14, melhoria 5), o `t1` de uma carta que saiu pela caixa própria.
+ * Um `pending` da caixa nunca conta: pode não ter saído (envio incerto).
+ */
+export function ehPrimeiroEmail(send: Pick<SendRecord, "stepId" | "canal" | "letterId">): boolean {
+  if (send.stepId === "e1") return true;
+  return send.stepId === "t1" && send.canal === "mailbox" && Boolean(send.letterId);
+}
+
+/**
+ * Quem JÁ RECEBEU o E1 ou o t1 da carta (processado pelo provedor ou aceito pelo
+ * SMTP da caixa), está ativo, tem perfil no
  * LinkedIn e ainda não teve toque. Um contato conta uma vez, pelo E1 mais antigo.
  */
 export function candidatosToquePrevio(input: {
@@ -73,7 +84,7 @@ export function candidatosToquePrevio(input: {
   const out: CandidatoToque[] = [];
   const quando = (s: SendRecord): string => s.sentAt ?? s.scheduledAt ?? "";
   const e1s = input.sends
-    .filter((s) => s.stepId === "e1" && E1_SAIU.has(s.status))
+    .filter((s) => ehPrimeiroEmail(s) && E1_SAIU.has(s.status))
     .sort((a, b) => quando(a).localeCompare(quando(b)));
   for (const send of e1s) {
     const contact = byId.get(send.contactId);

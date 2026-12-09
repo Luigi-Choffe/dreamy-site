@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   candidatosToquePrevio,
+  ehPrimeiroEmail,
   linkedinUrl,
   mensagemConvite,
   planejarToquesPrevios,
@@ -181,5 +182,70 @@ describe("mensagemConvite (texto do Luigi, 2026-10-26)", () => {
   });
   it("sem nome, cumprimenta sem o nome em vez de deixar um buraco", () => {
     expect(mensagemConvite({ nome: "  " })).toMatch(/^Olá! Vi seu perfil/);
+  });
+});
+
+describe("toque depois do t1 da carta (PRD-PROSPECT §14, melhoria 5)", () => {
+  function envioDeCarta(
+    contactId: string,
+    status: SendRecord["status"],
+    sentAt: string | undefined,
+    over: Partial<SendRecord> = {},
+  ): SendRecord {
+    return {
+      id: `m-${contactId}-${over.stepId ?? "t1"}`,
+      enrollmentId: `carta:L-${contactId}`,
+      contactId,
+      campaignSlug: "cartas:piloto-01",
+      stepId: "t1",
+      idempotencyKey: `carta/L-${contactId}/${over.stepId ?? "t1"}`,
+      scheduledAt: sentAt ?? "2026-12-09T12:00:00Z",
+      ...(sentAt ? { sentAt } : {}),
+      status,
+      canal: "mailbox",
+      messageId: `<${contactId}@dreamy.com.br>`,
+      letterId: `L-${contactId}`,
+      ...over,
+    };
+  }
+
+  it("reconhece o primeiro e-mail: e1 de campanha e t1 de carta pela caixa própria, com letterId", () => {
+    expect(ehPrimeiroEmail({ stepId: "e1" })).toBe(true);
+    expect(ehPrimeiroEmail({ stepId: "t1", canal: "mailbox", letterId: "L1" })).toBe(true);
+    expect(ehPrimeiroEmail({ stepId: "t1", canal: "mailbox" })).toBe(false);
+    expect(ehPrimeiroEmail({ stepId: "t1", canal: "resend", letterId: "L1" })).toBe(false);
+    expect(ehPrimeiroEmail({ stepId: "t2", canal: "mailbox", letterId: "L1" })).toBe(false);
+  });
+
+  it("t1 da carta que saiu gera candidato; pending (incerto), failed, t2 e t3 não geram", () => {
+    const contacts = ["a", "b", "c", "d", "e"].map((id) => contact(id));
+    const envios = [
+      envioDeCarta("a", "sent", "2026-12-09T12:10:00Z"),
+      envioDeCarta("b", "pending", undefined),
+      envioDeCarta("c", "failed", undefined),
+      envioDeCarta("d", "sent", "2026-12-09T12:20:00Z", { stepId: "t2", idempotencyKey: "carta/L-d/t2" }),
+      envioDeCarta("e", "sent", "2026-12-09T12:30:00Z", { letterId: undefined }),
+    ];
+    const out = candidatosToquePrevio({ contacts, sends: envios, hojeKey: "2026-12-09" });
+    expect(out.map((c) => `${c.contact.id}@${c.e1Em}`)).toEqual(["a@2026-12-09"]);
+    expect(out[0]?.campaignSlug).toBe("cartas:piloto-01");
+  });
+
+  it("nunca antes do e-mail existir: sem envio da carta, nada; com o t1 enviado, uma tarefa só, idempotente", () => {
+    const contacts = [contact("a")];
+    expect(candidatosToquePrevio({ contacts, sends: [], hojeKey: "2026-12-09" })).toEqual([]);
+    const envios = [envioDeCarta("a", "sent", "2026-12-09T12:10:00Z")];
+    const candidatos = candidatosToquePrevio({ contacts, sends: envios, hojeKey: "2026-12-09" });
+    const novas = planejarToquesPrevios({ candidatos, tasks: [], hojeKey: "2026-12-09" });
+    expect(novas).toHaveLength(1);
+    expect(novas[0]).toMatchObject({ kind: TOQUE_PREVIO_KIND, contactId: "a", dueDate: "2026-12-09" });
+    expect(novas[0]?.titulo).toMatch(/^Conectar no LinkedIn: Nome a/);
+    expect(planejarToquesPrevios({ candidatos, tasks: novas, hojeKey: "2026-12-09" })).toEqual([]);
+  });
+
+  it("contato que já teve convite pela campanha antiga não ganha outro pela carta", () => {
+    const contacts = [contact("a", { custom: { [TOQUE_PREVIO_CUSTOM]: "enviado 2026-10-20" } })];
+    const envios = [envioDeCarta("a", "sent", "2026-12-09T12:10:00Z")];
+    expect(candidatosToquePrevio({ contacts, sends: envios, hojeKey: "2026-12-09" })).toEqual([]);
   });
 });

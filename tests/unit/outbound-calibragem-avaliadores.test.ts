@@ -1,0 +1,205 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import {
+  aplicarAvaliacoes,
+  avaliacaoDe,
+  avaliacoesDe,
+  avaliadoresDe,
+  comoAvaliador,
+  compararAvaliadores,
+  identidadesDe,
+  relatorioDeComparacao,
+  resumoPorLote,
+  rotuloAvaliador,
+  validarAvaliador,
+} from "../../src/lib/outbound/calibragem";
+import { mesclarLetters } from "../../src/lib/outbound/cartas-core";
+import type { Letter, LetterAvaliacao } from "../../src/lib/outbound/types";
+
+/** Dados INVENTADOS: nenhuma pessoa, empresa ou carta real. */
+
+function nota(veredito: LetterAvaliacao["veredito"], motivos: string[] = [], extra: Partial<LetterAvaliacao> = {}) {
+  return { veredito, motivos, em: "2026-12-08T12:00:00.000Z", por: "avaliador@teste.local", ...extra };
+}
+
+function carta(id: string, over: Partial<Letter> = {}): Letter {
+  return {
+    id,
+    lote: "calibragem-teste",
+    contactId: `c-${id}`,
+    estrategia: "recado",
+    motivo: "Cuida de três armazéns.",
+    fatosUsados: ["sobre"],
+    toques: [
+      {
+        id: "t1",
+        offsetDays: 0,
+        assunto: "armazéns da Aurora",
+        corpo: "Fala Marina, tudo bem?\n\nVi que a Transportes Aurora centralizou o recebimento.\n\nPodemos falar?",
+      },
+    ],
+    status: "draft",
+    model: "sessao",
+    dossieHash: "h",
+    createdAt: "2026-12-08T10:00:00.000Z",
+    ...over,
+  };
+}
+
+const CARIMBO = { por: "dev@local", em: "2026-12-09T10:00:00.000Z" };
+
+describe("avaliador", () => {
+  it("valida o nome: só letras minúsculas; vazio vale o Luigi", () => {
+    expect(validarAvaliador(undefined)).toBe("luigi");
+    expect(validarAvaliador("  ")).toBe("luigi");
+    expect(validarAvaliador("alice")).toBe("alice");
+    for (const ruim of ["Alice", "alice1", "a", "alice silva", "álice", "x".repeat(21), 42]) {
+      expect(() => validarAvaliador(ruim), String(ruim)).toThrow(/letras minúsculas/);
+    }
+    expect(rotuloAvaliador("alice")).toBe("Alice");
+  });
+
+  it("migra na leitura: carta antiga só com `avaliacao` é a nota do Luigi", () => {
+    const antiga = carta("a", { avaliacao: nota("enviaria") });
+    expect(avaliacoesDe(antiga)).toEqual({ luigi: nota("enviaria") });
+    expect(avaliacaoDe(antiga, "luigi")?.veredito).toBe("enviaria");
+    expect(avaliacaoDe(antiga, "alice")).toBeUndefined();
+    expect(avaliadoresDe([antiga, carta("b", { avaliacoes: { alice: nota("nao_enviaria") } })])).toEqual([
+      "alice",
+      "luigi",
+    ]);
+  });
+
+  it("aplicarAvaliacoes grava por avaliador sem sobrescrever o outro, e desfaz só a dele", () => {
+    const base = [carta("a", { avaliacao: nota("enviaria", ["parece-eu"]) })];
+    const comAlice = aplicarAvaliacoes(
+      base,
+      [{ letterId: "a", avaliacao: { veredito: "nao_enviaria", motivos: ["longo-demais"] } }],
+      { ...CARIMBO, avaliador: "alice" },
+    ).rows[0] as Letter;
+    expect(comAlice.avaliacao?.veredito).toBe("enviaria");
+    expect(comAlice.avaliacoes?.luigi?.veredito).toBe("enviaria");
+    expect(comAlice.avaliacoes?.alice).toEqual({
+      veredito: "nao_enviaria",
+      motivos: ["longo-demais"],
+      por: "dev@local",
+      em: CARIMBO.em,
+    });
+
+    // O Luigi muda a nota dele: `avaliacao` (compatível) acompanha; a da Alice fica.
+    const luigiMudou = aplicarAvaliacoes(
+      [comAlice],
+      [{ letterId: "a", avaliacao: { veredito: "nao_enviaria", motivos: [] } }],
+      CARIMBO,
+    ).rows[0] as Letter;
+    expect(luigiMudou.avaliacao?.veredito).toBe("nao_enviaria");
+    expect(luigiMudou.avaliacoes?.luigi?.veredito).toBe("nao_enviaria");
+    expect(luigiMudou.avaliacoes?.alice?.veredito).toBe("nao_enviaria");
+
+    const semAlice = aplicarAvaliacoes([luigiMudou], [{ letterId: "a", avaliacao: null }], {
+      ...CARIMBO,
+      avaliador: "alice",
+    }).rows[0] as Letter;
+    expect(Object.keys(semAlice.avaliacoes ?? {})).toEqual(["luigi"]);
+    expect(semAlice.avaliacao?.veredito).toBe("nao_enviaria");
+
+    const semNinguem = aplicarAvaliacoes([semAlice], [{ letterId: "a", avaliacao: null }], CARIMBO).rows[0] as Letter;
+    expect("avaliacao" in semNinguem || "avaliacoes" in semNinguem).toBe(false);
+  });
+
+  it("progresso por avaliador: o resumo do lote conta só as notas de quem está avaliando", () => {
+    const letters = [
+      carta("a", { avaliacao: nota("enviaria") }),
+      carta("b", { avaliacoes: { luigi: nota("nao_enviaria"), alice: nota("enviaria") } }),
+      carta("c"),
+    ];
+    expect(resumoPorLote(comoAvaliador(letters, "luigi"))[0]).toMatchObject({ avaliadas: 2, enviaria: 1 });
+    expect(resumoPorLote(comoAvaliador(letters, "alice"))[0]).toMatchObject({ avaliadas: 1, enviaria: 1 });
+    expect(comoAvaliador(letters, "alice")[0]?.avaliacao).toBeUndefined();
+  });
+
+  it("reimportar a mesma carta preserva as notas de todos os avaliadores", () => {
+    const atual = carta("a", { avaliacoes: { alice: nota("enviaria") } });
+    const nova = carta("nova", { contactId: atual.contactId, atributos: { tom: "direto" } });
+    const { rows, substituidas } = mesclarLetters([atual], [nova], "estrategia");
+    expect(substituidas).toBe(1);
+    expect(rows[0]).toMatchObject({ id: "a", atributos: { tom: "direto" }, avaliacoes: { alice: nota("enviaria") } });
+  });
+});
+
+describe("compararAvaliadores", () => {
+  const identidades = identidadesDe([{ id: "c-a", nome: "Marina", empresa: "Transportes Aurora" }]);
+
+  it("conta onde concordam e discordam, só nas cartas que os dois avaliaram", () => {
+    const letters = [
+      carta("a", {
+        atributos: { tom: "direto" },
+        avaliacoes: {
+          luigi: nota("enviaria", ["parece-eu"]),
+          alice: nota("nao_enviaria", ["parece-ia"], { comentario: "A Marina vai achar frio." }),
+        },
+      }),
+      carta("b", { avaliacoes: { luigi: nota("nao_enviaria"), alice: nota("nao_enviaria") } }),
+      carta("c", { avaliacoes: { luigi: nota("enviaria"), alice: nota("enviaria") } }),
+      carta("d", { avaliacao: nota("enviaria") }),
+    ];
+    const c = compararAvaliadores(letters, ["luigi", "alice"], { identidades });
+    expect(c).toMatchObject({
+      comparadas: 3,
+      concordam: 2,
+      ambosEnviariam: 1,
+      ambosNaoEnviariam: 1,
+      soUmEnviaria: { luigi: 1, alice: 0 },
+      soDeUm: { luigi: 1, alice: 0 },
+    });
+    expect(c.discordancias).toHaveLength(1);
+    const d = c.discordancias[0]!;
+    expect(d.assunto).toBe("armazéns da [EMPRESA]");
+    expect(d.notas.alice).toEqual({
+      veredito: "nao_enviaria",
+      motivos: ["parece-ia"],
+      comentario: "A [NOME] vai achar frio.",
+      temVersao: false,
+    });
+
+    const texto = relatorioDeComparacao(c);
+    expect(texto).toContain("Luigi e Alice no lote calibragem-teste: 3 cartas avaliadas pelos dois.");
+    expect(texto).toContain("Concordam em 2 de 3");
+    expect(texto).toContain("1 só Luigi enviaria, 0 só Alice enviaria");
+    expect(texto).not.toMatch(/Marina|Aurora/);
+  });
+
+  it("separa atributos só com nota suficiente dos dois e traz as reescritas de cada um", () => {
+    const letters = Array.from({ length: 6 }, (_, i) =>
+      carta(`x${i}`, {
+        atributos: { tom: "tecnico" },
+        avaliacoes: {
+          luigi: nota("nao_enviaria"),
+          alice: nota(
+            "enviaria",
+            [],
+            i === 0 ? { versaoLuigi: { assunto: "recebimento", corpo: "Oi Marina, tudo bem? Podemos falar?" } } : {},
+          ),
+        },
+      }),
+    );
+    const c = compararAvaliadores(letters, ["luigi", "alice"], {
+      identidades: identidadesDe(
+        letters.map((l) => ({ id: l.contactId, nome: "Marina", empresa: "Transportes Aurora" })),
+      ),
+    });
+    expect(c.atributosQueSeparam).toHaveLength(1);
+    expect(c.atributosQueSeparam[0]).toMatchObject({ atributo: "tom", valor: "tecnico" });
+    expect(c.versoes.alice).toHaveLength(1);
+    expect(c.versoes.alice?.[0]?.versao.corpo).toBe("Oi [NOME], tudo bem? Podemos falar?");
+    expect(c.versoes.luigi).toEqual([]);
+    expect(relatorioDeComparacao(c)).toContain("Reescritas de Alice");
+  });
+
+  it("sem cartas em comum, diz como avaliar; avaliadores iguais é erro", () => {
+    const c = compararAvaliadores([carta("a", { avaliacao: nota("enviaria") })], ["luigi", "alice"]);
+    expect(c.comparadas).toBe(0);
+    expect(relatorioDeComparacao(c)).toContain("/interno/outbound/calibrar?avaliador=<nome>");
+    expect(() => compararAvaliadores([], ["alice", "alice"])).toThrow(/dois avaliadores diferentes/);
+  });
+});

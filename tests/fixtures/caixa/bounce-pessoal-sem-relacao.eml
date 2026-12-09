@@ -1,0 +1,44 @@
+Return-Path: <>
+Date: Mon,  7 Dec 2026 21:40:10 -0300 (-03)
+From: MAILER-DAEMON@mx1.clube-fixture.example.org (Mail Delivery System)
+Subject: Undelivered Mail Returned to Sender
+To: dono@remetente.example.com
+Auto-Submitted: auto-replied
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status;
+	boundary="F1X7URE0098.1796690410/mx1.clube-fixture.example.org"
+Message-Id: <20261208004010.F1X7URE0098@mx1.clube-fixture.example.org>
+
+This is a MIME-encapsulated message.
+
+--F1X7URE0098.1796690410/mx1.clube-fixture.example.org
+Content-Description: Notification
+Content-Type: text/plain; charset=us-ascii
+
+This is the mail system at host mx1.clube-fixture.example.org.
+
+<tesouraria@clube-fixture.example.org>: mailbox is full. Recado-pessoal-fixture.
+
+--F1X7URE0098.1796690410/mx1.clube-fixture.example.org
+Content-Description: Delivery report
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mx1.clube-fixture.example.org
+Arrival-Date: Mon,  7 Dec 2026 21:40:08 -0300 (-03)
+
+Final-Recipient: rfc822; tesouraria@clube-fixture.example.org
+Action: failed
+Status: 5.2.2
+Diagnostic-Code: smtp; 552 5.2.2 mailbox is full
+
+--F1X7URE0098.1796690410/mx1.clube-fixture.example.org
+Content-Description: Undelivered Message Headers
+Content-Type: text/rfc822-headers
+
+From: Dono da Caixa <dono@remetente.example.com>
+To: tesouraria@clube-fixture.example.org
+Subject: mensalidade do clube
+Message-ID: <CAFixture0098mensalidadePessoal@mail.gmail.example.com>
+Date: Mon, 07 Dec 2026 21:40:00 -0300
+
+--F1X7URE0098.1796690410/mx1.clube-fixture.example.org--

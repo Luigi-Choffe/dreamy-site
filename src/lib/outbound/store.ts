@@ -11,6 +11,7 @@ import { acquireDbLock, createPgStore, releaseDbLock } from "./store-pg";
 import type {
   AgentActivity,
   AiBriefing,
+  CaixaEstado,
   CampaignRuntime,
   Company,
   Contact,
@@ -20,8 +21,11 @@ import type {
   Demand,
   Enrollment,
   ImportBatch,
+  InboxItem,
+  Letter,
   OutboundEvent,
   OutboundState,
+  Pesquisa,
   Reply,
   SendRecord,
   Suppression,
@@ -57,6 +61,10 @@ const COLLECTIONS = {
   agentActivities: "agent-activities.json",
   briefings: "briefings.json",
   settings: "settings.json",
+  letters: "letters.json",
+  inbox: "inbox.json",
+  caixa: "caixa.json",
+  pesquisas: "pesquisas.json",
 } as const;
 
 type CollectionName = keyof typeof COLLECTIONS;
@@ -140,6 +148,21 @@ export interface OutboundStore {
   /** Singleton: lista com 0 ou 1 documento (id "workspace"). */
   workspaceSettings(): Promise<WorkspaceSettings[]>;
   saveWorkspaceSettings(rows: WorkspaceSettings[]): Promise<void>;
+
+  /* Carta única por lead (PRD-PROSPECT §6; aditivo: o motor de envio nunca lê esta coleção) */
+  letters(): Promise<Letter[]>;
+  saveLetters(rows: Letter[]): Promise<void>;
+
+  /* Caixa lida por IMAP (PRD-PROSPECT §6.6; aditivo: o motor de envio nunca lê estas coleções) */
+  inbox(): Promise<InboxItem[]>;
+  saveInbox(rows: InboxItem[]): Promise<void>;
+  /** Singleton: lista com 0 ou 1 documento (id "caixa") com os cursores do vigia. */
+  caixaEstado(): Promise<CaixaEstado[]>;
+  saveCaixaEstado(rows: CaixaEstado[]): Promise<void>;
+
+  /* Pesquisa da empresa, um documento por domínio (PRD-PROSPECT §14.3; aditivo: o motor de envio nunca lê) */
+  pesquisas(): Promise<Pesquisa[]>;
+  savePesquisas(rows: Pesquisa[]): Promise<void>;
 
   events(): Promise<OutboundEvent[]>;
   /** Append-only com dedupe por sourceKey. Retorna true se registrou. */
@@ -228,6 +251,14 @@ export function openFileStore(dir = outboundDir()): OutboundStore {
     saveBriefings: (rows) => saveCollection("briefings", rows),
     workspaceSettings: () => collection<WorkspaceSettings>("settings"),
     saveWorkspaceSettings: (rows) => saveCollection("settings", rows),
+    letters: () => collection<Letter>("letters"),
+    saveLetters: (rows) => saveCollection("letters", rows),
+    inbox: () => collection<InboxItem>("inbox"),
+    saveInbox: (rows) => saveCollection("inbox", rows),
+    caixaEstado: () => collection<CaixaEstado>("caixa"),
+    saveCaixaEstado: (rows) => saveCollection("caixa", rows),
+    pesquisas: () => collection<Pesquisa>("pesquisas"),
+    savePesquisas: (rows) => saveCollection("pesquisas", rows),
 
     events: readEvents,
     async appendEvent(event) {

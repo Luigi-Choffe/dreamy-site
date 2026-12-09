@@ -24,12 +24,13 @@
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { cache } from "react";
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { cookies, headers } from "next/headers";
+import { notFound, redirect } from "next/navigation";
 import { logger, reportServerError } from "@/lib/observability/logger";
 import { getKvClient } from "@/lib/security/kv";
 import { createKvRateLimiter, createMemoryRateLimiter, type RateLimiter } from "@/lib/security/rate-limit";
 import { getOutboundEnv } from "./config";
+import { ehAcessoPelaRede } from "./rede-local";
 import { createResendClient } from "./resend";
 import { SIGNATURE } from "./signature";
 
@@ -222,8 +223,13 @@ export const getSession = cache(async (): Promise<Session | null> => {
   return session;
 });
 
-/** Guard das páginas e actions do console: sem sessão, redireciona para o login. */
-export async function requireSession(): Promise<Session> {
+/**
+ * Guard das páginas e actions do console: sem sessão, redireciona para o login.
+ * Fora de produção, request que chegou por outro aparelho da rede local dá 404,
+ * a não ser que a tela declare `{ rede: true }` (só o Calibrador; ver rede-local.ts).
+ */
+export async function requireSession(opts: { rede?: boolean } = {}): Promise<Session> {
+  if (!opts.rede && ehAcessoPelaRede(await headers(), isProductionRuntime())) notFound();
   const session = await getSession();
   if (!session) redirect(LOGIN_PATH);
   return session;

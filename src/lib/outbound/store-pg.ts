@@ -5,6 +5,7 @@ import type { OutboundStore } from "./store";
 import type {
   AgentActivity,
   AiBriefing,
+  CaixaEstado,
   CampaignRuntime,
   Company,
   Contact,
@@ -14,8 +15,11 @@ import type {
   Demand,
   Enrollment,
   ImportBatch,
+  InboxItem,
+  Letter,
   OutboundEvent,
   OutboundState,
+  Pesquisa,
   Reply,
   SendRecord,
   Suppression,
@@ -44,7 +48,11 @@ type CollectionName =
   | "demands"
   | "agentActivities"
   | "briefings"
-  | "settings";
+  | "settings"
+  | "letters"
+  | "inbox"
+  | "caixa"
+  | "pesquisas";
 
 const INSERT_CHUNK = 200;
 
@@ -149,6 +157,14 @@ export function createPgStore(client: SqlClient, dir: string): OutboundStore {
     saveBriefings: (rows) => saveCollection("briefings", rows),
     workspaceSettings: () => collection<WorkspaceSettings>("settings"),
     saveWorkspaceSettings: (rows) => saveCollection("settings", rows),
+    letters: () => collection<Letter>("letters"),
+    saveLetters: (rows) => saveCollection("letters", rows),
+    inbox: () => collection<InboxItem>("inbox"),
+    saveInbox: (rows) => saveCollection("inbox", rows),
+    caixaEstado: () => collection<CaixaEstado>("caixa"),
+    saveCaixaEstado: (rows) => saveCollection("caixa", rows),
+    pesquisas: () => collection<Pesquisa>("pesquisas"),
+    savePesquisas: (rows) => saveCollection("pesquisas", rows),
 
     async events() {
       const rows = await client.query<{ data: OutboundEvent }>("SELECT data FROM outbound_events ORDER BY seq");

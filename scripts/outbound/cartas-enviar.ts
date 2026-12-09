@@ -1,0 +1,360 @@
+/**
+ * Comandos de aprovação e envio da carta única, chamados por `scripts/outbound/cartas.ts`:
+ *
+ *   aprovar --lote <nome> --by "<nome>" [--confirm]
+ *       aprovação por amostra (lei 1 do MORK): draft vira aprovada, com quem e quando.
+ *       Sem --confirm é dry-run. Recusa lote com carta simulada, lote sem draft e
+ *       contato que ficaria com duas cartas liberadas. Carta reprovada fica de fora.
+ *   enviar [--dry-run|--confirm] [--max n|auto] [--yes]
+ *       envia cartas aprovadas pela CAIXA PRÓPRIA (SMTP, ADR-028), no máximo `--max`
+ *       (padrão 6; `auto` = cota da janela atual dividida pelos gatilhos dela) por
+ *       execução, com 90 a 240 segundos entre um e-mail e outro, só dentro das janelas
+ *       de cartas e da cota de cada uma (PRD-PROSPECT §14). Sem --confirm é dry-run.
+ *       O envio real exige automação armada, a caixa configurada (pnpm outbound:mailbox
+ *       setup) E `OUTBOUND_CARTAS_ATIVO=1` no .env.local (trava extra: ausente, nada sai).
+ *   agenda
+ *       imprime os gatilhos sorteados para o LaunchAgent das cartas, uma linha
+ *       "dia hora minuto" por gatilho (usado por install-cartas-mac.sh; não grava nada).
+ *   pendentes [--resolver sent|failed]
+ *       lista os envios "pending" da caixa (execução interrompida) e, depois da
+ *       conferência na pasta Enviados, resolve.
+ *
+ * Um e-mail por seção crítica: plano, write-ahead, SMTP e registro final ficam sob
+ * `runExclusive`; a espera do gotejamento fica FORA do lock (ele expira em 10 minutos
+ * e uma execução de 6 e-mails pode levar 20).
+ */
+import { logger } from "../../src/lib/observability/logger";
+import { logAgentActivity } from "../../src/lib/outbound/agent-log";
+import { aprovarLote } from "../../src/lib/outbound/cartas-aprovacao";
+import {
+  descreverJanelas,
+  envioDeCartasAtivo,
+  executarEnvioDeCartas,
+  gatilhosDaSemana,
+  janelasConfiguradas,
+  MAILBOX_CAP_MAXIMO,
+  MAX_POR_EXECUCAO_PADRAO,
+  maxDoGatilho,
+  planejarEnvioDeCartas,
+  resolverPendentesDaCaixa,
+  tetoConfigurado,
+  type JanelaDeCartas,
+  type MotivoDaParada,
+  type PlanoDeCartas,
+} from "../../src/lib/outbound/cartas-envio";
+import { getOutboundEnv } from "../../src/lib/outbound/config";
+import { assertMailboxReady, createSmtpChannel, getMailboxEnv } from "../../src/lib/outbound/mailbox";
+import { openStore, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
+import type { Contact, Letter } from "../../src/lib/outbound/types";
+
+function cortar(s: string, n: number): string {
+  return s.length <= n ? s : `${s.slice(0, n - 1)}…`;
+}
+
+/** Primeiro nome e empresa: o que identifica o lead na tela sem mostrar o e-mail. */
+function quem(contact: Contact | undefined): string {
+  if (!contact) return "(fora da base)".padEnd(42);
+  const nome = contact.nome.trim().split(/\s+/)[0] ?? "";
+  return `${cortar(nome, 14).padEnd(14)}  ${cortar(contact.empresa ?? "", 26).padEnd(26)}`;
+}
+
+function fmtMin(min: number): string {
+  return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+}
+
+/* ─── aprovar ──────────────────────────────────────────────────────────────── */
+
+export async function cmdAprovar(values: { lote?: string; by?: string; confirm?: boolean }): Promise<void> {
+  if (!values.lote) throw new Error('Uso: pnpm outbound:cartas aprovar --lote <nome> --by "<nome>" [--confirm]');
+  const lote = values.lote;
+  const por = values.by ?? "";
+  const store = openStore();
+  const contatos = new Map((await store.contacts()).map((c) => [c.id, c]));
+
+  const imprimir = (aprovadas: Letter[]) => {
+    console.log(`  ${"id".padEnd(8)}  ${"contato".padEnd(14)}  ${"empresa".padEnd(26)}  ${"estr.".padEnd(6)}  nota`);
+    for (const l of aprovadas) {
+      const nota = l.notaFinal === undefined ? "  - " : l.notaFinal.toFixed(1).padStart(4);
+      console.log(
+        `  ${l.id.slice(0, 8)}  ${quem(contatos.get(l.contactId))}  ${cortar(l.estrategia, 6).padEnd(6)}  ${nota}`,
+      );
+    }
+  };
+
+  if (!values.confirm) {
+    const previa = aprovarLote(await store.letters(), lote, por, new Date());
+    console.log(`Lote ${lote}: ${previa.aprovadas.length} carta(s) em draft seriam aprovadas por ${por.trim()}.`);
+    imprimir(previa.aprovadas);
+    if (previa.reprovadas > 0) console.log(`  ${previa.reprovadas} reprovada(s) ficam de fora (não são aprovadas).`);
+    if (previa.jaDecididas > 0) console.log(`  ${previa.jaDecididas} já aprovada(s) ou enviada(s) não são mexidas.`);
+    console.log("\nDry-run: nada foi gravado. Para aprovar de verdade, repita o comando com --confirm.");
+    return;
+  }
+
+  const resultado = await runExclusive("cartas-aprovar", async () => {
+    const dentro = openStore();
+    const aprovacao = aprovarLote(await dentro.letters(), lote, por, new Date());
+    await dentro.saveLetters(aprovacao.rows);
+    await logAgentActivity(dentro, {
+      actor: "mork",
+      kind: "observacao",
+      summary: `Lote ${lote} aprovado por ${por.trim()}: ${aprovacao.aprovadas.length} carta(s) liberadas para envio, ${aprovacao.reprovadas} reprovada(s) de fora.`,
+    });
+    return aprovacao;
+  });
+  logger.info("outbound.cartas.aprovar", {
+    lote,
+    aprovadas: resultado.aprovadas.length,
+    reprovadas: resultado.reprovadas,
+  });
+  console.log(`✓ Lote ${lote}: ${resultado.aprovadas.length} carta(s) aprovadas por ${por.trim()}.`);
+  imprimir(resultado.aprovadas);
+  if (resultado.reprovadas > 0) console.log(`  ${resultado.reprovadas} reprovada(s) ficaram de fora.`);
+  console.log("  Nada foi enviado. Ver o que sairia: pnpm outbound:cartas enviar --dry-run");
+}
+
+/* ─── enviar ───────────────────────────────────────────────────────────────── */
+
+async function carregarPlano(
+  store: OutboundStore,
+  cfg: {
+    utcOffset: string;
+    window: { startMin: number; endMin: number };
+    teto: number;
+    max: number;
+    janelas: readonly JanelaDeCartas[];
+  },
+) {
+  const [letters, contacts, sends, suppressions, replies, inbox, state] = await Promise.all([
+    store.letters(),
+    store.contacts(),
+    store.sends(),
+    store.suppressions(),
+    store.replies(),
+    store.inbox(),
+    store.state(),
+  ]);
+  const plano = planejarEnvioDeCartas({
+    letters,
+    contacts,
+    sends,
+    suppressions,
+    replies,
+    inbox,
+    state,
+    now: new Date(),
+    utcOffset: cfg.utcOffset,
+    window: cfg.window,
+    tetoConfigurado: cfg.teto,
+    max: cfg.max,
+    janelas: cfg.janelas,
+  });
+  return { plano, state, contatos: new Map(contacts.map((c) => [c.id, c])), letters };
+}
+
+function imprimirPlano(plano: PlanoDeCartas, contatos: Map<string, Contact>, tetoEnv: number): void {
+  const t = plano.teto;
+  console.log(
+    `  teto de hoje: ${t.usadosHoje}/${t.teto} (semana ${t.semana} de envio pela caixa; teto configurado ${tetoEnv}, máximo ${MAILBOX_CAP_MAXIMO})`,
+  );
+  const r = plano.ritmo;
+  const porJanela = r.janelas.map((j) => `${fmtMin(j.startMin)} ${j.usados}/${j.cota}`).join("  ·  ");
+  console.log(
+    `  ritmo de hoje: cota ${r.usadosHoje}/${r.cotaDoDia} (peso ${r.pesoDoDia})${porJanela ? `  ·  janelas: ${porJanela}` : ""}`,
+  );
+  console.log(
+    `  prontas para sair: ${plano.elegiveis}   aguardando prazo: ${plano.aguardando.length}   puladas: ${plano.pulados.length}`,
+  );
+  if (plano.itens.length > 0) {
+    console.log("\n  Esta execução enviaria, nesta ordem:");
+    for (const item of plano.itens) {
+      console.log(`    ${item.toqueId}  ${quem(contatos.get(item.contactId))}  lote ${item.lote}`);
+    }
+  }
+  if (plano.aguardando.length > 0) {
+    const proximo = plano.aguardando.map((a) => a.venceEm).sort()[0];
+    console.log(
+      `\n  Follow-ups aguardando o prazo em dias úteis: ${plano.aguardando.length} (o próximo vence em ${proximo}).`,
+    );
+  }
+  if (plano.pulados.length > 0) {
+    const porMotivo = new Map<string, number>();
+    for (const p of plano.pulados) porMotivo.set(p.motivo, (porMotivo.get(p.motivo) ?? 0) + 1);
+    console.log("\n  Puladas:");
+    for (const [motivo, n] of porMotivo) console.log(`    ${String(n).padStart(3)}  ${motivo}`);
+  }
+}
+
+async function confirmarNoTerminal(): Promise<boolean> {
+  if (!process.stdin.isTTY) return true;
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const resposta = await rl.question('  Digite "ENVIAR" para confirmar o envio real: ');
+  rl.close();
+  return resposta.trim() === "ENVIAR";
+}
+
+/** Paradas que são erro de verdade (saída 1): o resto é fim normal de execução. */
+const PARADA_COM_ERRO: ReadonlySet<MotivoDaParada> = new Set(["erro-auth", "erro-envio", "incerto"]);
+
+export async function cmdEnviar(values: {
+  "dry-run"?: boolean;
+  confirm?: boolean;
+  max?: string;
+  yes?: boolean;
+}): Promise<void> {
+  if (values["dry-run"] && values.confirm) throw new Error("Escolha um: --dry-run (só mostra) ou --confirm (envia).");
+  const automatico = values.max?.trim().toLowerCase() === "auto";
+  let max = values.max === undefined ? MAX_POR_EXECUCAO_PADRAO : automatico ? MAILBOX_CAP_MAXIMO : Number(values.max);
+  if (!Number.isInteger(max) || max < 1 || max > MAILBOX_CAP_MAXIMO) {
+    throw new Error(
+      `--max inválido: "${values.max}". Use um inteiro de 1 a ${MAILBOX_CAP_MAXIMO} ou "auto" (padrão ${MAX_POR_EXECUCAO_PADRAO}).`,
+    );
+  }
+  const env = getOutboundEnv();
+  const teto = tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP);
+  const janelas = janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS);
+  const ativo = envioDeCartasAtivo(process.env.OUTBOUND_CARTAS_ATIVO);
+  const store = openStore();
+
+  let carregado = await carregarPlano(store, { utcOffset: env.utcOffset, window: env.window, teto, max, janelas });
+  if (automatico) {
+    // A cota da janela atual dividida pelos gatilhos dela; fora de janela o plano já bloqueia.
+    max = Math.max(1, maxDoGatilho(carregado.plano.ritmo));
+    carregado = { ...carregado, plano: { ...carregado.plano, itens: carregado.plano.itens.slice(0, max) } };
+  }
+  const { plano, state, contatos } = carregado;
+  console.log(
+    `Cartas pela caixa própria · janela ${fmtMin(env.window.startMin)} a ${fmtMin(env.window.endMin)} (${env.utcOffset}) · janelas de cartas ${descreverJanelas(janelas)} · até ${max} por execução${automatico ? " (auto)" : ""}`,
+  );
+  imprimirPlano(plano, contatos, teto);
+  if (plano.bloqueio) console.log(`\n  Nada sai agora: ${plano.bloqueio}.`);
+
+  if (!values.confirm) {
+    const caixa = getMailboxEnv();
+    console.log("\nDry-run: nenhum e-mail enviado.");
+    if (!state.armed)
+      console.log("  Atenção: a automação está desarmada. O envio real recusa até: pnpm outbound:arm arm --confirm");
+    if (!caixa.user || !caixa.appPassword) {
+      console.log("  Atenção: a caixa de envio não está configurada. Rode: pnpm outbound:mailbox setup");
+    }
+    if (!ativo) {
+      console.log(
+        "  Atenção: OUTBOUND_CARTAS_ATIVO não está ligado. O envio real (manual ou agendado) não sai até OUTBOUND_CARTAS_ATIVO=1 no .env.local.",
+      );
+    }
+    return;
+  }
+
+  // Trava extra (PRD-PROSPECT §14): instalar o agendamento ou armar a automação nunca basta.
+  if (!ativo) {
+    console.log(
+      "\nEnvio de cartas desligado: OUTBOUND_CARTAS_ATIVO não está ligado no .env.local. Nada foi enviado. Ligar é decisão do Luigi: OUTBOUND_CARTAS_ATIVO=1",
+    );
+    logger.info("outbound.cartas.enviar.desligado", { planejados: plano.itens.length });
+    return;
+  }
+  if (!state.armed) throw new Error("Automação desarmada. Arme explicitamente com: pnpm outbound:arm arm --confirm");
+  const caixa = getMailboxEnv();
+  assertMailboxReady(caixa);
+  if (plano.bloqueio || plano.itens.length === 0) {
+    console.log("\nNada a enviar nesta execução.");
+    return;
+  }
+  if (!values.yes && !(await confirmarNoTerminal())) {
+    console.log("Cancelado: nada foi enviado.");
+    return;
+  }
+
+  logger.info("outbound.cartas.enviar.start", { max, planejados: plano.itens.length });
+  const resultado = await executarEnvioDeCartas({
+    store,
+    canal: createSmtpChannel(caixa),
+    remetente: { nome: caixa.fromName, endereco: caixa.user },
+    utcOffset: env.utcOffset,
+    window: env.window,
+    tetoConfigurado: teto,
+    max,
+    janelas,
+    agora: () => new Date(),
+    sortear: Math.random,
+    esperar: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    exclusivo: (fn) => runExclusive("cartas-enviar", fn),
+    aoAvancar: (linha) => console.log(`  ${new Date().toISOString().slice(11, 19)}Z  ${linha}`),
+  });
+
+  const { motivo, detalhe } = resultado.parada;
+  const comErro = PARADA_COM_ERRO.has(motivo);
+  console.log(
+    `\n${comErro ? "✖" : "✓"} ${resultado.enviados.length} e-mail(s) enviados pela caixa. Parou por: ${detalhe}.`,
+  );
+  if (motivo === "incerto") {
+    console.log('  Um envio ficou "pending" e bloqueia os próximos. Confira a pasta Enviados e resolva:');
+    console.log("    pnpm outbound:cartas pendentes");
+  }
+  if (motivo === "erro-auth") console.log("  Refaça a configuração da caixa: pnpm outbound:mailbox setup");
+  logger[comErro ? "error" : "info"]("outbound.cartas.enviar", { enviados: resultado.enviados.length, parada: motivo });
+  if (comErro) process.exitCode = 1;
+}
+
+/* ─── agenda ──────────────────────────────────────────────────────────────── */
+
+/**
+ * Gatilhos sorteados do LaunchAgent das cartas, uma linha "dia hora minuto" por
+ * gatilho (dia do launchd: 1 = segunda). Só imprime: quem grava o plist é o
+ * install-cartas-mac.sh, e só quando o Luigi rodar.
+ */
+export function cmdAgenda(): void {
+  const janelas = janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS);
+  for (const g of gatilhosDaSemana(janelas, Math.random)) console.log(`${g.weekday} ${g.hour} ${g.minute}`);
+}
+
+/* ─── pendentes ────────────────────────────────────────────────────────────── */
+
+export async function cmdPendentes(values: { resolver?: string }): Promise<void> {
+  const modo = values.resolver;
+  if (modo !== undefined && modo !== "sent" && modo !== "failed") {
+    throw new Error('--resolver aceita "sent" (a mensagem ESTÁ na pasta Enviados) ou "failed" (NÃO está).');
+  }
+  const store = openStore();
+  const pendentes = (await store.sends()).filter((s) => s.status === "pending" && s.canal === "mailbox");
+  if (pendentes.length === 0) {
+    console.log("Nenhum envio pending da caixa própria: nada a resolver.");
+    return;
+  }
+
+  if (modo === undefined) {
+    const contatos = new Map((await store.contacts()).map((c) => [c.id, c]));
+    console.log(`${pendentes.length} envio(s) pending da caixa própria (execução interrompida no meio de um envio):`);
+    for (const s of pendentes) {
+      console.log(`  ${s.id.slice(0, 8)}  ${s.stepId}  ${quem(contatos.get(s.contactId))}  ${s.scheduledAt ?? ""}`);
+      // No Gmail, a busca por rfc822msgid acha a mensagem exata na pasta Enviados.
+      if (s.messageId) console.log(`            busque no Gmail: rfc822msgid:${s.messageId.replace(/^<|>$/g, "")}`);
+    }
+    console.log("\nConfira cada um na pasta Enviados da caixa e resolva TODOS de uma vez:");
+    console.log("  pnpm outbound:cartas pendentes --resolver sent     (as mensagens ESTÃO em Enviados)");
+    console.log("  pnpm outbound:cartas pendentes --resolver failed   (NÃO estão: o toque volta a ser elegível)");
+    return;
+  }
+
+  const resolvidos = await runExclusive("cartas-pendentes", async () => {
+    const dentro = openStore();
+    const [sends, letters] = await Promise.all([dentro.sends(), dentro.letters()]);
+    const r = resolverPendentesDaCaixa(sends, letters, modo);
+    if (r.resolvidos.length === 0) return 0;
+    await dentro.saveSends(r.sends);
+    await dentro.saveLetters(r.letters);
+    await logAgentActivity(dentro, {
+      actor: "mork",
+      kind: "observacao",
+      summary: `${r.resolvidos.length} envio(s) pending da caixa própria resolvidos à mão como ${modo}.`,
+    });
+    return r.resolvidos.length;
+  });
+  logger.info("outbound.cartas.pendentes", { modo, resolvidos });
+  console.log(
+    modo === "sent"
+      ? `✓ ${resolvidos} pending(s) marcados como enviados (o Message-ID já estava gravado).`
+      : `✓ ${resolvidos} pending(s) marcados como failed: o toque volta a ser elegível.`,
+  );
+}

@@ -7,6 +7,8 @@
  *   pnpm outbound:verify --export unverified.csv   # exporta e-mails p/ o verificador externo
  *   pnpm outbound:verify --results resultado.csv   # importa o resultado (colunas email,status)
  *   pnpm outbound:verify --assume-ok --confirm     # override explícito: assume o risco sem verificar
+ *   pnpm outbound:verify --gratis [--batch <id>]   # verificação grátis (DNS/MX, função, bounce, Clay), dry-run
+ *   pnpm outbound:verify --gratis --confirm        # grava verification + custom.verificacao_motivo
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -16,6 +18,16 @@ import { normalizeText } from "../../src/lib/outbound/import-core";
 import { parseCsv } from "../../src/lib/outbound/parse";
 import { normalizeEmail, openStore, runExclusive } from "../../src/lib/outbound/store";
 import type { Contact, VerificationStatus } from "../../src/lib/outbound/types";
+import {
+  combineVerification,
+  createDomainChecker,
+  formatMotivo,
+  hardBounceDomains,
+  mapWithConcurrency,
+  systemDns,
+  verificaGratis,
+  type VerificacaoGratis,
+} from "../../src/lib/outbound/verifica-gratis";
 
 const USAGE = `Uso: pnpm outbound:verify <modo>
 
@@ -25,7 +37,13 @@ const USAGE = `Uso: pnpm outbound:verify <modo>
                            atualiza os contatos (ok | risky | invalid)
   --assume-ok --confirm    marca todos os unverified como ok SEM verificação externa
                            (o PRD §11 exige verificação; isto registra que o usuário
-                           assumiu o risco)`;
+                           assumiu o risco)
+  --gratis [--batch <id>]  verificação grátis sem verificador pago: sintaxe, MX do domínio
+                           (DNS), e-mail de função, domínio com hard_bounce, status de
+                           e-mail do Clay; sinaliza domínio pessoal e domínio diferente
+                           do da empresa. NUNCA conversa SMTP. Dry-run por padrão;
+                           --confirm grava verification e custom.verificacao_motivo
+                           (só rebaixa: risky/invalid nunca voltam a ok)`;
 
 /** Mapeia o vocabulário dos verificadores para o nosso VerificationStatus. */
 function mapVerdict(raw: string): VerificationStatus | null {
@@ -143,30 +161,176 @@ async function runAssumeOk(store: ReturnType<typeof openStore>, confirmed: boole
   logger.warn("outbound.verify.assume_ok", { updated, assumedRiskByUser: true });
 }
 
+// ─── --gratis ────────────────────────────────────────────────────────────────
+
+function countInto<K extends string>(map: Map<K, number>, key: K): void {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+function printCounts(title: string, map: Map<string, number>, limit = 20): void {
+  if (map.size === 0) return;
+  console.log(`\n${title}`);
+  const rows = [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit);
+  for (const [key, n] of rows) console.log(`  ${String(n).padStart(5)}  ${key}`);
+}
+
+/**
+ * Fase 1 SEM lock (leitura + DNS, que é rede: nunca dentro do lock).
+ * Fase 2, só com --confirm: lock curto, relê os contatos e aplica por id.
+ */
+async function runGratis(options: { confirm: boolean; batch?: string }): Promise<void> {
+  try {
+    process.loadEnvFile(".env.local");
+  } catch {
+    // sem .env.local: vale a env do shell
+  }
+  const store = openStore();
+  const [contacts, suppressions] = await Promise.all([store.contacts(), store.suppressions()]);
+  const alvo = contacts.filter(
+    (c) => c.status === "active" && (options.batch === undefined || c.importBatchId === options.batch),
+  );
+  if (options.batch !== undefined && alvo.length === 0) {
+    throw new Error(`nenhum contato ativo no lote "${options.batch}". Confira o id com pnpm outbound:report.`);
+  }
+
+  const bounceDomains = hardBounceDomains(suppressions);
+  const checker = createDomainChecker(systemDns());
+  const ctx = { domains: checker, bounceDomains };
+  const inicio = Date.now();
+  const resultados = await mapWithConcurrency(alvo, 12, (c) => verificaGratis(c, ctx));
+
+  const now = new Date();
+  const porStatus = new Map<string, number>();
+  const porMotivo = new Map<string, number>();
+  const porSinal = new Map<string, number>();
+  const transicoes = new Map<string, number>();
+  const dominiosProblema = new Map<string, number>();
+  const final = new Map<string, { gratis: VerificacaoGratis["status"]; motivo: string }>();
+
+  alvo.forEach((contact, i) => {
+    const r = resultados[i] as VerificacaoGratis;
+    const novo = combineVerification(contact.verification, r.status);
+    final.set(contact.id, { gratis: r.status, motivo: formatMotivo(r, now) });
+    countInto(porStatus, novo);
+    for (const m of r.motivos) countInto(porMotivo, m);
+    for (const s of r.sinais) countInto(porSinal, s);
+    if (novo !== contact.verification) countInto(transicoes, `${contact.verification} -> ${novo}`);
+    if (r.motivos.some((m) => m.startsWith("dominio-") || m === "dns-sem-resposta")) {
+      countInto(dominiosProblema, `${r.dominio} (${r.motivos.filter((m) => m.startsWith("d")).join(", ")})`);
+    }
+  });
+
+  console.log(`Verificação grátis${options.confirm ? "" : " (DRY-RUN, nada gravado)"}`);
+  console.log(
+    `  contatos ativos avaliados: ${alvo.length}${options.batch ? ` (lote ${options.batch})` : ""}; domínios consultados no DNS: ${checker.lookups()} em ${Math.round((Date.now() - inicio) / 1000)}s`,
+  );
+  console.log(`  domínios com hard_bounce na supressão: ${bounceDomains.size}`);
+  console.log("\nResultado (já combinado com o status atual; só rebaixa):");
+  for (const s of ["ok", "risky", "invalid"]) console.log(`  ${s.padEnd(8)} ${porStatus.get(s) ?? 0}`);
+  printCounts("Motivos (um contato pode ter vários):", porMotivo);
+  printCounts("Sinais (não bloqueiam, revisar):", porSinal);
+  printCounts("Mudanças de status:", transicoes);
+  printCounts("Domínios com problema de DNS ou bounce:", dominiosProblema, 40);
+
+  // Os bounces conhecidos teriam sido pegos? Avalia o endereço que bounceou sem a
+  // regra (e), que seria circular. Imprime só o domínio.
+  const hard = suppressions.filter((s) => s.reason === "hard_bounce");
+  if (hard.length > 0) {
+    const byEmail = new Map(contacts.map((c) => [normalizeEmail(c.email), c]));
+    const semBounce = { domains: checker, bounceDomains: new Set<string>() };
+    const retro = await mapWithConcurrency(hard, 12, (s) => {
+      const c = byEmail.get(normalizeEmail(s.email));
+      return verificaGratis({ email: s.email, custom: c?.custom ?? {}, dominio: c?.dominio }, semBounce);
+    });
+    let pegos = 0;
+    console.log(`\nRetroativo: ${hard.length} hard_bounce na supressão, avaliados sem a regra de domínio com bounce:`);
+    for (const r of retro) {
+      if (r.status !== "ok") pegos++;
+      const extras = [...r.motivos, ...r.sinais.map((x) => `sinal:${x}`)];
+      console.log(`  ${r.status.padEnd(8)} ${r.dominio}${extras.length > 0 ? `  (${extras.join(", ")})` : ""}`);
+    }
+    console.log(`  barrados (risky/invalid): ${pegos} de ${hard.length}`);
+    const ativosEmBounce = alvo.filter((_, i) =>
+      (resultados[i] as VerificacaoGratis).motivos.includes("dominio-com-bounce"),
+    );
+    console.log(`  contatos ativos em domínio que já deu bounce: ${ativosEmBounce.length}`);
+  }
+
+  logger.info("outbound.verify.gratis", {
+    dryRun: !options.confirm,
+    avaliados: alvo.length,
+    ok: porStatus.get("ok") ?? 0,
+    risky: porStatus.get("risky") ?? 0,
+    invalid: porStatus.get("invalid") ?? 0,
+    dominios: checker.lookups(),
+  });
+
+  if (!options.confirm) {
+    console.log("\nNada foi gravado. Para gravar: pnpm outbound:verify --gratis --confirm");
+    return;
+  }
+
+  await runExclusive("verify-gratis", async () => {
+    const atuais = await store.contacts();
+    let gravados = 0;
+    let excluidos = 0;
+    for (const contact of atuais) {
+      const f = final.get(contact.id);
+      if (!f || contact.status !== "active") continue; // mudou desde a leitura: não mexe
+      contact.verification = combineVerification(contact.verification, f.gratis);
+      contact.custom = { ...contact.custom, verificacao_motivo: f.motivo };
+      if (contact.verification === "invalid") {
+        contact.status = "excluded"; // mesma política do --results (PRD §11)
+        contact.excludedReason = "verificacao-invalid";
+        excluidos++;
+      }
+      gravados++;
+    }
+    await store.saveContacts(atuais);
+    console.log(`\nGravado: ${gravados} contatos atualizados; ${excluidos} marcados como excluded (invalid).`);
+    printVerificationSummary(atuais);
+  });
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
       export: { type: "string" },
       results: { type: "string" },
       "assume-ok": { type: "boolean", default: false },
+      gratis: { type: "boolean", default: false },
+      batch: { type: "string" },
       confirm: { type: "boolean", default: false },
     },
   });
 
-  const modes = [values.export !== undefined, values.results !== undefined, values["assume-ok"] === true];
+  const modes = [
+    values.export !== undefined,
+    values.results !== undefined,
+    values["assume-ok"] === true,
+    values.gratis === true,
+  ];
   if (modes.filter(Boolean).length !== 1) {
     console.error(USAGE);
     process.exitCode = 1;
     return;
   }
 
-  const store = openStore();
-  if (values.export !== undefined) await runExport(store, values.export);
-  else if (values.results !== undefined) await runResults(store, values.results);
-  else await runAssumeOk(store, values.confirm === true);
+  if (values.gratis === true) {
+    // gerencia o próprio lock: a consulta de DNS fica fora dele
+    await runGratis({ confirm: values.confirm === true, batch: values.batch });
+    return;
+  }
+
+  await runExclusive("verify", async () => {
+    const store = openStore();
+    if (values.export !== undefined) await runExport(store, values.export);
+    else if (values.results !== undefined) await runResults(store, values.results);
+    else await runAssumeOk(store, values.confirm === true);
+  });
 }
 
-runExclusive("verify", main).catch((err: unknown) => {
+main().catch((err: unknown) => {
   console.error(`\nErro na verificação: ${err instanceof Error ? err.message : String(err)}`);
   process.exitCode = 1;
 });

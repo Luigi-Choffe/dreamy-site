@@ -164,6 +164,16 @@ export interface SendRecord {
   error?: string;
   opened?: boolean;
   clicked?: boolean;
+  /**
+   * Por onde saiu. Ausente = "resend" (todo registro anterior a 2026-12-08). Envio
+   * "mailbox" saiu pela caixa própria via SMTP (ADR-028): não tem `resendEmailId` e
+   * o sync por polling do Resend nunca o consulta.
+   */
+  canal?: "resend" | "mailbox";
+  /** `Message-ID` gerado por nós no domínio do remetente (com os sinais de menor e maior). É o fio da conversa. */
+  messageId?: string;
+  /** Carta única que originou o envio (canal "mailbox"). */
+  letterId?: string;
 }
 
 export type OutboundEventType =
@@ -387,4 +397,261 @@ export interface WorkspaceSettings {
   ofertas: Array<{ anchor: SolutionAnchor; titulo: string; descricao: string }>;
   atualizadoEm: string;
   atualizadoPor?: string;
+}
+
+/* ─── Carta única por lead (PRD-PROSPECT §6.2 a §6.5; aditivo: o motor de envio nunca lê esta coleção) ─── */
+
+export type LetterToqueId = "t1" | "t2" | "t3";
+
+export interface LetterToque {
+  id: LetterToqueId;
+  /** Dias após o toque anterior (t1 = 0). */
+  offsetDays: number;
+  assunto: string;
+  /** Texto puro, sem assinatura (o motor anexa a oficial). */
+  corpo: string;
+}
+
+/**
+ * Notas do revisor (revisor.ts). As três vão de 0 a 10 e maior é melhor:
+ * semelhanca 10 = nada em comum com outra carta do lote, 0 = cópia.
+ */
+export interface LetterNotas {
+  fato: number;
+  humanidade: number;
+  semelhanca: number;
+  /** Achados do lintEmail por toque ("t1 erro cara-de-ia: ..."). */
+  lint: string[];
+}
+
+/** "draft" passou no revisor e espera a amostra do Luigi; "reprovada" não passou. */
+export type LetterStatus = "draft" | "reprovada" | "aprovada" | "enviada";
+
+/**
+ * Com que escolhas uma carta foi escrita (PRD-PROSPECT §12, Calibragem). Taxonomia
+ * FECHADA: o importador recusa chave ou valor fora desta lista, para que a nota do
+ * Luigi vire preferência por atributo sem depender de rótulo livre.
+ */
+export const LETTER_ATRIBUTOS = {
+  abertura: ["observacao", "hipotese", "recado", "pergunta", "prova"],
+  tamanho: ["curto", "medio"],
+  oferta: ["sistema", "agente-ia", "nova-receita"],
+  pedido: ["dois-dias", "pergunta-aberta", "posso-mandar", "interesse"],
+  tom: ["direto", "caloroso", "tecnico"],
+  prova: ["sem", "case-galpao"],
+  apresentacao: ["com", "sem"],
+} as const;
+
+export type LetterAtributo = keyof typeof LETTER_ATRIBUTOS;
+
+/** Motivos de um toque do Calibrador. O id é o que fica gravado; o rótulo é só da tela. */
+export const MOTIVOS_AVALIACAO = {
+  nao_enviaria: [
+    { id: "parece-ia", rotulo: "Parece IA" },
+    { id: "generico", rotulo: "Genérico" },
+    { id: "longo-demais", rotulo: "Longo demais" },
+    { id: "oferta-vaga", rotulo: "Oferta vaga" },
+    { id: "pedido-fraco", rotulo: "Pedido fraco" },
+    { id: "tom-errado", rotulo: "Tom errado" },
+    { id: "fato-estranho", rotulo: "Fato estranho" },
+  ],
+  enviaria: [
+    { id: "parece-eu", rotulo: "Parece eu" },
+    { id: "especifico", rotulo: "Específico" },
+    { id: "curto-na-medida", rotulo: "Curto na medida" },
+    { id: "pedido-facil", rotulo: "Pedido fácil" },
+    { id: "boa-abertura", rotulo: "Boa abertura" },
+  ],
+} as const;
+
+export type LetterVeredito = keyof typeof MOTIVOS_AVALIACAO;
+
+/**
+ * Quem avalia no Calibrador: nome curto, só letras minúsculas ("luigi", "alice").
+ * Vem da URL (`?avaliador=alice`); sem ele, vale o Luigi.
+ */
+export const AVALIADOR_PADRAO = "luigi";
+export const AVALIADOR_RE = /^[a-z]{2,20}$/;
+
+/** Uma nota do Calibrador. Não muda o `status` da carta: gosto não é aprovação de envio. */
+export interface LetterAvaliacao {
+  veredito: LetterVeredito;
+  /** Ids de MOTIVOS_AVALIACAO do mesmo veredito. */
+  motivos: string[];
+  comentario?: string;
+  /** "Eu escreveria assim": o t1 reescrito por ele. É o sinal mais rico da calibragem. */
+  versaoLuigi?: { assunto: string; corpo: string };
+  /**
+   * Veredito rápido dos toques seguintes (PRD-PROSPECT §14, melhoria 5), dado
+   * depois do veredito do t1 e sem motivos. `veredito` e `motivos` continuam
+   * sendo só do t1. Ausente = os toques seguintes não foram avaliados.
+   */
+  toques?: LetterVereditosDosToques;
+  em: string;
+  /** E-mail da sessão do console. */
+  por: string;
+}
+
+/** Toques que levam veredito rápido no Calibrador (o t1 tem o veredito completo). */
+export type LetterToqueSeguinte = Exclude<LetterToqueId, "t1">;
+export const TOQUES_SEGUINTES: readonly LetterToqueSeguinte[] = ["t2", "t3"];
+export type LetterVereditosDosToques = Partial<Record<LetterToqueSeguinte, LetterVeredito>>;
+
+/** Sequência escrita do zero para UM lead, a partir do dossiê redigido (dossie.ts). */
+export interface Letter {
+  id: string;
+  /** Lote de aprovação por amostra (ex.: "piloto-2026-12-08"). */
+  lote: string;
+  /** Vínculo por id, nunca por e-mail. */
+  contactId: string;
+  /** Rótulo do ângulo escolhido (ex.: "S1"). */
+  estrategia: string;
+  /** O motivo real para escrever para esta pessoa, tirado do dossiê. */
+  motivo: string;
+  /** Ids de fatos do dossiê que sustentam a carta. */
+  fatosUsados: string[];
+  toques: LetterToque[];
+  notas?: LetterNotas;
+  /** 0 a 10. */
+  notaFinal?: number;
+  status: LetterStatus;
+  /** "claude-fable-5-2" na geração por API; "sessao" quando importada de arquivo. */
+  model: string;
+  /** Hash do dossiê usado na redação: dossiê mudou, carta precisa de nova revisão. */
+  dossieHash: string;
+  createdAt: string;
+  /** Escolhas de redação, só com chaves e valores de LETTER_ATRIBUTOS. */
+  atributos?: Record<string, string>;
+  /**
+   * Carta de calibragem, escrita para um lead que JÁ recebeu campanha, só para o
+   * Luigi dar nota. NUNCA pode ser enviada: todo caminho de envio precisa passar
+   * por `cartaEnviavel`, que devolve false para ela.
+   */
+  simulada?: boolean;
+  /**
+   * A nota do Luigi (AVALIADOR_PADRAO). Leitura compatível: continua sendo gravada
+   * junto com `avaliacoes.luigi` para quem ainda lê só este campo.
+   */
+  avaliacao?: LetterAvaliacao;
+  /**
+   * Uma nota por avaliador (chave = nome, ver AVALIADOR_RE). Carta antiga só tem
+   * `avaliacao`: `avaliacoesDe` (calibragem.ts) migra na leitura, sem script de banco.
+   */
+  avaliacoes?: Record<string, LetterAvaliacao>;
+  /** Aprovação por amostra do lote (lei 1 do MORK): quando e quem deu o "aprovo". */
+  aprovadaEm?: string;
+  aprovadaPor?: string;
+}
+
+/**
+ * Trava de envio da carta única. O envio de carta ainda não existe; quando existir,
+ * é esta função que decide. Só sai carta aprovada pelo Luigi e que não seja simulada.
+ * A nota do Calibrador (`avaliacao`) não libera nada: quem libera é o `status`.
+ */
+export function cartaEnviavel(letter: Pick<Letter, "simulada" | "status">): boolean {
+  if (letter.simulada === true) return false;
+  return letter.status === "aprovada";
+}
+
+/* ─── Caixa de respostas lida por IMAP (PRD-PROSPECT §6.6, ADR-029; aditivo: o motor de envio nunca lê estas coleções) ─── */
+
+/**
+ * O que o vigia da caixa reconhece numa mensagem ligada a um envio nosso. É uma
+ * classificação TÉCNICA, sem IA: o vigia nunca decide se a pessoa tem interesse.
+ */
+export type InboxTipo = "resposta" | "descadastro" | "ausencia" | "bounce";
+
+/** Rascunho de resposta ao lead, escrito em sessão (agente TAY) ou pelo Luigi. Nunca é enviado sozinho. */
+export interface InboxRascunho {
+  corpo: string;
+  criadoEm: string;
+  /** "tay", "mork" ou o e-mail da sessão do console. */
+  por: string;
+}
+
+/**
+ * Uma mensagem da caixa que casa com um envio nosso (canal "mailbox"). Mensagem
+ * sem relação com envio nosso NUNCA vira documento. Sem e-mail de ninguém aqui:
+ * o vínculo é por id de contato, de carta e de envio.
+ */
+export interface InboxItem {
+  id: string;
+  contactId: string;
+  /** Carta que originou a conversa (todo envio do canal "mailbox" tem). */
+  letterId?: string;
+  /** Envio nosso a que a mensagem responde (ou o mais recente ao contato, em conversa nova). */
+  sendId: string;
+  /** Data de chegada na caixa (INTERNALDATE do servidor), ISO. */
+  recebidaEm: string;
+  assunto: string;
+  /**
+   * "resposta" e "descadastro": só o que a pessoa escreveu (sem a citação do nosso
+   * e-mail e sem assinatura quando dá para cortar com segurança). "ausencia": o
+   * texto da resposta automática. "bounce": vazio.
+   */
+  texto: string;
+  /** `Message-ID` da mensagem recebida (com os sinais de menor e maior). Chave de dedupe. */
+  messageId: string;
+  tipo: InboxTipo;
+  /** Precisa de olho humano: dúvida entre descadastro e resposta comum, ou bounce sem código legível. */
+  revisar: boolean;
+  /** Vazia até alguém classificar: quem decide interesse é o agente TAY em sessão ou o Luigi, nunca o vigia. */
+  classificacao?: ReplyClass;
+  rascunho?: InboxRascunho;
+  /** "ausencia": data de volta (YYYY-MM-DD) quando o texto diz. */
+  voltaEm?: string;
+  /** "bounce": definitivo (5.x.x) suprime e pára a sequência; temporário (4.x.x) só fica registrado. */
+  bounce?: { definitivo: boolean; status?: string };
+  registradaEm: string;
+}
+
+/** Até onde o vigia já leu uma pasta. UID só vale dentro do mesmo UIDVALIDITY. */
+export interface CaixaCursor {
+  /** UIDVALIDITY da pasta (vem como bigint do servidor; gravado como texto). */
+  uidValidity: string;
+  ultimoUid: number;
+}
+
+/** Documento singleton (id "caixa") da coleção `caixa`: cursores e saúde do vigia. Sem conteúdo de mensagem. */
+export interface CaixaEstado {
+  id: "caixa";
+  entrada?: CaixaCursor;
+  /** Pasta de spam, lida só para achar bounce. */
+  spam?: CaixaCursor;
+  ultimaLeituraEm?: string;
+  /** Mensagens que deram erro ao ler ou classificar (só pasta e UID, para alguém olhar). As 50 mais recentes. */
+  falhas?: Array<{ pasta: "entrada" | "spam"; uid: number; em: string }>;
+}
+
+/* ─── Pesquisa da empresa (PRD-PROSPECT §14, melhoria 3; aditivo: o motor de envio nunca lê) ─── */
+
+/** De onde veio o fato: o site da empresa, uma notícia sobre ela ou a página da empresa no LinkedIn. */
+export type PesquisaFonte = "site" | "noticia" | "linkedin-empresa";
+
+/**
+ * Um fato verificável sobre a EMPRESA (nunca sobre uma pessoa), com a página
+ * onde está escrito. Coletado por agente em sessão (THAO) e importado por
+ * `pnpm outbound:cartas pesquisa gravar`.
+ */
+export interface PesquisaFato {
+  /** Estável por empresa: "site-1", "noticia-2", "linkedin-empresa-1". É o id que a carta cita. */
+  id: string;
+  fonte: PesquisaFonte;
+  /** 1 a 2 frases, em português, sem e-mail, telefone nem link. */
+  texto: string;
+  /** Página onde o fato está (http/https). Fica no banco para conferência; não vai para o dossiê. */
+  url: string;
+  /** Data da notícia (YYYY-MM-DD ou YYYY-MM). Obrigatória em "noticia". */
+  data?: string;
+  /** Quando o fato foi coletado (ISO). */
+  coletadoEm: string;
+}
+
+/** Documento da coleção `pesquisas`: um por empresa, com `id` igual ao domínio normalizado. */
+export interface Pesquisa {
+  id: string;
+  dominio: string;
+  empresa: string;
+  fatos: PesquisaFato[];
+  atualizadoEm: string;
 }

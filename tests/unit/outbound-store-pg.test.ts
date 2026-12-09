@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createPgliteSqlClient, ensureSchema, type SqlClient } from "../../src/lib/outbound/sql";
 import { acquireDbLock, createPgStore, releaseDbLock } from "../../src/lib/outbound/store-pg";
 import { releaseDbLockReliably, stealDeadLocalDbLock, type OutboundStore } from "../../src/lib/outbound/store";
-import type { Contact, Deal, Demand, WorkspaceSettings } from "../../src/lib/outbound/types";
+import type { Contact, Deal, Demand, Letter, WorkspaceSettings } from "../../src/lib/outbound/types";
 
 let db: PGlite;
 let client: SqlClient;
@@ -122,6 +122,45 @@ describe("store Postgres — coleções", () => {
     const rows = await store.workspaceSettings();
     expect(rows).toHaveLength(1);
     expect(rows[0]?.empresaNome).toBe("Cliente Piloto");
+  });
+
+  it("cartas (letters) fazem roundtrip, preservam a ordem e não tocam as outras coleções", async () => {
+    expect(await store.letters()).toEqual([]);
+    const letter: Letter = {
+      id: "l1",
+      lote: "piloto-teste",
+      contactId: "c1",
+      estrategia: "S1",
+      motivo: "Centralizou o recebimento de três armazéns no último ano.",
+      fatosUsados: ["sobre"],
+      toques: [
+        { id: "t1", offsetDays: 0, assunto: "recebimento em três armazéns", corpo: "Texto do primeiro toque." },
+        { id: "t2", offsetDays: 4, assunto: "uma pergunta rápida", corpo: "Texto do segundo toque." },
+      ],
+      notas: { fato: 10, humanidade: 10, semelhanca: 9.2, lint: [] },
+      notaFinal: 9.8,
+      status: "draft",
+      model: "claude-fable-5-2",
+      dossieHash: "abc123def4567890",
+      createdAt: "2026-12-08T12:00:00Z",
+    };
+    const contatosAntes = await store.contacts();
+    await store.saveLetters([letter, { ...letter, id: "l2", contactId: "c2", status: "reprovada" }]);
+    const rows = await store.letters();
+    expect(rows.map((l) => l.id)).toEqual(["l1", "l2"]);
+    expect(rows[0]).toEqual(letter);
+    expect(rows[0]?.toques[1]?.offsetDays).toBe(4);
+
+    await store.saveLetters([{ ...letter, status: "aprovada" }]);
+    expect((await store.letters()).map((l) => l.status)).toEqual(["aprovada"]);
+    expect(await store.contacts()).toEqual(contatosAntes);
+
+    // sem DDL nova: a coleção mora em outbound_documents e o schema continua idempotente
+    await ensureSchema(client);
+    const linhas = await client.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM outbound_documents WHERE collection = 'letters'",
+    );
+    expect(linhas[0]?.n).toBe(1);
   });
 });
 

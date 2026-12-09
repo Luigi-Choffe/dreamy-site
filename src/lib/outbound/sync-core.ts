@@ -151,8 +151,11 @@ export function applySync(
 /**
  * Send ainda vale consulta? Não-terminais (scheduled/sent) sempre; delivered por
  * até DELIVERED_POLL_WINDOW_DAYS após o envio, para capturar bounce tardio.
+ * Envio do canal "mailbox" (caixa própria, ADR-028) nunca entra: o Resend não o
+ * conhece, e bounce e resposta dele são lidos da própria caixa.
  */
 export function isPollable(send: SendRecord, now: Date): boolean {
+  if (send.canal === "mailbox") return false;
   if (!send.resendEmailId) return false;
   if (send.status === "scheduled" || send.status === "sent") return true;
   if (send.status !== "delivered") return false;

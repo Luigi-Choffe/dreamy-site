@@ -28,12 +28,15 @@ import { proxy } from "@/proxy";
  * do proxy. Nenhum teste toca rede: o Resend é um `fetch` stubado.
  */
 
-const { cookieJar, setCalls } = vi.hoisted(() => ({
+const { cookieJar, setCalls, requestHeaders } = vi.hoisted(() => ({
   cookieJar: new Map<string, string>(),
+  /** Cabeçalhos da request em `headers()`: o padrão é o próprio Mac. */
+  requestHeaders: { host: "localhost:3000" } as Record<string, string>,
   setCalls: [] as Array<{ name: string; value: string; options?: Record<string, unknown> }>,
 }));
 
 vi.mock("next/headers", () => ({
+  headers: async () => new Headers(requestHeaders),
   cookies: async () => ({
     get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name)! } : undefined),
     set: (name: string, value: string, options?: Record<string, unknown>) => {
@@ -47,6 +50,9 @@ vi.mock("next/headers", () => ({
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
+  },
+  notFound: () => {
+    throw new Error("NEXT_NOT_FOUND");
   },
 }));
 
@@ -197,6 +203,25 @@ describe("sessão via cookie — getSession/requireSession/createSessionCookie",
     cookieJar.set(SESSION_COOKIE, signSession("luigi@dreamy.app.br", SECRET));
     vi.stubEnv("OUTBOUND_SESSION_SECRET", "");
     expect(await getSession()).toBeNull();
+  });
+
+  it("pela rede local requireSession dá 404, a não ser que a tela declare { rede: true }", async () => {
+    cookieJar.set(SESSION_COOKIE, signSession("luigi@dreamy.app.br", SECRET));
+    requestHeaders.host = "192.168.15.2:3000";
+    try {
+      await expect(requireSession()).rejects.toThrow("NEXT_NOT_FOUND");
+      expect(await requireSession({ rede: true })).toEqual({ email: "luigi@dreamy.app.br" });
+      // Com o bypass de dev ligado continua valendo: é justamente o caso do login local.
+      vi.stubEnv("OUTBOUND_AUTH_DISABLED", "true");
+      await expect(requireSession()).rejects.toThrow("NEXT_NOT_FOUND");
+      // Em produção o domínio público não é "rede local": nada muda.
+      vi.stubEnv("OUTBOUND_AUTH_DISABLED", "");
+      vi.stubEnv("NODE_ENV", "production");
+      requestHeaders.host = "www.dreamy.app.br";
+      expect(await requireSession()).toEqual({ email: "luigi@dreamy.app.br" });
+    } finally {
+      requestHeaders.host = "localhost:3000";
+    }
   });
 
   it("createSessionCookie grava httpOnly/lax/path=/ por 30 dias; clearSessionCookie zera", async () => {

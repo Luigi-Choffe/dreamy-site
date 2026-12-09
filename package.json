@@ -39,16 +39,22 @@
     "outbound:db": "tsx scripts/outbound/db.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm content:check && pnpm test && pnpm build",
     "outbound:crm": "tsx scripts/outbound/crm.ts",
-    "outbound:demandas": "tsx scripts/outbound/demandas.ts"
+    "outbound:demandas": "tsx scripts/outbound/demandas.ts",
+    "outbound:cartas": "tsx scripts/outbound/cartas.ts",
+    "outbound:mailbox": "tsx scripts/outbound/mailbox.ts",
+    "outbound:caixa": "tsx scripts/outbound/caixa.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",
     "clsx": "^2.1.1",
     "gray-matter": "^4.0.3",
+    "imapflow": "^2.12.2",
     "lucide-react": "^1.31.0",
+    "mailparser": "^3.15.2",
     "motion": "^13.1.1",
     "next": "16.3.1",
     "next-mdx-remote": "^6.0.0",
+    "nodemailer": "^10.6.4",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "remark-gfm": "^4.0.1",

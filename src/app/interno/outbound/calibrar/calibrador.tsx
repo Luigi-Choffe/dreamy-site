@@ -1,0 +1,1395 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  contarPalavras,
+  identidadesDe,
+  preferencias,
+  motivoEmFrase,
+  rotuloAtributo,
+  rotuloValor,
+  type AvaliacaoEntrada,
+  type CartaCalibravel,
+  type OperacaoDeAvaliacao,
+} from "@/lib/outbound/calibragem";
+import {
+  MOTIVOS_AVALIACAO,
+  type LetterStatus,
+  type LetterToque,
+  type LetterToqueSeguinte,
+  type LetterVeredito,
+} from "@/lib/outbound/types";
+import { cn } from "@/lib/utils/cn";
+import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
+import { fluxoInicial, passo, type Acao, type Fluxo } from "./fluxo";
+import { LeituraCalibragem, PlacarDaCalibragem } from "./leitura";
+
+/**
+ * O Calibrador (PRD-PROSPECT §12): uma carta por vez, "enviaria ou não", motivos
+ * em um toque e, quando ele quiser, a versão dele.
+ *
+ * A tela nunca espera o banco: a nota vale no navegador na hora e vai para uma
+ * caixa de saída que grava em segundo plano, uma leva por vez (a leitura do Neon
+ * leva de 4 a 49 s; esperar por ela a cada carta mataria o ritmo). Se a gravação
+ * falha, a tela avisa, tenta de novo sozinha e não deixa fechar a aba calado.
+ */
+
+export interface CartaNaTela {
+  id: string;
+  contactId: string;
+  estrategia: string;
+  status: LetterStatus;
+  notaFinal?: number;
+  /** O t1, que é o que ele avalia. */
+  assunto: string;
+  corpo: string;
+  demaisToques: Array<{ id: string; offsetDays: number; assunto: string; corpo: string }>;
+  primeiroNome: string;
+  cargo: string;
+  empresa: string;
+  /** O contato saiu da base: não há nome, cargo nem fatos para mostrar. */
+  foraDaBase: boolean;
+  motivo: string;
+  fatos: string[];
+  atributos?: Record<string, string>;
+  simulada: boolean;
+  avaliacao?: AvaliacaoEntrada;
+}
+
+interface LoteNoSeletor {
+  lote: string;
+  total: number;
+  avaliadas: number;
+}
+
+const FOCO = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+const ROTULO = "text-xs font-semibold tracking-wide text-foreground-subtle uppercase";
+/** Arrastar mais do que isto (px) para o lado vale como veredito. */
+const LIMIAR_DO_GESTO = 96;
+
+const VEREDITO: Record<LetterVeredito, { rotulo: string; carimbo: string }> = {
+  enviaria: { rotulo: "Enviaria", carimbo: "border-brand-strong text-brand-strong" },
+  nao_enviaria: { rotulo: "Não enviaria", carimbo: "border-error text-error" },
+};
+
+// ─── Ícones ──────────────────────────────────────────────────────────────────
+
+function Icone({
+  nome,
+  className,
+}: {
+  nome: "x" | "enviar" | "seta" | "voltar" | "lapis" | "visto";
+  className?: string;
+}) {
+  const caminho = {
+    x: "M5 5l10 10M15 5 5 15",
+    enviar: "M3.5 10 16.5 4l-4 13-3-5.5L3.5 10Zm6 1.5 7-7.5",
+    seta: "M4 10h12m-4.5-4.5L16 10l-4.5 4.5",
+    voltar: "M7.5 5.5 3.5 9.5l4 4M4 9.5h7.5a4.5 4.5 0 0 1 0 9H9",
+    lapis: "M4 16l.8-3.4L13.6 3.8a1.4 1.4 0 0 1 2 0l.6.6a1.4 1.4 0 0 1 0 2L7.4 15.2 4 16Z",
+    visto: "m4.5 10.5 3.5 3.5 7.5-8",
+  }[nome];
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      aria-hidden
+      focusable={false}
+      className={cn("size-5 shrink-0", className)}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={caminho} />
+    </svg>
+  );
+}
+
+function Tecla({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <kbd
+      className={cn(
+        "hidden min-w-5 rounded-xs border border-current/30 px-1 py-px text-center font-sans text-[0.6875rem] leading-4 font-semibold opacity-75 lg:inline-block",
+        className,
+      )}
+    >
+      {children}
+    </kbd>
+  );
+}
+
+// ─── Caixa de saída ──────────────────────────────────────────────────────────
+
+interface Sincronia {
+  fase: "ocioso" | "salvando" | "erro";
+  /** Notas ainda não confirmadas pelo servidor. */
+  pendentes: number;
+  erro?: string;
+  /** Notas que o servidor recusou de vez (pedido inválido ou carta que não existe mais). */
+  perdidas: number;
+}
+
+/**
+ * Grava em segundo plano, uma leva por vez. Nota nova da MESMA carta substitui a
+ * que ainda está na fila (o veredito e, logo depois, os motivos viram uma gravação).
+ */
+function useCaixaDeSaida(isDemo: boolean, avaliador: string) {
+  const fila = useRef(new Map<string, OperacaoDeAvaliacao>());
+  const emVoo = useRef(false);
+  const tentativas = useRef(0);
+  const relogio = useRef<number | null>(null);
+  const [sincronia, setSincronia] = useState<Sincronia>({ fase: "ocioso", pendentes: 0, perdidas: 0 });
+
+  const drenarRef = useRef<() => Promise<void>>(async () => {});
+
+  const drenar = useCallback(async () => {
+    if (emVoo.current) return;
+    emVoo.current = true;
+    if (relogio.current !== null) {
+      window.clearTimeout(relogio.current);
+      relogio.current = null;
+    }
+    while (fila.current.size > 0) {
+      const leva = [...fila.current.values()];
+      fila.current = new Map();
+      setSincronia((s) => ({ ...s, fase: "salvando", pendentes: leva.length, erro: undefined }));
+      let resultado: ResultadoDaGravacao;
+      try {
+        const dados = new FormData();
+        dados.set("operacoes", JSON.stringify(leva));
+        dados.set("avaliador", avaliador);
+        if (isDemo) dados.set("demo", "1");
+        resultado = await gravarAvaliacoesAction(dados);
+      } catch {
+        resultado = {
+          ok: false,
+          retentavel: true,
+          error: "Sem resposta do servidor. Confira se o app continua rodando.",
+          gravadas: 0,
+          desfeitas: 0,
+          naoEncontradas: [],
+        };
+      }
+      if (!resultado.ok && resultado.retentavel !== false) {
+        // Volta para a fila só o que não ganhou nota mais nova enquanto a gravação ia.
+        for (const op of leva) if (!fila.current.has(op.letterId)) fila.current.set(op.letterId, op);
+        tentativas.current += 1;
+        const espera = Math.min(30_000, 3_000 * 2 ** (tentativas.current - 1));
+        setSincronia((s) => ({ ...s, fase: "erro", pendentes: fila.current.size, erro: resultado.error }));
+        emVoo.current = false;
+        relogio.current = window.setTimeout(() => {
+          relogio.current = null;
+          void drenarRef.current();
+        }, espera);
+        return;
+      }
+      tentativas.current = 0;
+      const perdidas = resultado.ok ? resultado.naoEncontradas.length : leva.length;
+      if (perdidas > 0) {
+        setSincronia((s) => ({ ...s, perdidas: s.perdidas + perdidas, erro: resultado.ok ? s.erro : resultado.error }));
+      }
+    }
+    emVoo.current = false;
+    setSincronia((s) => ({ ...s, fase: "ocioso", pendentes: 0 }));
+  }, [isDemo, avaliador]);
+
+  useEffect(() => {
+    drenarRef.current = drenar;
+  }, [drenar]);
+
+  const enfileirar = useCallback(
+    (operacoes: readonly OperacaoDeAvaliacao[]) => {
+      if (operacoes.length === 0) return;
+      for (const op of operacoes) fila.current.set(op.letterId, op);
+      setSincronia((s) => (s.fase === "ocioso" ? { ...s, fase: "salvando", pendentes: fila.current.size } : s));
+      void drenar();
+    },
+    [drenar],
+  );
+
+  const tentarAgora = useCallback(() => {
+    tentativas.current = 0;
+    void drenar();
+  }, [drenar]);
+
+  // Fechar a aba com nota a caminho: o navegador pergunta antes.
+  const ocupado = sincronia.fase !== "ocioso";
+  useEffect(() => {
+    if (!ocupado) return;
+    const avisar = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", avisar);
+    return () => window.removeEventListener("beforeunload", avisar);
+  }, [ocupado]);
+
+  return { sincronia, enfileirar, tentarAgora };
+}
+
+function EstadoDaGravacao({ sincronia, aoTentar }: { sincronia: Sincronia; aoTentar: () => void }) {
+  if (sincronia.fase === "erro") {
+    return (
+      <div
+        role="alert"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-error/40 bg-error-soft px-3 py-2 text-xs text-foreground"
+      >
+        <span>
+          <strong className="font-semibold text-error">
+            {sincronia.pendentes} {sincronia.pendentes === 1 ? "nota não foi gravada" : "notas não foram gravadas"}.
+          </strong>{" "}
+          {sincronia.erro} Pode continuar avaliando: a tela tenta de novo sozinha.
+        </span>
+        <button
+          type="button"
+          onClick={aoTentar}
+          className={cn("rounded-full border border-error px-2.5 py-1 font-semibold text-error hover:bg-white", FOCO)}
+        >
+          Tentar agora
+        </button>
+      </div>
+    );
+  }
+  return (
+    <p role="status" className="flex items-center gap-1.5 text-xs text-foreground-muted">
+      {sincronia.fase === "salvando" ? (
+        <>
+          <span aria-hidden className="size-2 rounded-full bg-warning motion-safe:animate-pulse" />
+          gravando {sincronia.pendentes} {sincronia.pendentes === 1 ? "nota" : "notas"}
+        </>
+      ) : (
+        <>
+          <Icone nome="visto" className="size-3.5 text-success" />
+          gravado
+        </>
+      )}
+    </p>
+  );
+}
+
+// ─── A carta ─────────────────────────────────────────────────────────────────
+
+function Carimbo({ veredito, className }: { veredito: LetterVeredito; className?: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-block -rotate-6 rounded-md border-[3px] bg-white/85 px-2.5 py-1 font-display text-small font-extrabold tracking-[0.14em] whitespace-nowrap uppercase",
+        VEREDITO[veredito].carimbo,
+        className,
+      )}
+    >
+      {VEREDITO[veredito].rotulo}
+    </span>
+  );
+}
+
+/** O e-mail como o lead veria: letra de cliente de e-mail, assinatura oficial esmaecida. */
+function CartaComoEmail({
+  carta,
+  assinatura,
+  veredito,
+  aoDecidir,
+  tituloRef,
+}: {
+  carta: CartaNaTela;
+  assinatura: string;
+  veredito: LetterVeredito | null;
+  aoDecidir: (veredito: LetterVeredito) => void;
+  tituloRef: React.RefObject<HTMLHeadingElement | null>;
+}) {
+  const folha = useRef<HTMLElement>(null);
+  const previa = useRef<HTMLDivElement>(null);
+  const gesto = useRef<{ id: number; x: number; y: number; lado: boolean } | null>(null);
+
+  // Arrastar é reforço para o dedo: os botões fazem o mesmo e nunca dependem disto.
+  const mover = (dx: number) => {
+    const el = folha.current;
+    if (!el) return;
+    el.style.transition = "none";
+    el.style.translate = `${dx}px 0`;
+    el.style.rotate = `${dx / 40}deg`;
+    const p = previa.current;
+    if (p) {
+      p.style.opacity = String(Math.min(1, Math.abs(dx) / LIMIAR_DO_GESTO));
+      p.dataset.lado = dx > 0 ? "enviaria" : "nao_enviaria";
+    }
+  };
+  const soltar = () => {
+    const el = folha.current;
+    if (el) {
+      el.style.transition = "";
+      el.style.translate = "";
+      el.style.rotate = "";
+    }
+    if (previa.current) previa.current.style.opacity = "0";
+    gesto.current = null;
+  };
+  const aoTocar = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.pointerType === "mouse") return;
+    gesto.current = { id: e.pointerId, x: e.clientX, y: e.clientY, lado: false };
+  };
+  const aoArrastar = (e: ReactPointerEvent<HTMLElement>) => {
+    const g = gesto.current;
+    if (!g || g.id !== e.pointerId) return;
+    const dx = e.clientX - g.x;
+    const dy = e.clientY - g.y;
+    if (!g.lado) {
+      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+        gesto.current = null; // é rolagem
+        return;
+      }
+      if (Math.abs(dx) < 14) return;
+      g.lado = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ponteiro já solto: o gesto segue sem captura
+      }
+    }
+    mover(dx);
+  };
+  const aoSoltar = (e: ReactPointerEvent<HTMLElement>) => {
+    const g = gesto.current;
+    if (!g || g.id !== e.pointerId) return;
+    const dx = e.clientX - g.x;
+    const valeu = g.lado && Math.abs(dx) >= LIMIAR_DO_GESTO;
+    soltar();
+    if (valeu) aoDecidir(dx > 0 ? "enviaria" : "nao_enviaria");
+  };
+
+  const palavras = contarPalavras(carta.corpo);
+  return (
+    <article
+      ref={folha}
+      aria-label="Carta em avaliação"
+      onPointerDown={aoTocar}
+      onPointerMove={aoArrastar}
+      onPointerUp={aoSoltar}
+      onPointerCancel={soltar}
+      className="calibrar-entra relative touch-pan-y rounded-2xl border border-border-strong/60 bg-white shadow-md transition-[translate,rotate] duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none"
+    >
+      <header className="border-b border-border px-5 py-4 sm:px-8 sm:py-5">
+        <div className="flex items-baseline gap-2.5">
+          <p className={ROTULO}>Assunto</p>
+          <p className="text-xs text-foreground-subtle tabular-nums">
+            {palavras} {palavras === 1 ? "palavra" : "palavras"} no corpo
+          </p>
+        </div>
+        <h2
+          ref={tituloRef}
+          tabIndex={-1}
+          className="mt-1 [font-family:Arial,Helvetica,sans-serif] text-[1.1875rem] leading-snug font-bold text-foreground outline-none sm:text-[1.3125rem]"
+        >
+          {carta.assunto}
+        </h2>
+      </header>
+      <div className="px-5 py-5 sm:px-8 sm:py-7">
+        <p className="max-w-[64ch] [font-family:Arial,Helvetica,sans-serif] text-[1rem] leading-[1.65] whitespace-pre-wrap text-foreground sm:text-[1.0625rem]">
+          {carta.corpo}
+        </p>
+        <div className="mt-6 border-t border-border pt-4">
+          <p className="sr-only">Assinatura oficial, anexada no envio:</p>
+          <p className="[font-family:Arial,Helvetica,sans-serif] text-xs leading-relaxed whitespace-pre-wrap text-foreground-subtle">
+            {assinatura}
+          </p>
+        </div>
+      </div>
+      {/* O carimbo do veredito bate na borda de cima, como selo: nunca cobre o texto nem some atrás da doca. */}
+      {veredito ? (
+        <Carimbo
+          key={veredito}
+          veredito={veredito}
+          className="calibrar-carimbo absolute -top-4 right-5 bg-white sm:right-8"
+        />
+      ) : null}
+      {/* Prévia do carimbo enquanto arrasta (só toque). */}
+      <div
+        ref={previa}
+        aria-hidden
+        style={{ opacity: 0 }}
+        className="group pointer-events-none absolute -top-4 right-5 sm:right-8"
+      >
+        <span className="hidden group-data-[lado=enviaria]:inline">
+          <Carimbo veredito="enviaria" className="bg-white" />
+        </span>
+        <span className="hidden group-data-[lado=nao_enviaria]:inline">
+          <Carimbo veredito="nao_enviaria" className="bg-white" />
+        </span>
+      </div>
+    </article>
+  );
+}
+
+// ─── "Eu escreveria assim" ───────────────────────────────────────────────────
+
+function Editor({
+  carta,
+  inicial,
+  aoSalvar,
+  aoCancelar,
+}: {
+  carta: CartaNaTela;
+  inicial: { assunto: string; corpo: string };
+  aoSalvar: (versao: { assunto: string; corpo: string }) => void;
+  aoCancelar: () => void;
+}) {
+  const id = useId();
+  const [assunto, setAssunto] = useState(inicial.assunto);
+  const [corpo, setCorpo] = useState(inicial.corpo);
+  const campo = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = campo.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(0, 0);
+  }, []);
+
+  const antes = contarPalavras(carta.corpo);
+  const depois = contarPalavras(corpo);
+  const diferenca = depois - antes;
+  const igual = assunto.trim() === carta.assunto.trim() && corpo.trim() === carta.corpo.trim();
+  const vazio = assunto.trim() === "" || corpo.trim() === "";
+  const salvar = () => {
+    if (!vazio && !igual) aoSalvar({ assunto: assunto.trim(), corpo: corpo.trim() });
+  };
+
+  return (
+    <form
+      aria-label="Eu escreveria assim"
+      onSubmit={(e) => {
+        e.preventDefault();
+        salvar();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          aoCancelar();
+        } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          salvar();
+        }
+      }}
+      className="rounded-2xl border-2 border-foreground bg-white shadow-md"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-5 py-3 sm:px-8">
+        <p className="font-display text-body font-bold text-foreground">Eu escreveria assim</p>
+        <p className="text-xs text-foreground-muted">
+          Mexa no que quiser. O original fica guardado ao lado da sua versão.
+        </p>
+      </div>
+      <div className="px-5 py-4 sm:px-8 sm:py-5">
+        <label htmlFor={`${id}-assunto`} className={ROTULO}>
+          Assunto
+        </label>
+        <input
+          id={`${id}-assunto`}
+          type="text"
+          value={assunto}
+          maxLength={300}
+          onChange={(e) => setAssunto(e.target.value)}
+          className={cn(
+            "mt-1 w-full rounded-lg border border-border-strong bg-white px-3 py-2 [font-family:Arial,Helvetica,sans-serif] text-[1.0625rem] font-bold text-foreground",
+            FOCO,
+          )}
+        />
+        <label htmlFor={`${id}-corpo`} className={cn(ROTULO, "mt-4 block")}>
+          Corpo
+        </label>
+        <textarea
+          id={`${id}-corpo`}
+          ref={campo}
+          value={corpo}
+          maxLength={8000}
+          rows={Math.min(22, Math.max(10, corpo.split("\n").length + 6))}
+          onChange={(e) => setCorpo(e.target.value)}
+          className={cn(
+            "mt-1 w-full resize-y rounded-lg border border-border-strong bg-white px-3 py-2.5 [font-family:Arial,Helvetica,sans-serif] text-[1rem] leading-[1.65] text-foreground sm:text-[1.0625rem]",
+            FOCO,
+          )}
+        />
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <p className="text-xs text-foreground-muted tabular-nums" aria-live="polite">
+            {depois} palavras
+            {diferenca === 0
+              ? ", o mesmo tamanho do original"
+              : `, ${Math.abs(diferenca)} a ${diferenca < 0 ? "menos" : "mais"} que o original`}
+            {igual ? ". Nada mudou ainda." : ""}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={aoCancelar}
+              className={cn(
+                "min-h-11 rounded-full border border-border-strong px-4 text-small font-semibold text-foreground hover:bg-surface-hover",
+                FOCO,
+              )}
+            >
+              Cancelar <Tecla className="ml-1">Esc</Tecla>
+            </button>
+            <button
+              type="submit"
+              disabled={vazio || igual}
+              className={cn(
+                "min-h-11 rounded-full bg-foreground px-5 text-small font-semibold text-background hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45",
+                FOCO,
+              )}
+            >
+              Salvar minha versão
+            </button>
+          </div>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+// ─── Tela final ──────────────────────────────────────────────────────────────
+
+function Resumo({
+  lote,
+  cartas,
+  fluxo,
+  aoRever,
+  aoVoltar,
+}: {
+  lote: string;
+  cartas: CartaNaTela[];
+  fluxo: Fluxo;
+  aoRever: (id: string) => void;
+  aoVoltar: () => void;
+}) {
+  const leitura = useMemo(() => {
+    const calibraveis: CartaCalibravel[] = cartas.map((c) => {
+      const nota = fluxo.avaliacoes[c.id];
+      return {
+        id: c.id,
+        lote,
+        contactId: c.contactId,
+        estrategia: c.estrategia,
+        status: c.status,
+        toques: [
+          { id: "t1", offsetDays: 0, assunto: c.assunto, corpo: c.corpo },
+          ...c.demaisToques.filter((t): t is LetterToque => t.id === "t2" || t.id === "t3"),
+        ],
+        atributos: c.atributos,
+        avaliacao: nota ? { ...nota, em: "", por: "" } : undefined,
+      };
+    });
+    const identidades = identidadesDe(
+      cartas.filter((c) => !c.foraDaBase).map((c) => ({ id: c.contactId, nome: c.primeiroNome, empresa: c.empresa })),
+    );
+    return preferencias(calibraveis, { identidades });
+  }, [cartas, fluxo.avaliacoes, lote]);
+
+  const avaliadas = cartas.filter((c) => fluxo.avaliacoes[c.id]);
+  const faltam = fluxo.fila.length;
+
+  return (
+    <div className="mt-6 flex flex-col gap-8 pb-16">
+      {faltam > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border bg-surface px-5 py-3 text-small">
+          <span className="text-foreground">
+            Faltam <strong className="font-semibold tabular-nums">{faltam}</strong> {faltam === 1 ? "carta" : "cartas"}{" "}
+            neste lote. A leitura abaixo é parcial.
+          </span>
+          <button
+            type="button"
+            onClick={aoVoltar}
+            className={cn(
+              "inline-flex min-h-10 items-center gap-2 rounded-full bg-foreground px-4 text-small font-semibold text-background hover:opacity-90",
+              FOCO,
+            )}
+          >
+            Voltar às cartas <Icone nome="seta" className="size-4" />
+          </button>
+        </div>
+      ) : null}
+
+      <PlacarDaCalibragem p={leitura} />
+      <LeituraCalibragem p={leitura} />
+
+      {avaliadas.length > 0 ? (
+        <section aria-labelledby="suas-notas">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+            <h2 id="suas-notas" className="font-display text-h4 font-bold">
+              Suas notas
+            </h2>
+            <p className="text-xs text-foreground-subtle">mudou de ideia? reabra a carta</p>
+          </div>
+          <ul className="mt-3 divide-y divide-border rounded-xl border border-border bg-surface shadow-sm">
+            {avaliadas.map((c) => {
+              const nota = fluxo.avaliacoes[c.id] as AvaliacaoEntrada;
+              const sim = nota.veredito === "enviaria";
+              return (
+                <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:py-2.5">
+                  <span
+                    className={cn(
+                      "inline-flex w-[7.25rem] shrink-0 items-center gap-1.5 text-xs font-semibold",
+                      sim ? "text-success" : "text-error",
+                    )}
+                  >
+                    <Icone nome={sim ? "visto" : "x"} className="size-3.5" />
+                    {VEREDITO[nota.veredito].rotulo}
+                  </span>
+                  <span className="order-last min-w-0 basis-full text-small text-foreground sm:order-none sm:flex-1 sm:basis-48">
+                    <span className="font-medium">{c.assunto}</span>
+                    <span className="text-foreground-muted">
+                      {c.primeiroNome ? ` · ${c.primeiroNome}` : ""}
+                      {nota.motivos.length > 0 ? ` · ${nota.motivos.map(motivoEmFrase).join(", ")}` : ""}
+                      {nota.versaoLuigi ? " · com a sua versão" : ""}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => aoRever(c.id)}
+                    className={cn(
+                      "ml-auto min-h-9 rounded-full border border-border-strong px-3 text-xs font-semibold text-foreground hover:bg-surface-hover",
+                      FOCO,
+                    )}
+                  >
+                    Rever<span className="sr-only">: {c.assunto}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
+
+      <section aria-labelledby="proximo-passo" className="max-w-[78ch]">
+        <h2 id="proximo-passo" className="font-display text-h4 font-bold">
+          Próximo passo
+        </h2>
+        <p className="mt-2 text-small text-foreground-muted">
+          As notas já estão no banco. Para os redatores usarem no próximo lote, o MORK roda:
+        </p>
+        <p className="mt-2">
+          <code className="rounded-xs bg-background-secondary px-1.5 py-0.5 font-mono text-xs break-all text-foreground">
+            pnpm outbound:cartas aprender --lote {lote}
+          </code>
+        </p>
+        <p className="mt-2 text-small text-foreground-muted">
+          O comando grava a preferência por atributo e os exemplos, sem nome nem empresa de lead, em{" "}
+          <code className="rounded-xs bg-background-secondary px-1.5 py-0.5 font-mono text-xs break-all text-foreground">
+            .outbound/calibragem/
+          </code>
+          . Nenhuma carta deste lote é enviada.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+// ─── O Calibrador ────────────────────────────────────────────────────────────
+
+function ehToqueSeguinte(id: string): id is LetterToqueSeguinte {
+  return id === "t2" || id === "t3";
+}
+
+/**
+ * Os toques seguintes da sequência, cada um com "enviaria ou não" e nada mais
+ * (PRD-PROSPECT §14, melhoria 5). Sem motivos obrigatórios: o veredito do t1 já
+ * carrega o porquê; aqui a pergunta é só se a sequência se sustenta.
+ */
+function ToquesSeguintes({
+  toques,
+  vereditos,
+  aoDecidir,
+}: {
+  toques: CartaNaTela["demaisToques"];
+  vereditos: Partial<Record<LetterToqueSeguinte, LetterVeredito>>;
+  aoDecidir: (toque: LetterToqueSeguinte, veredito: LetterVeredito) => void;
+}) {
+  const avaliaveis = toques.filter((t) => ehToqueSeguinte(t.id));
+  if (avaliaveis.length === 0) return null;
+  const feitos = avaliaveis.filter((t) => vereditos[t.id as LetterToqueSeguinte]).length;
+  return (
+    <section
+      aria-labelledby="toques-seguintes"
+      className="mt-4 rounded-2xl border border-border-strong/60 bg-white px-4 py-4 shadow-sm motion-safe:animate-fade-in sm:px-6"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id="toques-seguintes" className="font-display text-body font-bold text-foreground">
+          E os toques seguintes?
+        </h2>
+        <p className="text-xs text-foreground-muted tabular-nums">
+          {feitos} de {avaliaveis.length} com veredito · opcional, sem motivo
+        </p>
+      </div>
+      <p className="mt-1 text-xs text-foreground-muted">
+        Só saem se o lead não responder. Clique de novo no mesmo veredito para desmarcar.
+      </p>
+      {avaliaveis.map((t) => {
+        const toque = t.id as LetterToqueSeguinte;
+        const atual = vereditos[toque];
+        return (
+          <article key={t.id} className="mt-4 border-t border-border pt-4">
+            <p className={ROTULO}>
+              {t.id.toUpperCase()} · {t.offsetDays} {t.offsetDays === 1 ? "dia" : "dias"} depois do anterior
+            </p>
+            <p className="mt-1 text-small font-semibold text-foreground">{t.assunto}</p>
+            <p className="mt-1 max-w-[64ch] text-small whitespace-pre-wrap text-foreground">{t.corpo}</p>
+            <div role="group" aria-label={`Veredito do ${t.id.toUpperCase()}`} className="mt-3 flex flex-wrap gap-2">
+              {(["nao_enviaria", "enviaria"] as const).map((v) => {
+                const ativo = atual === v;
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={ativo}
+                    onClick={() => aoDecidir(toque, v)}
+                    className={cn(
+                      "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full border px-3.5 text-small font-semibold",
+                      FOCO,
+                      ativo
+                        ? v === "enviaria"
+                          ? "border-brand-strong bg-brand-soft-strong text-foreground"
+                          : "border-error bg-error-soft text-error"
+                        : "border-border-strong text-foreground-muted hover:bg-surface-hover hover:text-foreground",
+                    )}
+                  >
+                    <Icone nome={v === "enviaria" ? "enviar" : "x"} className="size-4" />
+                    {VEREDITO[v].rotulo}
+                  </button>
+                );
+              })}
+            </div>
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+export function Calibrador({
+  lote,
+  lotes,
+  cartas,
+  isDemo,
+  assinatura,
+  abrirNoResumo,
+  centralHref,
+  avaliador,
+  rotuloDoAvaliador,
+}: {
+  lote: string;
+  lotes: LoteNoSeletor[];
+  cartas: CartaNaTela[];
+  isDemo: boolean;
+  assinatura: string;
+  abrirNoResumo: boolean;
+  /** Ausente quando a tela foi aberta pela rede local: lá o resto do console não abre. */
+  centralHref?: string;
+  /** Quem está avaliando ("luigi", "alice"): as notas desta tela são só dele. */
+  avaliador: string;
+  rotuloDoAvaliador: string;
+}) {
+  const id = useId();
+  const router = useRouter();
+  const [trocandoLote, iniciarTroca] = useTransition();
+  const [fluxo, setFluxo] = useState(() => fluxoInicial(cartas, abrirNoResumo));
+  const [porQueAberto, setPorQueAberto] = useState(false);
+  const [aviso, setAviso] = useState("");
+  const { sincronia, enfileirar, tentarAgora } = useCaixaDeSaida(isDemo, avaliador);
+
+  const porId = useMemo(() => new Map(cartas.map((c) => [c.id, c])), [cartas]);
+  const atual = fluxo.fila[0] ? porId.get(fluxo.fila[0]) : undefined;
+  const { rascunho } = fluxo;
+  const total = cartas.length;
+  const posicao = total - fluxo.fila.length + 1;
+  const jaAvaliadas = Object.values(fluxo.avaliacoes).filter(Boolean).length;
+
+  const tituloRef = useRef<HTMLHeadingElement>(null);
+  const proximaRef = useRef<HTMLButtonElement>(null);
+  const comentarioRef = useRef<HTMLTextAreaElement>(null);
+  const docaRef = useRef<HTMLDivElement>(null);
+  const raizRef = useRef<HTMLDivElement>(null);
+
+  const despachar = (acao: Acao) => {
+    const resultado = passo(fluxo, acao);
+    if (resultado.fluxo === fluxo) return false;
+    setFluxo(resultado.fluxo);
+    enfileirar(resultado.gravar);
+    return true;
+  };
+
+  const decidir = (veredito: LetterVeredito) => {
+    if (despachar({ tipo: "veredito", veredito })) {
+      setAviso(`Marcado: ${VEREDITO[veredito].rotulo.toLowerCase()}. Escolha os motivos ou siga para a próxima.`);
+    }
+  };
+  const proxima = () => {
+    if (!despachar({ tipo: "proxima" })) return;
+    setAviso(fluxo.fila.length > 1 ? `Carta ${posicao + 1} de ${total}.` : "Lote avaliado. Veja o que você ensinou.");
+  };
+  const pular = () => {
+    if (despachar({ tipo: "pular" })) setAviso("Carta pulada. Ela volta no fim da fila.");
+  };
+  const desfazer = () => {
+    if (despachar({ tipo: "desfazer" })) setAviso("Nota desfeita. A carta está de volta.");
+  };
+
+  // Carta nova na tela: volta ao topo e leva o foco para o assunto (leitor de tela anuncia a carta).
+  const cartaNaTela = fluxo.resumo ? null : (atual?.id ?? null);
+  useEffect(() => {
+    if (!cartaNaTela) return;
+    window.scrollTo({ top: 0 });
+    tituloRef.current?.focus({ preventScroll: true });
+  }, [cartaNaTela]);
+
+  // Veredito dado: o foco vai para "Próxima", então Enter segue em frente.
+  const fase2 = Boolean(rascunho.veredito) && !fluxo.editando && !fluxo.resumo;
+  useEffect(() => {
+    if (fase2) proximaRef.current?.focus({ preventScroll: true });
+  }, [fase2, rascunho.veredito]);
+
+  // A doca é fixa no celular: a página reserva embaixo a altura que ela ocupar.
+  useEffect(() => {
+    const doca = docaRef.current;
+    const raiz = raizRef.current;
+    if (!doca || !raiz) return;
+    const medir = () => {
+      raiz.style.setProperty("--doca", `${doca.offsetHeight}px`);
+      // Foco por teclado nunca para escondido atrás da doca (WCAG 2.2, 2.4.11).
+      document.documentElement.style.scrollPaddingBottom = `${doca.offsetHeight + 16}px`;
+    };
+    medir();
+    const observador = new ResizeObserver(medir);
+    observador.observe(doca);
+    return () => {
+      observador.disconnect();
+      document.documentElement.style.scrollPaddingBottom = "";
+    };
+  }, [fluxo.resumo, fluxo.editando]);
+
+  const aoTeclar = useEffectEvent((e: KeyboardEvent) => {
+    if (fluxo.resumo || fluxo.editando || !atual) return;
+    if (e.altKey || e.defaultPrevented) return;
+    const alvo = e.target as HTMLElement | null;
+    const digitando =
+      alvo instanceof HTMLInputElement ||
+      alvo instanceof HTMLTextAreaElement ||
+      alvo instanceof HTMLSelectElement ||
+      alvo?.isContentEditable === true;
+    if (digitando) return;
+    const tecla = e.key.toLowerCase();
+    if ((e.metaKey || e.ctrlKey) && tecla === "z") {
+      e.preventDefault();
+      desfazer();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey) return;
+
+    if (tecla === "arrowleft" || tecla === "j") {
+      e.preventDefault();
+      decidir("nao_enviaria");
+    } else if (tecla === "arrowright" || tecla === "k") {
+      e.preventDefault();
+      decidir("enviaria");
+    } else if (tecla === "enter") {
+      // Em botão ou link o Enter é do próprio elemento, menos nos chips e no veredito, onde segue em frente.
+      const nativo = alvo?.closest("button, a, summary");
+      if (nativo && !nativo.hasAttribute("data-enter-segue")) return;
+      if (rascunho.veredito) {
+        e.preventDefault();
+        proxima();
+      }
+    } else if (tecla === "u") {
+      e.preventDefault();
+      desfazer();
+    } else if (tecla === "p") {
+      e.preventDefault();
+      pular();
+    } else if (tecla === "e") {
+      e.preventDefault();
+      despachar({ tipo: "abrirEditor" });
+    } else if (tecla === "i") {
+      e.preventDefault();
+      setPorQueAberto((v) => !v);
+    } else if (tecla === "c" && rascunho.veredito) {
+      e.preventDefault();
+      comentarioRef.current?.focus();
+    } else if (rascunho.veredito && tecla >= "1" && tecla <= "9") {
+      const motivo = MOTIVOS_AVALIACAO[rascunho.veredito][Number(tecla) - 1];
+      if (motivo) {
+        e.preventDefault();
+        despachar({ tipo: "motivo", id: motivo.id });
+      }
+    }
+  });
+  useEffect(() => {
+    const ouvir = (e: KeyboardEvent) => aoTeclar(e);
+    window.addEventListener("keydown", ouvir);
+    return () => window.removeEventListener("keydown", ouvir);
+  }, []);
+
+  const trocarLote = (novo: string) => {
+    const params = new URLSearchParams({ lote: novo });
+    if (avaliador !== "luigi") params.set("avaliador", avaliador);
+    if (isDemo) params.set("demo", "1");
+    iniciarTroca(() => router.push(`/interno/outbound/calibrar?${params.toString()}`));
+  };
+
+  const podeDesfazer = Boolean(rascunho.veredito) || fluxo.feitas.length > 0;
+  const motivos = rascunho.veredito ? MOTIVOS_AVALIACAO[rascunho.veredito] : [];
+  const versaoPalavras = rascunho.versao ? contarPalavras(rascunho.versao.corpo) : 0;
+  const BOTAO_MIUDO = cn(
+    "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3 text-xs font-semibold text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45",
+    FOCO,
+  );
+  const BOTAO_QUIETO = cn(
+    "inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border-strong px-3.5 text-small font-semibold text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45",
+    FOCO,
+  );
+
+  return (
+    <div ref={raizRef} className={cn(!fluxo.resumo && "pb-[calc(var(--doca,7rem)+1.5rem)] lg:pb-14")}>
+      <p aria-live="polite" className="sr-only">
+        {aviso}
+      </p>
+
+      <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
+        <div className="min-w-0">
+          <p className="eyebrow">Calibrador{cartas.some((c) => c.simulada) ? " · cartas simuladas" : ""}</p>
+          <h1 className="mt-1 font-display text-h3 font-bold">
+            {fluxo.resumo ? "O que você ensinou" : "Você enviaria esta carta?"}
+          </h1>
+          <p className="mt-1 text-small text-foreground-muted">
+            Avaliando como <strong className="font-semibold text-foreground">{rotuloDoAvaliador}</strong>
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex items-center gap-2">
+            <label htmlFor={`${id}-lote`} className="text-xs font-semibold text-foreground">
+              Lote
+            </label>
+            <select
+              id={`${id}-lote`}
+              value={lote}
+              disabled={trocandoLote}
+              onChange={(e) => trocarLote(e.target.value)}
+              className={cn(
+                "max-w-[15rem] rounded-full border border-border-strong bg-surface px-3 py-1.5 text-xs font-semibold text-foreground disabled:opacity-60",
+                FOCO,
+              )}
+            >
+              {lotes.map((l) => (
+                <option key={l.lote} value={l.lote}>
+                  {l.lote} ({l.lote === lote ? jaAvaliadas : l.avaliadas} de {l.total})
+                </option>
+              ))}
+            </select>
+            {trocandoLote ? <span className="text-xs text-foreground-muted">abrindo</span> : null}
+          </div>
+          {centralHref ? (
+            <Link
+              href={centralHref}
+              className={cn(
+                "rounded-sm text-xs text-foreground-muted underline underline-offset-2 hover:text-foreground",
+                FOCO,
+              )}
+            >
+              Central
+            </Link>
+          ) : null}
+        </div>
+      </header>
+
+      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex min-w-[12rem] flex-1 items-center gap-3">
+          <p className="shrink-0 text-small font-semibold text-foreground tabular-nums">
+            {fluxo.resumo ? `${jaAvaliadas} de ${total} avaliadas` : `Carta ${posicao} de ${total}`}
+          </p>
+          <div
+            role="progressbar"
+            aria-label="Cartas avaliadas no lote"
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={jaAvaliadas}
+            className="h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-background-secondary"
+          >
+            <div
+              className="h-full rounded-full bg-brand-strong transition-[width] duration-(--duration-base) ease-(--ease-out) motion-reduce:transition-none"
+              style={{ width: `${total === 0 ? 0 : (jaAvaliadas / total) * 100}%` }}
+            />
+          </div>
+        </div>
+        {fluxo.resumo || !atual ? null : (
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" onClick={desfazer} disabled={!podeDesfazer || fluxo.editando} className={BOTAO_MIUDO}>
+              <Icone nome="voltar" className="size-3.5" />
+              Desfazer
+              <Tecla>U</Tecla>
+            </button>
+            <button
+              type="button"
+              onClick={pular}
+              disabled={Boolean(rascunho.veredito) || fluxo.editando || fluxo.fila.length < 2}
+              className={BOTAO_MIUDO}
+            >
+              Pular
+              <Tecla>P</Tecla>
+            </button>
+            <button
+              type="button"
+              onClick={() => despachar({ tipo: "resumo", aberto: true })}
+              disabled={fluxo.editando}
+              className={BOTAO_MIUDO}
+            >
+              Ver resumo
+            </button>
+          </div>
+        )}
+        <div className="ml-auto">
+          <EstadoDaGravacao sincronia={sincronia} aoTentar={tentarAgora} />
+        </div>
+      </div>
+      {sincronia.perdidas > 0 && sincronia.fase !== "erro" ? (
+        <p role="alert" className="mt-2 rounded-lg bg-warning-soft px-3 py-2 text-xs text-foreground">
+          {sincronia.perdidas} {sincronia.perdidas === 1 ? "nota não entrou" : "notas não entraram"} no banco
+          {sincronia.erro
+            ? ` (${sincronia.erro})`
+            : ": a carta não existe mais, o lote deve ter sido importado de novo"}
+          . Recarregue a página para ver o lote como está agora.
+        </p>
+      ) : null}
+
+      {fluxo.resumo || !atual ? (
+        <Resumo
+          lote={lote}
+          cartas={cartas}
+          fluxo={fluxo}
+          aoRever={(cartaId) => despachar({ tipo: "rever", id: cartaId })}
+          aoVoltar={() => despachar({ tipo: "resumo", aberto: false })}
+        />
+      ) : (
+        <div className="mt-5 grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1fr)_20.5rem]">
+          <main className="min-w-0">
+            {fluxo.editando ? (
+              <Editor
+                key={atual.id}
+                carta={atual}
+                inicial={rascunho.versao ?? { assunto: atual.assunto, corpo: atual.corpo }}
+                aoSalvar={(versao) => {
+                  despachar({ tipo: "salvarVersao", versao });
+                  setAviso("Sua versão foi salva.");
+                }}
+                aoCancelar={() => despachar({ tipo: "fecharEditor" })}
+              />
+            ) : (
+              <CartaComoEmail
+                key={atual.id}
+                carta={atual}
+                assinatura={assinatura}
+                veredito={rascunho.veredito}
+                aoDecidir={decidir}
+                tituloRef={tituloRef}
+              />
+            )}
+
+            {/* Toques seguintes: veredito rápido, só depois do veredito do primeiro e-mail. */}
+            {rascunho.veredito && !fluxo.editando && atual.demaisToques.length > 0 ? (
+              <ToquesSeguintes
+                key={`${atual.id}-seguintes`}
+                toques={atual.demaisToques}
+                vereditos={rascunho.toques}
+                aoDecidir={(toque, veredito) => despachar({ tipo: "vereditoToque", toque, veredito })}
+              />
+            ) : null}
+
+            {/* Doca de decisão: fixa embaixo no celular, logo abaixo da carta no desktop. */}
+            {fluxo.editando ? null : (
+              <div
+                ref={docaRef}
+                className="fixed inset-x-0 bottom-0 z-20 border-t border-border-strong/60 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_-16px_rgb(11_11_12/0.25)] lg:sticky lg:inset-x-auto lg:bottom-4 lg:z-10 lg:mt-4 lg:rounded-2xl lg:border lg:border-border-strong/60 lg:p-3 lg:shadow-lg"
+              >
+                {rascunho.veredito === null ? (
+                  <div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => decidir("nao_enviaria")}
+                        className={cn(
+                          "inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-foreground px-3 font-display text-body font-bold text-background transition-transform duration-(--duration-fast) hover:opacity-90 active:scale-[0.98] motion-reduce:transition-none",
+                          FOCO,
+                        )}
+                      >
+                        <Icone nome="x" />
+                        Não enviaria
+                        <Tecla className="ml-1">←</Tecla>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => decidir("enviaria")}
+                        className={cn(
+                          "inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-brand px-3 font-display text-body font-bold text-brand-ink transition-transform duration-(--duration-fast) hover:bg-brand-hover active:scale-[0.98] motion-reduce:transition-none",
+                          FOCO,
+                        )}
+                      >
+                        <Icone nome="enviar" />
+                        Enviaria
+                        <Tecla className="ml-1">→</Tecla>
+                      </button>
+                    </div>
+                    <p className="mt-2 text-center text-xs text-foreground-muted lg:hidden">
+                      Toque num botão ou arraste a carta para o lado.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3 lg:p-1">
+                    <div role="group" aria-label="Veredito" className="grid grid-cols-2 gap-2">
+                      {(["nao_enviaria", "enviaria"] as const).map((v) => {
+                        const ativo = rascunho.veredito === v;
+                        return (
+                          <button
+                            key={v}
+                            type="button"
+                            aria-pressed={ativo}
+                            data-enter-segue
+                            onClick={() => decidir(v)}
+                            className={cn(
+                              "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full border px-3 text-small font-semibold",
+                              FOCO,
+                              ativo
+                                ? v === "enviaria"
+                                  ? "border-brand-strong bg-brand-soft-strong text-foreground"
+                                  : "border-error bg-error-soft text-error"
+                                : "border-border-strong text-foreground-muted hover:bg-surface-hover hover:text-foreground",
+                            )}
+                          >
+                            <Icone nome={v === "enviaria" ? "enviar" : "x"} className="size-4" />
+                            {VEREDITO[v].rotulo}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Motivos, marque quantos quiser"
+                      className="flex flex-wrap gap-1.5 sm:gap-2"
+                    >
+                      {motivos.map((m, i) => {
+                        const marcado = rascunho.motivos.includes(m.id);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            aria-pressed={marcado}
+                            data-enter-segue
+                            onClick={() => despachar({ tipo: "motivo", id: m.id })}
+                            className={cn(
+                              "inline-flex min-h-9 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold sm:gap-1.5 sm:px-3 sm:text-small",
+                              FOCO,
+                              marcado
+                                ? "border-foreground bg-foreground text-background"
+                                : "border-border-strong bg-white text-foreground hover:bg-surface-hover",
+                            )}
+                          >
+                            {marcado ? <Icone nome="visto" className="size-3.5" /> : null}
+                            {m.rotulo}
+                            <Tecla>{i + 1}</Tecla>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-end gap-2">
+                      <div className="min-w-0 flex-1">
+                        <label htmlFor={`${id}-comentario`} className="sr-only">
+                          Comentário, se quiser
+                        </label>
+                        <textarea
+                          id={`${id}-comentario`}
+                          ref={comentarioRef}
+                          rows={1}
+                          maxLength={2000}
+                          value={rascunho.comentario}
+                          placeholder="Comentário, se quiser"
+                          onChange={(e) => despachar({ tipo: "comentario", texto: e.target.value })}
+                          onBlur={() => despachar({ tipo: "guardar" })}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              proxima();
+                            }
+                          }}
+                          className={cn(
+                            "block [field-sizing:content] max-h-28 min-h-11 w-full resize-none rounded-xl border border-border-strong bg-white px-3 py-2.5 text-small text-foreground placeholder:text-foreground-subtle",
+                            FOCO,
+                          )}
+                        />
+                      </div>
+                      <button
+                        ref={proximaRef}
+                        type="button"
+                        onClick={proxima}
+                        className={cn(
+                          "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-foreground px-5 font-display text-body font-bold text-background hover:opacity-90 active:scale-[0.98] sm:px-6",
+                          FOCO,
+                        )}
+                      >
+                        {fluxo.fila.length > 1 ? "Próxima" : "Concluir"}
+                        <Icone nome="seta" />
+                        <Tecla>Enter</Tecla>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </main>
+
+          <aside aria-label="Sobre esta carta" className="flex min-w-0 flex-col gap-3">
+            {fluxo.editando ? null : rascunho.versao ? (
+              <div className="rounded-xl border border-foreground/25 bg-surface px-4 py-3">
+                <p className="text-small font-semibold text-foreground">Sua versão está salva</p>
+                <p className="mt-0.5 text-xs text-foreground-muted tabular-nums">
+                  {versaoPalavras} palavras, contra {contarPalavras(atual.corpo)} do original.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => despachar({ tipo: "abrirEditor" })} className={BOTAO_QUIETO}>
+                    <Icone nome="lapis" className="size-4" />
+                    Editar
+                    <Tecla>E</Tecla>
+                  </button>
+                  <button type="button" onClick={() => despachar({ tipo: "removerVersao" })} className={BOTAO_QUIETO}>
+                    Remover
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => despachar({ tipo: "abrirEditor" })}
+                className={cn(
+                  "inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl border-2 border-foreground bg-white px-4 font-display text-body font-bold text-foreground hover:bg-surface-hover",
+                  FOCO,
+                )}
+              >
+                <Icone nome="lapis" />
+                Eu escreveria assim
+                <Tecla>E</Tecla>
+              </button>
+            )}
+
+            <details
+              open={porQueAberto}
+              onToggle={(e) => setPorQueAberto(e.currentTarget.open)}
+              className="rounded-xl border border-border bg-surface px-4 py-3"
+            >
+              <summary className={cn("cursor-pointer rounded-sm text-small font-semibold text-foreground", FOCO)}>
+                Por que esta carta <Tecla className="ml-1">I</Tecla>
+              </summary>
+              <dl className="mt-3 flex flex-col gap-3 text-small">
+                <div>
+                  <dt className={ROTULO}>Para</dt>
+                  <dd className="mt-0.5 text-foreground">
+                    {atual.foraDaBase ? (
+                      "O contato saiu da base: sem nome nem fatos para mostrar."
+                    ) : (
+                      <>
+                        <span className="font-semibold">{atual.primeiroNome}</span>
+                        {atual.cargo ? `, ${atual.cargo}` : ""}
+                        {atual.empresa ? ` · ${atual.empresa}` : ""}
+                      </>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className={ROTULO}>Motivo para escrever</dt>
+                  <dd className="mt-0.5 text-foreground">{atual.motivo}</dd>
+                </div>
+                <div>
+                  <dt className={ROTULO}>Fatos usados</dt>
+                  <dd className="mt-1">
+                    {atual.fatos.length === 0 ? (
+                      <span className="text-foreground-muted">A carta não cita nenhum fato do dossiê.</span>
+                    ) : (
+                      <ul className="flex flex-col gap-1.5 text-foreground">
+                        {atual.fatos.map((f, i) => (
+                          <li key={i} className="border-l-2 border-border-strong pl-2.5">
+                            {f}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </details>
+
+            {!fluxo.editando && !rascunho.veredito && atual.demaisToques.length > 0 ? (
+              <details key={`${atual.id}-toques`} className="rounded-xl border border-border bg-surface px-4 py-3">
+                <summary className={cn("cursor-pointer rounded-sm text-small font-semibold text-foreground", FOCO)}>
+                  Mais {atual.demaisToques.length} {atual.demaisToques.length === 1 ? "toque" : "toques"} na sequência
+                </summary>
+                <p className="mt-2 text-xs text-foreground-muted">
+                  Comece pelo primeiro e-mail, acima. Depois do veredito dele, cada toque seguinte ganha um veredito
+                  rápido. Eles só saem se o lead não responder.
+                </p>
+                {atual.demaisToques.map((t) => (
+                  <div key={t.id} className="mt-3 border-t border-border pt-3">
+                    <p className={ROTULO}>
+                      {t.id.toUpperCase()} · {t.offsetDays} {t.offsetDays === 1 ? "dia" : "dias"} depois
+                    </p>
+                    <p className="mt-1 text-small font-semibold text-foreground">{t.assunto}</p>
+                    <p className="mt-1 max-w-[64ch] text-small whitespace-pre-wrap text-foreground">{t.corpo}</p>
+                  </div>
+                ))}
+              </details>
+            ) : null}
+
+            {/* Atributos só depois do veredito: antes, enviesariam a nota. */}
+            {rascunho.veredito && !fluxo.editando ? (
+              <div className="rounded-xl border border-dashed border-border-strong px-4 py-3 motion-safe:animate-fade-in">
+                <p className={ROTULO}>Escrita com</p>
+                {atual.atributos && Object.keys(atual.atributos).length > 0 ? (
+                  <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-foreground-muted">
+                    {Object.entries(atual.atributos).map(([k, v]) => (
+                      <li key={k}>
+                        {rotuloAtributo(k).toLowerCase()}:{" "}
+                        <span className="font-semibold text-foreground">{rotuloValor(k, v)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-xs text-foreground-muted">
+                    Esta carta não traz atributos. Estratégia:{" "}
+                    <span className="font-semibold text-foreground">{atual.estrategia}</span>.
+                  </p>
+                )}
+                {atual.notaFinal !== undefined ? (
+                  <p className="mt-1.5 text-xs text-foreground-muted">
+                    Revisor de código: nota{" "}
+                    <span className="font-semibold text-foreground tabular-nums">
+                      {atual.notaFinal.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                    </span>
+                    , {atual.status === "reprovada" ? "reprovou" : "deixou passar"}.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            <p className="hidden text-xs leading-relaxed text-foreground-subtle lg:block">
+              Teclado: seta esquerda ou J, não enviaria. Seta direita ou K, enviaria. Números marcam os motivos, C abre
+              o comentário, Enter segue. Shift com Enter quebra linha no comentário.
+            </p>
+          </aside>
+        </div>
+      )}
+    </div>
+  );
+}

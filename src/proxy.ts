@@ -8,6 +8,7 @@ import {
   SESSION_COOKIE,
   verifySession,
 } from "@/lib/outbound/auth";
+import { caminhoAbertoNaRede, ehAcessoPelaRede, MENSAGEM_SO_NO_MAC } from "@/lib/outbound/rede-local";
 
 /**
  * Guard do console interno (PRD-EMAIL-OUTBOUND §16): `/interno/*` e `/api/outbound/*`
@@ -19,6 +20,10 @@ import {
  * Liberadas: o próprio fluxo de login (`/interno/login`, `/interno/logout`,
  * `/api/outbound/auth/*`). `OUTBOUND_AUTH_DISABLED=true` libera tudo — só fora
  * de produção (a checagem vive em `isAuthDisabled`).
+ *
+ * Rede local (rede-local.ts): fora de produção, quem chega por outro aparelho da
+ * Wi-Fi só abre o Calibrador (`/interno/outbound/calibrar` e as Server Actions
+ * dele, que são POST no mesmo caminho). O resto responde 403, inclusive o login.
  */
 export const config = {
   matcher: ["/interno/:path*", "/api/outbound/:path*"],
@@ -35,6 +40,23 @@ function isPublicConsolePath(pathname: string): boolean {
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  // Sem cabeçalho host (request montada à mão), vale o host da URL.
+  const cabecalhos = {
+    get: (nome: string) =>
+      nome === "host" ? (request.headers.get("host") ?? request.nextUrl.host) : request.headers.get(nome),
+  };
+  if (ehAcessoPelaRede(cabecalhos, isProductionRuntime()) && !caminhoAbertoNaRede(pathname)) {
+    const headers = { "cache-control": "no-store" };
+    return pathname.startsWith("/api/")
+      ? NextResponse.json(
+          { ok: false, code: "somente-localhost", message: MENSAGEM_SO_NO_MAC },
+          { status: 403, headers },
+        )
+      : new NextResponse(MENSAGEM_SO_NO_MAC, {
+          status: 403,
+          headers: { ...headers, "content-type": "text/plain; charset=utf-8" },
+        });
+  }
   if (isPublicConsolePath(pathname) || isAuthDisabled()) return NextResponse.next();
 
   const secret = getSessionSecret();

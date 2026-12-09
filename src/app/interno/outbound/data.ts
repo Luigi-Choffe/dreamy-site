@@ -6,6 +6,7 @@ import type {
   AiBriefing,
   CampaignDefinition,
   CampaignRuntime,
+  CaixaEstado,
   Contact,
   CrmNote,
   CrmTask,
@@ -13,6 +14,8 @@ import type {
   Demand,
   Enrollment,
   ImportBatch,
+  InboxItem,
+  Letter,
   OutboundEvent,
   OutboundState,
   Reply,
@@ -97,6 +100,12 @@ export interface DashboardData {
   agentActivities: AgentActivity[];
   briefings: AiBriefing[];
   settings: WorkspaceSettings;
+  /** Cartas únicas por lead (PRD-PROSPECT §6). Só leitura no console; o motor de envio não as lê. */
+  letters: Letter[];
+  /** Respostas lidas pelo vigia da caixa (ADR-029). Só leitura no console. */
+  inbox: InboxItem[];
+  /** Singleton (0 ou 1 documento) com cursores e a última leitura do vigia. */
+  caixa: CaixaEstado[];
 }
 
 export async function loadDashboardData(isDemo: boolean): Promise<DashboardData> {
@@ -118,6 +127,9 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     agentActivities,
     briefings,
     settingsRows,
+    letters,
+    inbox,
+    caixa,
   ] = await Promise.all([
     store.contacts(),
     store.enrollments(),
@@ -135,6 +147,9 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     store.agentActivities(),
     store.briefings(),
     store.workspaceSettings(),
+    store.letters(),
+    store.inbox(),
+    store.caixaEstado(),
   ]);
   return {
     isDemo,
@@ -155,5 +170,8 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     agentActivities,
     briefings,
     settings: settingsRows[0] ?? defaultWorkspaceSettings(),
+    letters,
+    inbox,
+    caixa,
   };
 }
