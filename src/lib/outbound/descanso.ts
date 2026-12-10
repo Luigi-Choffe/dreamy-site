@@ -14,6 +14,20 @@ import type { Enrollment, Letter, SendRecord } from "./types";
  */
 export const BASE_ANTIGA_DESCANSA_ATE = "2027-06-01T00:00:00-03:00";
 
+/**
+ * Exceções ao descanso, lote a lote, sempre por decisão registrada do Luigi.
+ * Só a carta deste lote passa; o resto da base antiga continua descansando.
+ */
+export const LOTES_FORA_DO_DESCANSO: Readonly<Record<string, string>> = {
+  "reenvio-2026-12":
+    'Luigi, 2026-12-10: recriar no formato novo (guia v3, 4 e-mails) cartas para 13 leads já trabalhados e enviar nos próximos dias, "por minha conta e risco".',
+};
+
+/** O lote tem exceção ao descanso? */
+export function loteForaDoDescanso(lote: string | undefined): boolean {
+  return lote !== undefined && Object.hasOwn(LOTES_FORA_DO_DESCANSO, lote);
+}
+
 /** Prefixo do `campaignSlug` dos lotes de carta (mesmo de `slugDoLote` em cartas-envio.ts). */
 const PREFIXO_DE_CARTAS = "cartas:";
 
@@ -63,7 +77,7 @@ export interface CartaEmDescanso {
  * Para o plano de envio: separa as cartas cujo contato está em descanso. Formato
  * de `pulados` compatível com `CartaPulada` (cartas-envio.ts).
  */
-export function separarContatosEmDescanso<L extends Pick<Letter, "id" | "contactId">>(
+export function separarContatosEmDescanso<L extends Pick<Letter, "id" | "contactId"> & { lote?: string }>(
   letters: readonly L[],
   historico: HistoricoDeCampanhas,
   now: Date,
@@ -72,7 +86,7 @@ export function separarContatosEmDescanso<L extends Pick<Letter, "id" | "contact
   const seguem: L[] = [];
   const pulados: CartaEmDescanso[] = [];
   for (const l of letters) {
-    const motivo = descanso.get(l.contactId);
+    const motivo = loteForaDoDescanso(l.lote) ? undefined : descanso.get(l.contactId);
     if (motivo === undefined) seguem.push(l);
     else pulados.push({ letterId: l.id, contactId: l.contactId, motivo });
   }

@@ -1,4 +1,4 @@
-import { contatosEmDescanso, type HistoricoDeCampanhas } from "./descanso";
+import { contatosEmDescanso, loteForaDoDescanso, type HistoricoDeCampanhas } from "./descanso";
 import { cartaEnviavel, type Letter } from "./types";
 
 export type { HistoricoDeCampanhas } from "./descanso";
@@ -76,7 +76,8 @@ export function aprovarLote(
 
   // Base antiga descansa até 01/06/2027 (PRD-PROSPECT §10): nem a importação nem a
   // seleção barram quem já recebeu o molde, então a aprovação barra.
-  const descanso = contatosEmDescanso(historico, now);
+  // Exceção por lote (LOTES_FORA_DO_DESCANSO), só por decisão registrada do Luigi.
+  const descanso = loteForaDoDescanso(lote) ? new Map<string, string>() : contatosEmDescanso(historico, now);
   const emDescanso = [...new Set(drafts.map((l) => l.contactId))].filter((id) => descanso.has(id));
   if (emDescanso.length > 0) {
     throw new AprovacaoRecusada(
