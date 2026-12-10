@@ -51,7 +51,9 @@ describe("#20 createRateLimiter", () => {
     await vi.runAllTimersAsync();
     await all;
     const t0 = Math.min(...starts);
-    expect(starts.map((s) => s - t0).sort((a, b) => a - b)).toEqual([0, 200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800]);
+    expect(starts.map((s) => s - t0).sort((a, b) => a - b)).toEqual([
+      0, 200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800,
+    ]);
     expect(maxPorSegundo(starts)).toBe(5);
   });
 

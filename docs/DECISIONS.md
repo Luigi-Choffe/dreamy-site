@@ -567,6 +567,7 @@ Accepted. Ordem do Luigi de 2026-12-08. Em 2026-12-08 as credenciais já estavam
 ---
 
 Complemento (2026-12-09, após auditoria de segurança):
+
 - Toda seção de envio, dentro do lock e logo antes do SMTP, relê: automação armada e breaker, a trava `OUTBOUND_CARTAS_ATIVO` direto do `.env.local`, supressão, descadastro na `inbox`, `pending` e pausa da caixa.
 - Vigia em dia: nada sai se o vigia da caixa não leu nos últimos 45 minutos; e, para a empresa do próximo destinatário, se ele não leu a caixa depois do último envio a essa empresa mais 2 minutos.
 - Recusa do servidor: 5.1.x vira supressão `hard_bounce`; 5.4.5 e 4.x pausam a caixa até a meia-noite seguinte; no máximo 2 recusas por toque.

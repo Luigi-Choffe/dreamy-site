@@ -21,7 +21,12 @@ async function main(): Promise<void> {
   }
   for (const [dia, m] of [...porDia.entries()].sort()) {
     const total = [...m.values()].reduce((a, b) => a + b, 0);
-    console.log(`${dia}: ${total} · ${[...m.entries()].sort().map(([k, v]) => `${k}=${v}`).join(" · ")}`);
+    console.log(
+      `${dia}: ${total} · ${[...m.entries()]
+        .sort()
+        .map(([k, v]) => `${k}=${v}`)
+        .join(" · ")}`,
+    );
   }
 }
 main();

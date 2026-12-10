@@ -19,6 +19,7 @@ Você vai escrever uma proposta comercial completa, em português do Brasil, usa
 Explique que a Grand Thera não compra uma ferramenta: contrata uma operação de prospecção pronta, com time de IA, cockpit e um operador humano (Luigi) que responde pelo resultado. Cubra os seis blocos abaixo, cada um em um parágrafo curto ou lista:
 
 **a) O time de IA (um maestro e cinco cadeiras).**
+
 - Maestro: coordena o time, distribui o trabalho, monitora a operação e presta contas em um briefing diário.
 - Redator: escreve cada e-mail na voz do executivo da Grand Thera. Assunto, abertura e gancho são únicos por pessoa, a partir do perfil público (LinkedIn, site da empresa) e da base. Texto puro, 50 a 120 palavras, uma ideia por e-mail, uma pergunta curta que se responde em uma linha. Nenhum e-mail pede reunião no primeiro contato.
 - Analista de Leads: importa as bases, valida quem está no perfil ideal (ICP), descarta cargos fora do alvo, agrupa colegas da mesma empresa e decide quem merece abordagem e em que onda.
@@ -27,6 +28,7 @@ Explique que a Grand Thera não compra uma ferramenta: contrata uma operação d
 - Analista de Dados: cadeira ativada quando a operação pedir, para análise de resposta por segmento e ajuste de ângulo.
 
 **b) O motor de envio (o que garante que o e-mail chega e não queima o domínio).**
+
 - Sequência de 4 toques por pessoa em cerca de 17 dias (dia 0, +3, +7, +7). Cada toque traz um ângulo novo: cena de dor do setor, remoção de objeção, prova com fonte ou simulação rotulada, encerramento educado com opt-out humano.
 - Subdomínio de envio dedicado da Grand Thera com SPF, DKIM e DMARC configurados; aquecimento com rampa de volume (começa em 15 por dia e sobe até o teto contratado); envios só em dias úteis, janela 09:00 às 17:30, gotejados ao longo do dia, nunca em lote.
 - Guard-rails automáticos: a campanha pausa sozinha se a taxa de bounce passar de 3%, qualquer opt-out, bounce ou reclamação entra em supressão permanente no mesmo dia, e um linter bloqueia vocabulário de e-mail marketing, frases-carimbo de IA e números sem fonte antes de qualquer envio.
@@ -34,6 +36,7 @@ Explique que a Grand Thera não compra uma ferramenta: contrata uma operação d
 - Toque prévio no LinkedIn: antes do primeiro e-mail, a fila do dia lista cada contato com o link do perfil para um convite de conexão, o que aumenta a taxa de resposta ao e-mail. **[CONFIRMAR: feito pela Dreamy com acesso ao perfil do executivo, ou pelo próprio executivo da Grand Thera com a lista pronta]**
 
 **c) O cockpit (o painel que a Grand Thera acessa).**
+
 - Acesso por login por link mágico, sem senha, para até [3] pessoas da Grand Thera. **[CONFIRMAR número]**
 - Visão geral: funil por campanha (inscritos, enviados, entregues, respostas, interessados, reuniões), saúde da entrega (bounce, reclamação, pausas), briefing do dia escrito pela IA.
 - Pipeline (kanban de 8 estágios): o negócio nasce e avança sozinho quando o lead é contatado e quando responde; a partir de "interessado" a Grand Thera arrasta para reunião, proposta e fechado.
@@ -58,6 +61,7 @@ Explique que a plataforma funciona por campanhas segmentadas por setor, cada uma
 **ICP sugerido:** empresas brasileiras de médio e grande porte (a partir de 300 funcionários ou receita acima de R$ 100 milhões) **[CONFIRMAR faixa]**, com ERP e várias fontes de dados, onde uma decisão financeira atrasada custa caro. Decisores: CFO, Diretor Financeiro, Head de FP&A, Tesouraria, Diretor de Operações, CIO/Head de Dados. Máximo de 2 pessoas por empresa.
 
 **Campanhas sugeridas (uma por mês, acumulando):**
+
 1. Serviços financeiros (gestoras, assessorias de investimento, family offices, seguradoras): churn de carteira que a área só vê no resgate, conciliação manual que não escala, exposição a risco que aparece no fechamento.
 2. Energia e utilities (comercializadoras, distribuidoras): ERP fragmentado e visibilidade comercial que chega atrasada.
 3. Indústria com ativos críticos (celulose, papel, alimentos, redes de equipamentos em campo): manutenção corretiva que vira parada e vira caixa; IoT + IA preditiva.
@@ -78,14 +82,14 @@ Apresente uma tabela e explique a conta. Base: 35 e-mails por dia útil, cerca d
 
 Tabela de metas para o contrato de 5 meses (três cenários; a coluna "Meta" é o compromisso de trabalho, as outras são contexto):
 
-| Indicador (5 meses) | Conservador | Meta | Esticado |
-| --- | --- | --- | --- |
-| Decisores abordados | 800 | 900 | 950 |
-| Respostas totais | 24 (3%) | 36 (4%) | 54 (6%) |
-| Interessados (resposta positiva) | 9 | 14 | 22 |
-| Reuniões realizadas | 6 | 9 | 13 |
-| Propostas enviadas pela Grand Thera | 3 | 4 | 6 |
-| Contratos fechados dentro dos 5 meses | 1 | 2 | 3 |
+| Indicador (5 meses)                   | Conservador | Meta    | Esticado |
+| ------------------------------------- | ----------- | ------- | -------- |
+| Decisores abordados                   | 800         | 900     | 950      |
+| Respostas totais                      | 24 (3%)     | 36 (4%) | 54 (6%)  |
+| Interessados (resposta positiva)      | 9           | 14      | 22       |
+| Reuniões realizadas                   | 6           | 9       | 13       |
+| Propostas enviadas pela Grand Thera   | 3           | 4       | 6        |
+| Contratos fechados dentro dos 5 meses | 1           | 2       | 3        |
 
 Regime mensal a partir do mês 2: 7 a 8 respostas, 2 a 3 interessados, 1 a 2 reuniões por mês. Explique que o ciclo de venda enterprise da Grand Thera é longo (60 a 120 dias), então parte das reuniões dos meses 3 a 5 fecha depois do contrato mínimo, e o pipeline fica com a Grand Thera. Faça a conta de retorno sem inventar o ticket: "com ticket médio de [TICKET MÉDIO DA GRAND THERA], um único contrato cobre o investimento total de R$ 14.000 em [X] vezes". Deixe o campo para o cliente preencher ou pergunte na apresentação.
 
