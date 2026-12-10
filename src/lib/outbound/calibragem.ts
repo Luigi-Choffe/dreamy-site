@@ -379,7 +379,7 @@ export function validarAvaliacao(raw: unknown): AvaliacaoEntrada {
   return out;
 }
 
-/** Veredito rápido dos toques seguintes: `{ t2?: veredito, t3?: veredito }`, sem motivos. */
+/** Veredito rápido dos toques seguintes: `{ t2?: veredito, t3?: veredito, t4?: veredito }`, sem motivos. */
 export function validarVereditosDosToques(raw: unknown): LetterVereditosDosToques {
   if (!ehObjeto(raw)) throw new Error('Toques seguintes fora do formato: esperado um objeto como { t2: "enviaria" }.');
   const out: LetterVereditosDosToques = {};
@@ -819,7 +819,7 @@ export interface VersaoDoLuigi extends DiffDeVersao {
   versao: { assunto: string; corpo: string };
 }
 
-/** Leitura de um toque da sequência: o t1 pelo veredito completo, o t2 e o t3 pelo veredito rápido. */
+/** Leitura de um toque da sequência: o t1 pelo veredito completo, do t2 ao t4 pelo veredito rápido. */
 export interface LeituraDoToque {
   toque: LetterToqueId;
   /** Cartas que têm este toque. */
@@ -1176,7 +1176,7 @@ export function relatorioDePreferencias(p: Preferencias): string {
   );
 
   if (p.porToque.length > 1) {
-    linhas.push("\n  Por toque da sequência (t2 e t3 com veredito rápido, sem motivo):");
+    linhas.push(`\n  Por toque da sequência (${TOQUES_SEGUINTES.join(", ")} com veredito rápido, sem motivo):`);
     for (const t of p.porToque) {
       const conta = `${t.enviaria} de ${t.avaliadas}`.padStart(9);
       const resto =

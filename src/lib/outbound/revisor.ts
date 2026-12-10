@@ -1,5 +1,6 @@
 import { contarPalavras, dossieFraco, resolverFato, type Dossie } from "./dossie";
 import { normalizeEmpresa } from "./ops-core";
+import { palavrasDoToque, REGRAS_V3 } from "./regras-carta";
 import { lintEmail } from "./render";
 import type { Letter, LetterNotas, LetterToqueId } from "./types";
 
@@ -26,7 +27,6 @@ export const LIMITE_SEMELHANCA = 0.35;
 export const MIN_HUMANIDADE = 8;
 /** Carta reprovada nunca aparece com nota acima disto, para a nota não contradizer o status. */
 export const TETO_NOTA_REPROVADA = 5;
-const PALAVRAS_MAX_CORPO = 110;
 
 /* ─── Texto ───────────────────────────────────────────────────────────────── */
 
@@ -352,7 +352,7 @@ export const NOMES_PERMITIDOS: ReadonlySet<string> = new Set([
   "luigi",
   "choffe",
   "brasil",
-  // o case do galpão em São Paulo é a prova aprovada da casa (GUIA-COPY.md)
+  // casos da casa contados sem nome de cliente (o galpão em São Paulo, por exemplo) e a apresentação do Luigi
   "sao",
   "paulo",
   "excel",
@@ -477,11 +477,13 @@ export interface OpcoesDeRevisao {
 
 /**
  * Prova da casa que a carta pode citar em `fatosUsados` sem que ela exista no
- * dossiê: o case do galpão, sem nome do cliente, aprovado pelo Luigi em
- * 2026-09-10 e 2026-09-14 (src/content/outbound/GUIA-COPY.md). Não há outra.
+ * dossiê. Desde 2026-12-09 todos os casos de `.outbound/casos/casos.md` valem,
+ * sem nome do cliente (PRD-PROSPECT §15 e §16): a carta registra "caso: <rótulo>"
+ * (com os dois-pontos; "case-cliente" ou "case da padaria" continuam sendo fato inventado).
+ * O case do galpão (GUIA-COPY.md) continua aceito do jeito antigo.
  */
 export function ehProvaAprovada(ref: string): boolean {
-  return /galp[aã]o/i.test(ref);
+  return /galp[aã]o/i.test(ref) || /^\s*caso\s*:\s*\S/i.test(ref);
 }
 
 export function checarFatos(
@@ -539,9 +541,12 @@ export interface Humanidade {
 /* Lições da rodada 1 de calibragem (GUIA-VOZ-V2.md, topo). Tudo roda no texto
    em minúsculas e sem acento (`chave`). Cada regra cita a lição que a justifica. */
 
-/** t1 acima disto ganha aviso; acima de PALAVRAS_MAX_T1, reprova (lição 5: curto teve 8 de 22, médio 3 de 28). */
-export const PALAVRAS_AVISO_T1 = 70;
-export const PALAVRAS_MAX_T1 = 90;
+/**
+ * t1 acima disto ganha aviso; acima de PALAVRAS_MAX_T1, reprova. Os números
+ * moram em REGRAS_V3 (regras-carta.ts), provisórios até a calibragem final.
+ */
+export const PALAVRAS_AVISO_T1 = REGRAS_V3.palavras.t1.aviso;
+export const PALAVRAS_MAX_T1 = REGRAS_V3.palavras.t1.max;
 /** Termos técnicos distintos na carta a partir dos quais ela reprova (lição 5). */
 export const MAX_JARGOES = 3;
 
@@ -621,6 +626,34 @@ export const JARGOES: ReadonlyArray<{ termo: string; re: RegExp }> = [
   { termo: "requisito", re: /\brequisitos?\b/ },
   { termo: "implantação", re: /\bimplantac(?:ao|oes)\b/ },
 ];
+
+/** PRD-PROSPECT §16: linguagem de anúncio ou de IA (lista em REGRAS_V3, provisória). */
+const FRASES_DE_ANUNCIO: ReadonlyArray<{ frase: string; re: RegExp }> = REGRAS_V3.frasesDeAnuncio.map((frase) => ({
+  frase,
+  re: new RegExp(`(?<![a-z0-9])${chave(frase).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`),
+}));
+
+function primeiroIndice(texto: string, padroes: readonly RegExp[]): number {
+  let menor = -1;
+  for (const re of padroes) {
+    const m = re.exec(texto);
+    if (m && (menor === -1 || m.index < menor)) menor = m.index;
+  }
+  return menor;
+}
+
+/**
+ * PRD-PROSPECT §16: no t1, quem escreve se apresenta antes do caso. "sem" = não
+ * se apresenta; "depois" = se apresenta só depois de contar o caso; "ok" = antes
+ * do caso (ou se apresenta e não conta caso).
+ */
+export function ordemDaApresentacao(corpo: string): "ok" | "sem" | "depois" {
+  const texto = chave(corpo);
+  const apresentacao = primeiroIndice(texto, REGRAS_V3.apresentacao);
+  if (apresentacao === -1) return "sem";
+  const caso = primeiroIndice(texto, REGRAS_V3.mencaoDeCaso);
+  return caso !== -1 && caso < apresentacao ? "depois" : "ok";
+}
 
 /** Lição 2: abertura que soa como gente ("Fala Thiago", "Oi Marina", "Thiago, tudo bem?"). */
 const CUMPRIMENTO_RE =
@@ -712,15 +745,20 @@ export function humanidadeHeuristica(
     const exclamacoes = (`${t.assunto}\n${t.corpo}`.match(/!/g) ?? []).length;
     if (exclamacoes > 1) penalizar(2, `${t.id}: ${exclamacoes} exclamações (máx. 1)`);
     const palavras = contarPalavras(t.corpo);
-    if (t.id === "t1" && palavras > PALAVRAS_MAX_T1) {
+    const limite = palavrasDoToque(t.id);
+    if (t.id === "t1" && palavras > limite.max) {
       penalizar(
-        3,
-        `${t.id}: primeiro e-mail com ${palavras} palavras (máx. ${PALAVRAS_MAX_T1}): corte até caber numa tela de celular`,
+        REGRAS_V3.peso.t1Longo,
+        `${t.id}: primeiro e-mail com ${palavras} palavras (máx. ${limite.max}): corte o que não ajuda a pessoa a responder`,
       );
-    } else if (palavras > PALAVRAS_MAX_CORPO) {
-      penalizar(2, `${t.id}: corpo com ${palavras} palavras (máx. ${PALAVRAS_MAX_CORPO})`);
-    } else if (t.id === "t1" && palavras > PALAVRAS_AVISO_T1) {
-      avisos.push(`${t.id}: primeiro e-mail com ${palavras} palavras (ideal até ${PALAVRAS_AVISO_T1})`);
+    } else if (palavras > limite.max) {
+      penalizar(REGRAS_V3.peso.longo, `${t.id}: corpo com ${palavras} palavras (máx. ${limite.max} no ${t.id})`);
+    } else if (limite.aviso !== undefined && palavras > limite.aviso) {
+      avisos.push(`${t.id}: primeiro e-mail com ${palavras} palavras (ideal até ${limite.aviso})`);
+    } else if (palavras < limite.min) {
+      avisos.push(
+        `${t.id}: corpo com ${palavras} palavras (mínimo ${limite.min} no ${t.id}): curto demais para soar corrido`,
+      );
     }
     if (!temPedido(t.corpo)) {
       penalizar(3, `${t.id}: sem pergunta nem pedido, não há o que responder`);
@@ -742,6 +780,18 @@ export function humanidadeHeuristica(
         3,
         `${t.id}: chama de recente uma notícia com mais de 12 meses (ou sem notícia usada); tire o "recente"`,
       );
+    }
+    for (const frase of FRASES_DE_ANUNCIO) {
+      const m = frase.re.exec(texto);
+      if (m) {
+        penalizar(
+          REGRAS_V3.peso.anuncio,
+          `${t.id}: linguagem de anúncio ou de IA ("${trechoEm(mapa, m.index)}"); diga com as suas palavras`,
+        );
+      }
+    }
+    if (t.id === "t4" && !t.corpo.includes("?")) {
+      avisos.push(`${t.id}: despedida sem pergunta (ex.: "faz sentido retomar no próximo trimestre?")`);
     }
     for (const p of PEDIDOS_REPROVADOS) {
       if (p.re.test(texto))
@@ -770,6 +820,11 @@ export function humanidadeHeuristica(
   const t1 = letter.toques.find((t) => t.id === "t1");
   if (t1 && !CUMPRIMENTO_RE.test(normalizarTexto(t1.corpo))) {
     avisos.push('t1: abertura sem cumprimento ("Fala Thiago, tudo bem?", "Oi Marina")');
+  }
+  if (t1) {
+    const ordem = ordemDaApresentacao(t1.corpo);
+    if (ordem === "sem") avisos.push("t1: não diz quem escreve antes do caso");
+    else if (ordem === "depois") avisos.push("t1: apresentação depois do caso");
   }
   if (jargoes.size >= MAX_JARGOES) {
     penalizar(3, `termos técnicos demais (${[...jargoes.keys()].join(", ")}); escreva como se fala`);

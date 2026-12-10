@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { SIGNATURE_TEXT, signatureHtml } from "./signature";
+import { SIGNATURE, SIGNATURE_TEXT, signatureHtml } from "./signature";
 import type { CampaignDefinition, CampaignStep, Contact } from "./types";
 
 /**
@@ -245,7 +245,9 @@ export function lintEmail(subject: string, body: string, opts: LintOptions = {})
     }
   }
 
-  const words = countWords(body);
+  // A linha de saída da assinatura (2026-12-10) não conta no tamanho: o texto
+  // renderizado já trazia a assinatura antiga, e a régua de 140 continua a mesma.
+  const words = countWords(body.replace(SIGNATURE.saida, ""));
   if (words > 140) {
     issues.push({ level: "error", rule: "tamanho", detail: `${words} palavras (máx. 140; alvo 50–120)` });
   } else if (words < 30) {

@@ -503,3 +503,86 @@ citados nas cartas, sem nunca nomear o cliente e "sempre de forma inteligente"**
 só quando tem a ver com o negócio do lead, descrito pelo tipo de empresa ("um grupo de trade
 marketing em São Paulo"), sem inventar resultado que a ficha não traz. Proposta aprovada ou em
 andamento vira "estamos construindo", nunca "entregamos" nem número de resultado.
+
+## 16. Revisão do fluxo e da sequência (2026-12-10)
+
+Feita depois da rodada da Alicia (calibragem-03, 16 pares: nenhuma das duas serviu em 8) e antes
+da rodada do Luigi. Fonte externa: benchmarks de 2025-2026 (quase tudo dado de fornecedor,
+correlacional; marcado onde não é).
+
+### O que está errado no fluxo hoje
+
+1. **As instruções se contradizem.** O guia v2 empilhou camadas: as lições da rodada 1 pedem
+   "Fala X, tudo bem?" e "30 minutos"; o corpo do guia pede "15 minutos e dois dias"; a MIRA
+   premia pergunta de interesse; o guia diz que o galpão é a "única prova", mas a decisão de 09/12
+   libera todos os casos; o revisor corta em 90 palavras e a MIRA em 80. O NIX roda com a
+   definição do VERBO, escrita para as campanhas antigas de 4 passos (E1 a E4).
+2. **Ninguém se apresenta.** As 32 cartas do lote 03 tinham `apresentacao: sem`. A assinatura
+   aparece no fim, mas a Alicia leu como "quem é você?" em 8 de 14 comentários: o leitor precisa
+   saber quem escreve antes do case.
+3. **O texto ficou telegráfico.** O teto de palavras comeu conectivos ("um bom contexto é melhor
+   do que respeitar um número de caracteres", Alicia).
+4. **Gatilho sem dor.** A carta cita a notícia e pula para "tive uma ideia". Dado externo: gatilho
+   solto rendeu 0 a 0,8% de resposta (Salesmotion, 459 e-mails com vaga aberta, 0 respostas); o
+   que funciona é gatilho ligado a uma consequência ("com X, normalmente aparece Y").
+5. **Linguagem de anúncio.** "Numa tela só", "receita nova para a marca": soa B2C.
+
+### Sequência: 3 ou 4 e-mails
+
+O que existe hoje nas cartas são 3 toques (t1, t2 +4 dias úteis, t3 +7). Os 4 toques eram das
+campanhas no molde, cujos E3 e E4 não trouxeram resposta em 314 sequências, mas eram texto
+idêntico para todos, então não dizem nada sobre um 4º toque bem escrito.
+
+| Fonte                   | Achado                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| Smartlead, 850 mi, 2026 | respostas por 1.000: 12 (1 e-mail), 25 (3), 30 (4), 33 (5)                   |
+| Belkins, 7,5 mi, 2025   | o 3º toque gera 36% das reuniões; o 4º tem leve repique                      |
+| Hunter, 31 mi, 2026     | ótimo caiu de 4 para 3 mensagens; e-mail editado à mão 5,2% contra 4,4%      |
+| Gong, 28 mi, 2025       | até 100 palavras; pitch derruba resposta em até 57%                          |
+| Hunter, 2025            | 61-80 e 181-200 palavras respondem bem: curto ou substancial, nunca genérico |
+
+Proposta: **4 toques, com papéis diferentes**, em dias úteis:
+
+| Toque | Dia | Papel                                                                                |
+| ----- | --- | ------------------------------------------------------------------------------------ |
+| t1    | 0   | gatilho → o que isso costuma trazer (dor) → quem sou → caso parecido → interesse     |
+| t2    | +3  | resposta curta na mesma conversa (2 a 3 frases), um fato ou detalhe novo do caso     |
+| t3    | +8  | o melhor e-mail da sequência: outro ângulo ou outro caso, escrito como se fosse o 1º |
+| t4    | +15 | despedida de duas linhas: "faz sentido retomar no próximo trimestre?" e a saída      |
+
+O t4 entra como teste no primeiro lote real e sai se descadastro ou reclamação subirem.
+Além dos e-mails, um toque leve fora do e-mail: convite no LinkedIn depois do t1 (já previsto,
+§14) e, só para os leads de maior encaixe, uma ligação entre o t2 e o t3 (Gong, 300 mi ligações:
+ligar, mesmo sem atender, quase dobrou a resposta ao e-mail). WhatsApp só depois de resposta.
+
+### Mudanças propostas, em ordem
+
+1. **Guia de voz v3, uma fonte só.** Reescrever o guia com as decisões das rodadas 1 a 3 (sem
+   camadas), e alinhar a ele o NIX (definição própria de carta, não a do VERBO), a MIRA e o revisor.
+2. **Estrutura nova do t1** (acima), com apresentação em uma frase ("Sou o Luigi, cofundador da
+   Dreamy, uma software house de São Paulo") ANTES do caso. Teto do t1 sobe para cerca de 110
+   palavras (alvo 70 a 100), a confirmar com a rodada do Luigi.
+3. **Português corrido.** Revisor e MIRA cobram frase completa e conectivo, não só tamanho; lista
+   de expressões de anúncio ("numa tela só", "receita nova para a marca", "me veio uma ideia").
+4. **Gatilho ligado à dor.** O dossiê grava, junto do gancho, a consequência provável para aquele
+   tipo de empresa; a carta não nasce sem os dois.
+5. **MIRA com itens novos:** "quem escreve fica claro antes do caso?", "o texto se lê corrido?",
+   "soa B2B?". Os comentários da Alicia viram exemplos da rubrica.
+6. **Linha de saída em todo e-mail**, na assinatura (LGPD, legítimo interesse; reduz denúncia de
+   spam): "Se não fizer sentido, me avise que não escrevo mais."
+7. **Edição humana leve antes do envio.** O Luigi passa os olhos e mexe numa frase do t1 (Hunter:
+   editado responde ~18% mais). A Central mostra o t1 com edição em linha.
+8. **Medição honesta.** Com 200 leads nenhum A/B tem significância (dobrar de 0,5% para 1% pede
+   ~4.700 por braço). Uma mudança grande por lote; decidir por leitura das respostas e só tratar
+   como prova depois de ~1.000 leads ou 10+ respostas positivas. A meta de 10 respostas em 200 (5%)
+   é bem acima da mediana do mercado (0,5 a 1%) e só se sustenta com carta de fato específica.
+9. **Calendário.** Dezembro é o vale de resposta do ano (Belkins) e o fim do ano esvazia a caixa
+   dos diretores: o primeiro lote real sai na 2ª semana de janeiro, com a caixa aquecendo antes.
+
+Depende do Luigi: avaliar o lote 03, decidir o teto de palavras e a apresentação, aprovar o t4
+como teste e a linha de saída na assinatura.
+
+**Decisão do Luigi (2026-12-10):** seguir com o guia v3 e os 4 e-mails como descrito acima, mas toda a
+base de agentes (guia, NIX, MIRA, THAO, revisor) só se fecha com a inteligência FINAL da etapa de avaliação
+dos e-mails (Luigi e Alicia). Até lá o que foi implementado é provisório; roteiro de fechamento em
+`docs/HANDOFF.md`.

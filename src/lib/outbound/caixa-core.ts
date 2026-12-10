@@ -870,7 +870,7 @@ export function motivoDaParada(letterId: string, estado: { inbox: readonly Inbox
 }
 
 /**
- * O módulo de envio consulta ANTES de cada t2/t3: true = nenhum toque a mais
+ * O módulo de envio consulta ANTES de cada toque seguinte (t2 a t4): true = nenhum toque a mais
  * desta carta (resposta de gente, descadastro, bounce definitivo ou bounce a
  * revisar). Resposta automática de ausência e bounce temporário não param.
  */

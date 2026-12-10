@@ -73,7 +73,7 @@ function fatosDaCarta(letter: Letter, dossie: Dossie | undefined): string[] {
         if (fato && !out.includes(fato.texto)) out.push(fato.texto);
       }
     } else if (ehProvaAprovada(ref)) {
-      out.push("Prova da casa: o case do galpão, sem nome de cliente.");
+      out.push(`Caso da casa, sem nome de cliente: ${ref.replace(/^\s*caso\s*:\s*/i, "") || ref}.`);
     } else {
       out.push(`"${ref}" (a carta cita, mas não está no dossiê do lead)`);
     }

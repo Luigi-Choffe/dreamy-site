@@ -65,6 +65,15 @@ Atualizado em 2026-12-08 (renomeado para **prospect** e preparado para migraçã
 - **Bloqueios que dependem do Luigi** (PRD §10 e §11): chave `OUTBOUND_ANTHROPIC_API_KEY` (a chamada real ao Fable nunca rodou; a conta precisa de retenção de 30 dias); link de agenda; confirmar o ADR-026 (dossiê redigido vai para a API) e a troca da lei 1 do MORK por aprovação de amostra; planilha nova do Clay com "Sobre" inteiro + headline + descrição da empresa na mesma linha (a base atual acabou: 3 contatos ativos sem campanha).
 
 - **Rodada de 09/12 (tarde)**: diagnóstico e plano de qualidade em PRD-PROSPECT §15. Feito: pesquisa de 30 empresas (99 fatos com fonte e data; 16 com gancho recente; dossiê agora leva data de qualquer fonte e o campo `gancho`); Calibrador por pares (`docs/CALIBRAGEM-PARES.md`, seletor Luigi/Alicia, console 100% local, sem exceção de rede); trava anti-molde e nota mais exigente no revisor; Central com placar "estamos indo bem?" (meta em `src/lib/outbound/meta-central.ts`; meta de 10 respostas em 200 leads confirmada pelo Luigi em 09/12), funil, comparação com o molde e leitura em cache. Lote `calibragem-03` importado: 16 pares simulados com gancho real, aguardando o Luigi; depois, 25 cartas para a Alicia (no Mac do Luigi, `&avaliador=alicia`) e 25 juntos. `calibragem-02` fica sem uso (virou molde). Nada commitado ainda.
+- **Rodada de 10/12**: a Alicia terminou o `calibragem-03` (16 de 16; nenhuma serviu em 8; resumo em `.outbound/calibragem/preferencias-calibragem-03-alicia.json`). Comentários centrais: falta se apresentar antes do caso, português telegráfico, cara de anúncio B2C, gatilho sem dor. Revisão do fluxo e da sequência em PRD-PROSPECT §16. Implementado, **provisório**: `src/content/outbound/GUIA-VOZ-V3.md` (substitui o v2), sequência de 4 e-mails (dias úteis 0, 3, 8, 15), NIX (`.claude/agents/verbo.md`) e MIRA (item `corrido`) reescritos, revisor com limites e frases novos, linha de saída na assinatura. **Ordem do Luigi: guia, agentes e revisor só se fecham com a inteligência FINAL da calibragem (Luigi + Alicia); não gerar lote real antes.** Falta: a rodada do Luigi no `calibragem-03`.
+
+### Quando a calibragem fechar (roteiro pronto)
+
+1. `pnpm outbound:cartas aprender --lote calibragem-03 --comparar luigi,alicia` (onde concordam e discordam).
+2. Decidir com o Luigi os 5 pontos em aberto do fim do `GUIA-VOZ-V3.md` (teto do t1, apresentação obrigatória, ponte, dias no pedido, t4).
+3. Ajustar o objeto de regras provisórias do revisor, o guia v3, `verbo.md` e `critico.md`; tirar o selo de provisório.
+4. Gerar o próximo lote de calibragem já no v3 (4 e-mails) para a rodada seguinte (Alicia 25, depois os dois juntos 25).
+5. Só depois: primeiro lote real (2ª semana de janeiro; dezembro é o vale de resposta).
 
 ## Mapa rápido
 

@@ -21,7 +21,7 @@ export interface Rascunho {
   comentario: string;
   /** "Eu escreveria assim". */
   versao: { assunto: string; corpo: string } | null;
-  /** Veredito rápido do t2 e do t3, dado depois do veredito do t1. */
+  /** Veredito rápido do t2 ao t4, dado depois do veredito do t1. */
   toques: LetterVereditosDosToques;
 }
 

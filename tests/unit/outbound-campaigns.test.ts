@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { campaigns } from "@/content/outbound";
 import { buildEmail, lintEmail, lintErrors } from "@/lib/outbound/render";
+import { SIGNATURE } from "@/lib/outbound/signature";
 import type { CampaignDefinition, CampaignStep, Contact, SolutionAnchor } from "@/lib/outbound/types";
 
 /**
@@ -133,7 +134,8 @@ for (const campaign of campaigns) {
 
         it("corpo entre 30 e 140 palavras; assunto com no máximo 60 caracteres", () => {
           const email = render(campaign, step);
-          const palavras = countWords(email.text);
+          // A linha de saída da assinatura não conta (mesma régua do lintEmail).
+          const palavras = countWords(email.text.replace(SIGNATURE.saida, ""));
           expect(palavras).toBeGreaterThanOrEqual(30);
           expect(palavras).toBeLessThanOrEqual(140);
           expect(email.subject.length).toBeLessThanOrEqual(60);

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { anthropicKey } from "./ai";
 import { dossieFraco, normalizarFatosUsados, type Dossie } from "./dossie";
 import { fetchResiliente } from "./http";
+import { papeisDosToques, REGRA_DOS_CASOS, REGRAS_V3, resumoDaCadencia, resumoDosLimites } from "./regras-carta";
 import { SIGNATURE } from "./signature";
 import { LETTER_ATRIBUTOS, type Letter, type LetterAtributo, type SolutionAnchor } from "./types";
 
@@ -31,16 +32,17 @@ const MAX_TOKENS = 16_000;
 /** Uma carta leva de segundos a poucos minutos; acima disto algo travou. */
 const TIMEOUT_MS = 5 * 60_000;
 const BETA_FALLBACK = "server-side-fallback-2026-07-01";
-const GUIA_VOZ_ARQUIVO = path.join("src", "content", "outbound", "GUIA-VOZ-V2.md");
+/** O guia v3 manda (PRD-PROSPECT §16); enquanto ele não existir, vale o v2. */
+const GUIA_VOZ_ARQUIVOS = [REGRAS_V3.guiaDeVoz, path.join("src", "content", "outbound", "GUIA-VOZ-V2.md")];
 
 export type CartaEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /* ─── Guia de voz e oferta ────────────────────────────────────────────────── */
 
-/** Usado enquanto `src/content/outbound/GUIA-VOZ-V2.md` não existir. */
+/** Usado enquanto nem `GUIA-VOZ-V3.md` nem `GUIA-VOZ-V2.md` existirem. */
 export const GUIA_VOZ_PADRAO = [
   `${SIGNATURE.nome} é sócio fundador da Dreamy e escreve como fala: frases curtas, vocabulário de quem toca empresa, zero pose.`,
-  "Ele escreve de dono para gestor, como quem manda um e-mail entre duas reuniões. Vai direto ao ponto na primeira linha, sem se apresentar e sem pedir licença.",
+  "Ele escreve de dono para gestor, como quem manda um e-mail entre duas reuniões. Vai direto ao ponto, sem pedir licença, e no primeiro e-mail diz em uma frase quem é antes de contar um caso.",
   'Trata por "você", usa o primeiro nome uma vez, no começo. Não elogia para agradar. Quando menciona algo do perfil, é porque aquilo tem a ver com o motivo do e-mail.',
   "Prefere uma pergunta honesta a uma promessa. Se não sabe como é a operação da pessoa, pergunta em vez de afirmar.",
   'Fecha com um pedido pequeno e concreto, que dá para responder em uma linha. Despedida simples ("Abraço", "Abraços") ou nenhuma.',
@@ -50,15 +52,19 @@ export const GUIA_VOZ_PADRAO = [
 export interface GuiaDeVoz {
   texto: string;
   origem: "arquivo" | "padrao";
+  /** Caminho relativo do arquivo lido (só quando `origem` é "arquivo"). */
+  arquivo?: string;
 }
 
-/** Lê o guia versionado se ele existir; senão devolve o padrão embutido. */
+/** Lê o guia versionado (v3, senão v2) se existir; senão devolve o padrão embutido. */
 export async function carregarGuiaDeVoz(baseDir: string = process.cwd()): Promise<GuiaDeVoz> {
-  try {
-    const texto = (await fs.readFile(path.join(baseDir, GUIA_VOZ_ARQUIVO), "utf8")).trim();
-    if (texto !== "") return { texto, origem: "arquivo" };
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  for (const arquivo of GUIA_VOZ_ARQUIVOS) {
+    try {
+      const texto = (await fs.readFile(path.join(baseDir, arquivo), "utf8")).trim();
+      if (texto !== "") return { texto, origem: "arquivo", arquivo };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
   }
   return { texto: GUIA_VOZ_PADRAO, origem: "padrao" };
 }
@@ -90,15 +96,18 @@ const REGRAS_DA_CARTA = [
   "Primeira pessoa do singular. É uma pessoa ocupada escrevendo para outra pessoa ocupada, não uma empresa falando com um lead.",
   "UM motivo real para escrever para esta pessoa, tirado do dossiê: algo que só quem leu o perfil saberia e que liga a pessoa à oferta. Cargo e nome da empresa, sozinhos, não são motivo: é o que qualquer mala direta escreve.",
   "Uma ideia por e-mail. Nada de lista de serviços nem de parágrafo institucional.",
-  "Um pedido fácil de responder em uma linha: uma conversa curta com dois dias sugeridos, em vez de pedir que a pessoa proponha.",
-  "Até 3 toques. O t1 tem no máximo 90 palavras; t2 e t3 são mais curtos. Cada toque traz um ângulo novo tirado do mesmo dossiê, nunca um lembrete do anterior. Assunto, primeira frase, tamanho e despedida variam: não existe espinha fixa.",
+  "Um pedido fácil de responder em uma linha. No t1, uma pergunta de interesse; o guia de voz diz quando sugerir dias para a conversa.",
+  `Até 4 toques, cada um com um papel. ${papeisDosToques().join(". ")}. Nenhum toque é lembrete do anterior. Assunto, primeira frase e despedida variam: não existe espinha fixa.`,
+  `No t1, quem escreve se apresenta em uma frase ANTES do caso (por exemplo "Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo").`,
+  `${resumoDosLimites()} Português corrido, com frase completa e conectivo: tamanho não é desculpa para texto telegráfico.`,
+  `Sem linguagem de anúncio nem de IA: ${REGRAS_V3.frasesDeAnuncio.map((f) => `"${f}"`).join(", ")}.`,
   "Texto puro: sem markdown, sem HTML, sem lista, sem emoji, sem link. Não escreva assinatura: ela é acrescentada no envio.",
   "Nunca use travessão (o traço longo) nem meia-risca. Use ponto, vírgula ou dois-pontos.",
   'Sem frases-carimbo: "espero que esteja bem", "meu nome é", "estou entrando em contato", "gostaria de apresentar", "venho por meio", "cada vez mais", "fico à disposição", "aguardo seu retorno", "atenciosamente" e parecidas.',
   'Não abra com "vi que você é [cargo] na [empresa]". O assunto nunca segue o padrão "[empresa] e Dreamy": é curto, em minúsculas e específico desta pessoa.',
   "Só afirme sobre a pessoa ou a empresa o que está nos fatos do dossiê. Se o dossiê não diz, a carta não diz. Suposição só entra declarada como suposição (pergunta ou palpite), nunca como fato.",
-  "Prova, só a que o guia de voz autoriza, do jeito que ele descreve. Fora dela, proibido cliente, métrica, número, case ou resultado, e sempre proibido percentual ou valor em dinheiro. Se a prova não encaixa, a carta vai sem prova.",
-  "Não cite empresa, pessoa, cidade ou ferramenta pelo nome se o nome não estiver no dossiê (a prova autorizada pelo guia é a única exceção).",
+  `${REGRA_DOS_CASOS} Caso, só do jeito que o guia de voz descreve. Fora dos casos, proibido cliente, métrica, número ou resultado, e sempre proibido percentual ou valor em dinheiro. Se nenhum caso encaixa, a carta vai sem caso.`,
+  "Não cite empresa, pessoa, cidade ou ferramenta pelo nome se o nome não estiver no dossiê (o caso da casa, sem o nome do cliente, é a única exceção).",
   'Se o dossiê não sustenta um motivo de verdade, não force uma carta: responda com "semGancho" verdadeiro. É um resultado honesto, não um erro.',
   "Se o dossiê lista colegas, eles recebem cartas próprias com outros motivos. Não escreva como se esta pessoa fosse a única da empresa a receber e não cite os colegas pelo nome.",
   "Escreva sempre em português do Brasil, mesmo que alguns fatos estejam em inglês.",
@@ -109,8 +118,8 @@ const FORMATO_DA_SAIDA = [
   '- "semGancho": false quando há carta; true quando o dossiê não sustenta um motivo real. Com true, "motivo" explica o que faltou e "toques" vai vazio.',
   '- "estrategia": rótulo curto do ângulo escolhido. Se o guia de voz definir estratégias com código, use o código.',
   '- "motivo": uma frase dizendo por que vale escrever para esta pessoa agora.',
-  '- "fatosUsados": o campo "id" de cada fato do dossiê que sustenta a carta (por exemplo "sobre", "perfil-2"). Só ids que existem no dossiê. Se usar a prova autorizada pelo guia, acrescente "case do galpão".',
-  '- "toques": de 1 a 3 itens, em ordem, com "id" ("t1", "t2", "t3"), "offsetDays" (dias depois do toque anterior; o t1 é 0), "assunto" e "corpo".',
+  '- "fatosUsados": o campo "id" de cada fato do dossiê que sustenta a carta (por exemplo "sobre", "perfil-2"). Só ids que existem no dossiê. Se citar um caso da casa, acrescente "caso: <rótulo curto>" (por exemplo "caso: galpão").',
+  `- "toques": de 1 a 4 itens, em ordem, com "id" ("t1", "t2", "t3", "t4"), "offsetDays", "assunto" e "corpo". ${resumoDaCadencia()}`,
 ].join("\n");
 
 function listar(itens: string[]): string {
@@ -134,7 +143,7 @@ export function buildCartaPrompt(
       : `Escolha UMA destas ofertas, a que tem a ver com o motivo, e não cite as outras:\n${listar(ofertas.map((o) => `${o.titulo}: ${o.descricao}`))}`;
 
   const system = [
-    `Você escreve e-mails de prospecção em nome de ${SIGNATURE.nome}, ${SIGNATURE.cargo.toLowerCase()} da ${SIGNATURE.marca}, um estúdio brasileiro de software B2B. Cada carta é escrita do zero para uma única pessoa, a partir de um dossiê com o que se sabe dela e da empresa.`,
+    `Você escreve e-mails de prospecção em nome de ${SIGNATURE.nome}, ${SIGNATURE.cargo.toLowerCase()} da ${SIGNATURE.marca}, uma software house brasileira. Cada carta é escrita do zero para uma única pessoa, a partir de um dossiê com o que se sabe dela e da empresa.`,
     "Quem recebe é um gestor ocupado, que apaga na hora qualquer coisa com cara de mala direta ou de texto gerado. A carta só funciona se for o e-mail que o Luigi escreveria depois de ler o perfil dessa pessoa: específico, curto e honesto sobre o que ele sabe e o que não sabe.",
     `## Guia de voz\n<guia_de_voz>\n${guiaDeVoz.trim()}\n</guia_de_voz>\nO guia acima é a referência de como o Luigi escreve. Onde ele for mais específico que as regras abaixo, vale o guia. As regras sobre fato, prova e formato de saída valem sempre.`,
     `## O que a Dreamy oferece\n${blocoOferta}\nDescreva a oferta pelo que muda no dia a dia desta pessoa, com as suas palavras. Não prometa prazo, preço nem resultado.`,
@@ -185,7 +194,7 @@ const texto = () => z.string({ error: "texto obrigatório" }).trim().min(1, "nã
 
 const toqueSchema = z.object(
   {
-    id: z.enum(["t1", "t2", "t3"], { error: 'use "t1", "t2" ou "t3"' }),
+    id: z.enum(REGRAS_V3.toques, { error: 'use "t1", "t2", "t3" ou "t4"' }),
     offsetDays: z
       .number({ error: "número de dias obrigatório" })
       .int("precisa ser número inteiro de dias")
@@ -204,10 +213,10 @@ const conteudoShape = {
   toques: z
     .array(toqueSchema, { error: "lista de toques obrigatória" })
     .min(1, "precisa de ao menos 1 toque")
-    .max(3, "no máximo 3 toques"),
+    .max(REGRAS_V3.toques.length, `no máximo ${REGRAS_V3.toques.length} toques`),
 };
 
-const ORDEM_DOS_TOQUES = ["t1", "t2", "t3"] as const;
+const ORDEM_DOS_TOQUES = REGRAS_V3.toques;
 
 function conferirToques(
   valor: { toques: Array<{ id: string; offsetDays: number }> },
@@ -319,7 +328,7 @@ const CARTA_JSON_SCHEMA = {
       items: {
         type: "object",
         properties: {
-          id: { type: "string", enum: ["t1", "t2", "t3"] },
+          id: { type: "string", enum: [...REGRAS_V3.toques] },
           offsetDays: { type: "integer" },
           assunto: { type: "string" },
           corpo: { type: "string" },

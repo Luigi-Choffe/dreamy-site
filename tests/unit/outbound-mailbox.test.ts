@@ -25,7 +25,7 @@ import {
   pareceSenhaDeApp,
   upsertEnvLines,
 } from "../../src/lib/outbound/mailbox-setup";
-import { SIGNATURE, SIGNATURE_TEXT } from "../../src/lib/outbound/signature";
+import { SIGNATURE, SIGNATURE_TEXT, signatureHtml } from "../../src/lib/outbound/signature";
 
 /** Dados INVENTADOS: nenhuma pessoa, empresa, caixa ou senha real. */
 const DE = { nome: "Remetente Exemplo", endereco: "remetente@remetente-exemplo.com.br" };
@@ -91,6 +91,21 @@ describe("mensagem de uma pessoa (cabeçalhos)", () => {
     expect(msg.text).toBe(`${CORPO}\n\n${SIGNATURE_TEXT}`);
     expect(msg.html).toContain("<p>Marina, li que você centralizou o recebimento dos três armazéns.</p>");
     expect(`${msg.subject}\n${msg.text}`).not.toMatch(/[—–]/);
+  });
+
+  it("a assinatura traz a linha de saída antes da linha legal, no texto e no HTML (PRD-PROSPECT §16)", () => {
+    const saida = "Se não fizer sentido para você, é só me avisar que eu não escrevo mais.";
+    expect(SIGNATURE.saida).toBe(saida);
+    const linhas = SIGNATURE_TEXT.split("\n");
+    expect(linhas.at(-2)).toBe(saida);
+    expect(linhas.at(-1)).toBe(SIGNATURE.legal);
+    const html = signatureHtml();
+    expect(html).toContain(saida);
+    expect(html.indexOf(saida)).toBeLessThan(html.indexOf(SIGNATURE.legal));
+    expect(`${SIGNATURE_TEXT}\n${html}`).not.toMatch(/[—–]/);
+    const msg = t1();
+    expect(msg.text).toContain(saida);
+    expect(msg.html).toContain(saida);
   });
 
   it("o Message-ID é nosso, no domínio do remetente", () => {

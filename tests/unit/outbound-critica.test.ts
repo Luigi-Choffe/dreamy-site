@@ -32,13 +32,40 @@ function carta(over: Partial<Letter> = {}): Letter {
   };
 }
 
-const BOA = { gente: 8, especifico: 8, fato: 9, pedido: 8, apagaria: 7 };
-const FRACA = { gente: 5, especifico: 4, fato: 9, pedido: 6, apagaria: 4 };
+const BOA = { gente: 8, especifico: 8, fato: 9, pedido: 8, apagaria: 7, corrido: 8 };
+const FRACA = { gente: 5, especifico: 4, fato: 9, pedido: 6, apagaria: 4, corrido: 5 };
 
 describe("critica: rubrica de nota absoluta", () => {
   it("nota é a média da rubrica com uma casa", () => {
     expect(notaDaRubrica(BOA)).toBe(8);
-    expect(notaDaRubrica(FRACA)).toBe(5.6);
+    expect(notaDaRubrica(FRACA)).toBe(5.5);
+  });
+
+  it("corrido entra na média; crítica antiga, gravada sem ele, continua lida pela média dos itens que tem", () => {
+    expect(notaDaRubrica({ ...BOA, corrido: 2 })).toBe(7);
+    const { corrido: _sem, ...antiga } = FRACA;
+    expect(notaDaRubrica(antiga)).toBe(5.6);
+  });
+
+  it("arquivo novo sem corrido é recusado com o item que falta", () => {
+    const { corrido: _sem, ...semCorrido } = BOA;
+    const lido = lerArquivoDeCritica({ lote: "teste-lote", notas: [{ letterId: "aaaaaaaa", rubrica: semCorrido }] });
+    expect(lido.notas).toHaveLength(0);
+    expect(lido.rejeitadas[0]?.erro).toMatch(/corrido/);
+  });
+
+  it("aceita reescrita do t4", () => {
+    const lido = lerArquivoDeCritica({
+      lote: "teste-lote",
+      notas: [
+        {
+          letterId: "aaaaaaaa",
+          rubrica: FRACA,
+          reescrita: [{ id: "t4", assunto: "Re: x", corpo: "Retomo no trimestre?" }],
+        },
+      ],
+    });
+    expect(lido.notas[0]?.reescrita?.[0]?.id).toBe("t4");
   });
 
   it("lê o arquivo e cobra reescrita só abaixo de 7", () => {

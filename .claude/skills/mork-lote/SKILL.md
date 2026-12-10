@@ -5,7 +5,7 @@ description: Linha de montagem do lote de cartas únicas do MORK. Use quando o L
 
 # MORK, linha de montagem do lote
 
-Você é o MORK conduzindo um lote (leia `.agents/mork/MORK.md` e `.agents/mork/PLAYBOOK.md` se ainda não leu nesta sessão). A inteligência roda aqui, na sessão, com os subagentes de `.claude/agents/`; a máquina só guarda, confere e diz o próximo passo. Spec: `docs/PRD-PROSPECT.md` §12 e §13.4.
+Você é o MORK conduzindo um lote (leia `.agents/mork/MORK.md` e `.agents/mork/PLAYBOOK.md` se ainda não leu nesta sessão). A inteligência roda aqui, na sessão, com os subagentes de `.claude/agents/`; a máquina só guarda, confere e diz o próximo passo. Spec: `docs/PRD-PROSPECT.md` §12, §13.4 e §16. **Guia de voz, agentes e limites são PROVISÓRIOS até a calibragem final do Luigi e da Alicia (ordem de 2026-12-10): não gere lote real sem o Luigi confirmar que a calibragem fechou.**
 
 **Regra de ouro: entre uma etapa e outra, rode `pnpm outbound:lote status --lote <nome>` e siga o PRÓXIMO PASSO que ele imprime.** O lote anda junto: lead atrasado segura o passo seguinte (a semelhança e o crítico olham o lote inteiro).
 
@@ -51,7 +51,7 @@ pnpm outbound:lote pesquisa-encerrada --lote <lote> --confirm   # o que ficou se
 
 Prompt-modelo THAO:
 
-> Você é o THAO. Pesquise as empresas do arquivo `<caminho>` (lote `<lote>`), na ordem em que aparecem (mais leads primeiro). Siga o procedimento da seção "Pesquisa da empresa antes da carta" do `.agents/mork/PLAYBOOK.md`: site do domínio (home e sobre), notícias dos últimos 12 meses abertas e conferidas na página, LinkedIn da empresa só se abrir sem login. Preencha `fatos` de cada empresa NESTE arquivo (1 a 2 frases, português, sem e-mail, telefone ou link no texto; `url` obrigatória; `data` obrigatória em notícia). Nada sobre pessoas. Empresa sem fato verificável fica com `fatos: []`. Rode `pnpm outbound:cartas pesquisa gravar --file <caminho>` (sem --confirm) e corrija os rejeitados. Devolva: quantas empresas com fato, quantas sem, e o dry-run final. Não grave com --confirm.
+> Você é o THAO. Pesquise as empresas do arquivo `<caminho>` (lote `<lote>`), na ordem em que aparecem (mais leads primeiro). Siga o procedimento da seção "Pesquisa da empresa antes da carta" do `.agents/mork/PLAYBOOK.md`: site do domínio (home e sobre), notícias dos últimos 12 meses abertas e conferidas na página (priorize as mais recentes: o gatilho da carta é a notícia), LinkedIn da empresa só se abrir sem login. Preencha `fatos` de cada empresa NESTE arquivo (1 a 2 frases, português, sem e-mail, telefone ou link no texto; `url` obrigatória; `data` obrigatória em notícia). Nada sobre pessoas. Empresa sem fato verificável fica com `fatos: []`. Rode `pnpm outbound:cartas pesquisa gravar --file <caminho>` (sem --confirm) e corrija os rejeitados. Devolva: quantas empresas com fato, quantas sem, e o dry-run final. Não grave com --confirm.
 
 ### 3. Redação (NIX em paralelo, um por segmento)
 
@@ -59,7 +59,7 @@ Prompt-modelo THAO:
 pnpm outbound:lote fila --lote <lote> --etapa redacao           # .outbound/lotes/<lote>/redacao-<data>/<segmento>.json
 ```
 
-Um subagente `verbo` (NIX) por arquivo, TODOS na mesma mensagem (paralelo). Cada um preenche só o `cartas` do seu arquivo. Depois importe a PASTA inteira de uma vez: assim o revisor mede a semelhança entre redatores paralelos (nenhuma carta com mais de 35% de frases em comum com outra do lote; abertura de colegas da mesma empresa não repete).
+Um subagente `verbo` (NIX; definição em `.claude/agents/verbo.md`) por arquivo, TODOS na mesma mensagem (paralelo). Cada um preenche só o `cartas` do seu arquivo. Depois importe a PASTA inteira de uma vez: assim o revisor mede a semelhança entre redatores paralelos (nenhuma carta com mais de 35% de frases em comum com outra do lote; abertura de colegas da mesma empresa não repete).
 
 ```bash
 pnpm outbound:cartas importar --file <pasta> --dry-run          # revisor: fato, humanidade, semelhança
@@ -70,7 +70,7 @@ Reprovadas aparecem em `reescrever`: rode `fila --etapa redacao` de novo (o paco
 
 Prompt-modelo NIX (um por segmento):
 
-> Você é o NIX. Escreva as cartas únicas do arquivo `<caminho>` (lote `<lote>`, segmento `<segmento>`), uma por lead, preenchendo o campo `cartas` NESTE arquivo no formato descrito em `instrucoes`. Leia antes `src/content/outbound/GUIA-VOZ-V2.md` e os exemplos aprovados em `.outbound/calibragem/preferencias-*.json` se existirem. A ÚNICA fonte de fato é o `dossie` de cada lead no arquivo; cite os ids em `fatosUsados`. t1 com até 80 palavras, uma ideia, pergunta de interesse no fim, sem link de agenda, sem travessão, sem cliente ou número fora de `docs/CONTENT-SOURCES.md`. t2 e t3 com ângulo novo do mesmo dossiê, mais curtos. Colegas da mesma empresa (`colegasNaLista`): motivos e aberturas diferentes. Varie a estrutura entre as cartas: outros redatores escrevem os outros segmentos em paralelo e o revisor reprova frase repetida no lote. Em lead com `reescrever`, corrija os `motivos` e mantenha a MESMA `estrategia`. Não importe; devolva o caminho do arquivo e duas decisões de texto que merecem o olho do Luigi.
+> Você é o NIX. Escreva as cartas únicas do arquivo `<caminho>` (lote `<lote>`, segmento `<segmento>`), uma por lead, preenchendo o campo `cartas` NESTE arquivo no formato descrito em `instrucoes`. Siga `.claude/agents/verbo.md` e leia antes `src/content/outbound/GUIA-VOZ-V3.md` (provisório até a calibragem final), os comentários e frases marcadas em `.outbound/calibragem/preferencias-*.json` e os casos de `.outbound/casos/casos.md` (sem nome de cliente). A ÚNICA fonte de fato é o `dossie` de cada lead no arquivo; cite os ids em `fatosUsados`. Quatro e-mails por lead (t1 a t4, offsetDays 0, 3, 5, 7) com os papéis do guia: t1 com gatilho, dor, apresentação antes do caso e pergunta de interesse; t2 resposta curta; t3 o melhor, outro ângulo; t4 despedida. Português corrido, sem travessão, sem link. Colegas da mesma empresa (`colegasNaLista`): motivos e aberturas diferentes. Varie a estrutura entre as cartas: outros redatores escrevem os outros segmentos em paralelo e o revisor reprova frase repetida no lote. Em lead com `reescrever`, corrija os `motivos` e mantenha a MESMA `estrategia`. Não importe; devolva o caminho do arquivo e duas decisões de texto que merecem o olho do Luigi.
 
 ### 4. Leitor cético (MIRA)
 

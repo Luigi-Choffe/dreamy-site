@@ -385,7 +385,7 @@ async function cmdGerar(values: {
   }
   const guia = await carregarGuiaDeVoz();
   console.log(
-    `  modelo ${CARTA_MODEL} · guia de voz: ${guia.origem === "arquivo" ? "GUIA-VOZ-V2.md" : "padrão embutido (GUIA-VOZ-V2.md ainda não existe)"}`,
+    `  modelo ${CARTA_MODEL} · guia de voz: ${guia.origem === "arquivo" ? (guia.arquivo ?? "arquivo") : "padrão embutido (GUIA-VOZ-V3.md e GUIA-VOZ-V2.md ainda não existem)"}`,
   );
   const conhecidas = empresasConhecidas(base);
   let escritas = 0;

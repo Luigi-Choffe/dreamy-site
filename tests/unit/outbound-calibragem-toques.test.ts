@@ -87,9 +87,12 @@ describe("validarAvaliacao com toques seguintes", () => {
 
   it("recusa t1 (que tem o veredito completo), toque desconhecido e veredito inválido, dizendo o que vale", () => {
     expect(() => validarAvaliacao({ veredito: "enviaria", motivos: [], toques: { t1: "enviaria" } })).toThrow(
-      /t1.*Válidos: t2, t3/,
+      /t1.*Válidos: t2, t3, t4/,
     );
-    expect(() => validarAvaliacao({ veredito: "enviaria", motivos: [], toques: { t4: "enviaria" } })).toThrow(/t4/);
+    expect(() => validarAvaliacao({ veredito: "enviaria", motivos: [], toques: { t5: "enviaria" } })).toThrow(/t5/);
+    expect(validarAvaliacao({ veredito: "enviaria", motivos: [], toques: { t4: "nao_enviaria" } }).toques).toEqual({
+      t4: "nao_enviaria",
+    });
     expect(() => validarAvaliacao({ veredito: "enviaria", motivos: [], toques: { t2: "talvez" } })).toThrow(
       /Veredito do t2 inválido/,
     );
@@ -172,6 +175,25 @@ describe("aprender por toque", () => {
     expect(texto).not.toMatch(/—/);
   });
 
+  it("o t4 (PRD-PROSPECT §16) entra na leitura por toque e no relatório como o t2 e o t3", () => {
+    const T4: LetterToque = {
+      id: "t4",
+      offsetDays: 7,
+      assunto: "Re: armazéns",
+      corpo: "Marina, faz sentido retomar no próximo trimestre?",
+    };
+    const com4 = [
+      carta("a", [T1, T2, T3, T4], { avaliacao: nota("enviaria", { t4: "enviaria" }) }),
+      carta("b", [T1, T2, T3, T4], { avaliacao: nota("enviaria", { t4: "nao_enviaria" }) }),
+      carta("c", [T1, T2, T3]),
+    ];
+    const porToque = leituraPorToque(com4);
+    expect(porToque.map((t) => [t.toque, t.cartas, t.avaliadas, t.enviaria])).toContainEqual(["t4", 2, 2, 1]);
+    const texto = relatorioDePreferencias(preferencias(com4));
+    expect(texto).toMatch(/t2, t3, t4 com veredito rápido/);
+    expect(texto).toMatch(/T4\s+1 de 2/);
+  });
+
   it("lote só com t1 não ganha seção por toque", () => {
     const p = preferencias([carta("x", [T1], { avaliacao: nota("enviaria") })]);
     expect(p.porToque.map((t) => t.toque)).toEqual(["t1"]);
@@ -229,6 +251,13 @@ describe("fluxo do Calibrador: veredito rápido por toque", () => {
     const desfeito = passo(f, { tipo: "desfazer" });
     expect(desfeito.gravar).toEqual([{ letterId: "a", avaliacao: null }]);
     expect(desfeito.fluxo.rascunho).toMatchObject({ veredito: null, toques: { t2: "enviaria" } });
+  });
+
+  it("o t4 também leva veredito rápido no fluxo", () => {
+    let f = fluxoInicial([{ id: "a" }]);
+    f = passo(f, { tipo: "veredito", veredito: "enviaria" }).fluxo;
+    const p = passo(f, { tipo: "vereditoToque", toque: "t4", veredito: "nao_enviaria" });
+    expect(p.gravar[0]?.avaliacao?.toques).toEqual({ t4: "nao_enviaria" });
   });
 
   it("a carta já avaliada abre com os toques no lugar", () => {

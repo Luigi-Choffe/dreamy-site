@@ -19,6 +19,11 @@ export const SIGNATURE = {
   email: "luigi.choffe@bedreamy.com.br",
   whatsappDisplay: "+55 11 94879-3233",
   whatsappUrl: "https://wa.me/5511948793233",
+  /**
+   * Linha de saída em todo e-mail (PRD-PROSPECT §16, item 6; LGPD, legítimo
+   * interesse): quem não quer mais receber sabe que basta responder. Sem travessão.
+   */
+  saida: "Se não fizer sentido para você, é só me avisar que eu não escrevo mais.",
   legal: "Dreamy · CNPJ 58.522.033/0001-81",
   /** Hospedado no próprio domínio do site (cache imutável) — versão para fundo claro. */
   logoUrl: "https://www.dreamy.app.br/brand/dreamy-logo-sm.png",
@@ -28,6 +33,7 @@ export const SIGNATURE = {
 export const SIGNATURE_TEXT = `${SIGNATURE.nome}
 ${SIGNATURE.cargo} · ${SIGNATURE.marca} · ${SIGNATURE.site}
 ${SIGNATURE.email} · WhatsApp ${SIGNATURE.whatsappDisplay}
+${SIGNATURE.saida}
 ${SIGNATURE.legal}`;
 
 /**
@@ -48,6 +54,7 @@ export function signatureHtml(): string {
 <span style="color:#5c6660">&nbsp;·&nbsp;</span>
 <a href="${s.whatsappUrl}" style="color:#0f7c47;text-decoration:none">WhatsApp ${s.whatsappDisplay}</a>
 </div>
+<div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#5c6660;margin-top:6px">${s.saida}</div>
 <div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#8a938d">${s.legal}</div>
 </td></tr>
 </table>`;

@@ -75,7 +75,7 @@ const OFERTA: OfertaCarta = {
 const DOSSIE = buildDossie(contato(), EMPRESA, [contato({ id: "c-rogerio", nome: "Rogério", sobrenome: "Pacheco" })]);
 
 const CORPO_T1 =
-  "Oi Marina,\n\nli que você centralizou o recebimento dos três armazéns. A conferência hoje roda em sistema ou ainda depende de planilha passando de mão em mão?\n\nPergunto porque é o tipo de processo que a gente costuma tirar do papel aqui na Dreamy.\n\nConsegue quinta às 10h para eu te mostrar como?\n\nAbraço";
+  "Oi Marina,\n\nli que você centralizou o recebimento dos três armazéns. A conferência hoje roda em sistema ou ainda depende de planilha passando de mão em mão?\n\nSou o Luigi, cofundador da Dreamy, e pergunto porque é o tipo de processo que a gente costuma tirar do papel.\n\nConsegue quinta às 10h para eu te mostrar como?\n\nAbraço";
 
 const CONTEUDO = {
   estrategia: "S1",
@@ -88,7 +88,7 @@ const CONTEUDO = {
       offsetDays: 4,
       assunto: "uma pergunta sobre a doca",
       corpo:
-        "Marina, ficou uma dúvida: quando a carga chega fora do horário, quem confere a nota? Me diz e eu ajusto a conversa.",
+        "Marina, ficou uma dúvida desde o último e-mail: quando a carga chega fora do horário, quem confere a nota e onde ela fica registrada? Me diz e eu ajusto a conversa para isso.",
     },
   ],
 };
@@ -161,18 +161,25 @@ describe("buildCartaPrompt", () => {
       "UM motivo real",
       "Uma ideia por e-mail",
       "pedido fácil de responder",
-      "no máximo 90 palavras",
+      "Até 4 toques, cada um com um papel",
+      "t4: despedida de duas linhas",
+      "quem escreve se apresenta em uma frase ANTES do caso",
+      "t1 de 30 a 100 (passar de 120 reprova)",
+      '"numa tela só"',
+      "dias úteis",
       "Texto puro",
       "Nunca use travessão",
       "Sem frases-carimbo",
       "Só afirme sobre a pessoa ou a empresa o que está nos fatos do dossiê",
-      "Prova, só a que o guia de voz autoriza",
-      "proibido cliente, métrica, número, case ou resultado",
+      ".outbound/casos/casos.md podem ser citados sem nomear o cliente",
+      '"estamos desenhando"',
+      "proibido cliente, métrica, número ou resultado",
       '"semGancho" verdadeiro',
       "Este formato vale sobre qualquer outro que o guia de voz descreva",
     ]) {
       expect(system).toContain(regra);
     }
+    expect(system).not.toMatch(/no máximo 90 palavras|80 palavras|única prova/);
     expect(system).toContain('"fatosUsados"');
     expect(user).toContain("<dossie>");
     expect(user).toContain('"id": "sobre"');
@@ -238,7 +245,18 @@ describe("carregarGuiaDeVoz", () => {
       "# Guia v2\n\nEscreve curto.\n",
       "utf8",
     );
-    expect(await carregarGuiaDeVoz(dir)).toEqual({ texto: "# Guia v2\n\nEscreve curto.", origem: "arquivo" });
+    expect(await carregarGuiaDeVoz(dir)).toEqual({
+      texto: "# Guia v2\n\nEscreve curto.",
+      origem: "arquivo",
+      arquivo: path.join("src", "content", "outbound", "GUIA-VOZ-V2.md"),
+    });
+    // O v3 (PRD-PROSPECT §16) passa na frente do v2 assim que existe.
+    writeFileSync(path.join(dir, "src", "content", "outbound", "GUIA-VOZ-V3.md"), "# Guia v3\n", "utf8");
+    expect(await carregarGuiaDeVoz(dir)).toEqual({
+      texto: "# Guia v3",
+      origem: "arquivo",
+      arquivo: "src/content/outbound/GUIA-VOZ-V3.md",
+    });
   });
 });
 
@@ -699,5 +717,34 @@ describe("escreverComUmaReescrita (PRD §6.4)", () => {
     expect(escrever).toHaveBeenCalledTimes(2);
     expect(r.revisao.aprovado).toBe(false);
     expect(r.reescrita).toBe(true);
+  });
+});
+
+describe("sequência de 4 toques (PRD-PROSPECT §16)", () => {
+  const t = (id: string, offsetDays: number) => ({ id, offsetDays, assunto: "a", corpo: `corpo do ${id}` });
+
+  it("aceita t1 a t4 em ordem com a cadência padrão, e a carta antiga de 3 toques continua válida", () => {
+    const quatro = parseCartaResposta(
+      JSON.stringify({ ...CONTEUDO, toques: [t("t1", 0), t("t2", 3), t("t3", 5), t("t4", 7)] }),
+    );
+    expect(quatro.toques.map((x) => [x.id, x.offsetDays])).toEqual([
+      ["t1", 0],
+      ["t2", 3],
+      ["t3", 5],
+      ["t4", 7],
+    ]);
+    const tres = parseCartaResposta(JSON.stringify({ ...CONTEUDO, toques: [t("t1", 0), t("t2", 4), t("t3", 7)] }));
+    expect(tres.toques).toHaveLength(3);
+  });
+
+  it("recusa 5 toques e t4 fora de ordem", () => {
+    expect(() =>
+      parseCartaResposta(
+        JSON.stringify({ ...CONTEUDO, toques: [t("t1", 0), t("t2", 3), t("t3", 5), t("t4", 7), t("t4", 7)] }),
+      ),
+    ).toThrow(/no máximo 4 toques/);
+    expect(() => parseCartaResposta(JSON.stringify({ ...CONTEUDO, toques: [t("t1", 0), t("t4", 3)] }))).toThrow(
+      /esperado "t2"/,
+    );
   });
 });

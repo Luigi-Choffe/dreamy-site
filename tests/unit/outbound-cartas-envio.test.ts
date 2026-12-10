@@ -32,6 +32,7 @@ import {
   type EntradaDoPlano,
 } from "../../src/lib/outbound/cartas-envio";
 import { MailChannelError, type MailChannel, type MailMessage } from "../../src/lib/outbound/mailbox";
+import { cadenciaPadrao } from "../../src/lib/outbound/regras-carta";
 import { openStore, type OutboundStore } from "../../src/lib/outbound/store";
 import { isPollable } from "../../src/lib/outbound/sync-core";
 import { cartaEnviavel } from "../../src/lib/outbound/types";
@@ -1230,5 +1231,112 @@ describe("trava extra OUTBOUND_CARTAS_ATIVO", () => {
       expect(envioDeCartasAtivo(desligado), String(desligado)).toBe(false);
     }
     for (const ligado of ["1", " SIM ", "true", "True"]) expect(envioDeCartasAtivo(ligado)).toBe(true);
+  });
+});
+
+/* ─── t4 (PRD-PROSPECT §16): 4 toques, cadência 0, +3, +5, +7 dias úteis ─── */
+
+describe("t4: despedida na mesma conversa", () => {
+  const comT4 = (id: string, contactId: string, over: Partial<Letter> = {}): Letter => {
+    const base = carta(id, contactId, { status: "enviada", ...over });
+    return {
+      ...base,
+      toques: [
+        { ...(base.toques[0] as Letter["toques"][number]) },
+        { ...(base.toques[1] as Letter["toques"][number]), offsetDays: cadenciaPadrao("t2") },
+        { ...(base.toques[2] as Letter["toques"][number]), offsetDays: cadenciaPadrao("t3") },
+        {
+          id: "t4",
+          offsetDays: cadenciaPadrao("t4"),
+          assunto: "assunto do quarto toque que não é usado",
+          corpo: `Quarta mensagem inventada da carta ${id}: faz sentido retomar no próximo trimestre?`,
+        },
+      ],
+    };
+  };
+  // t1 segunda 30/11, t2 quinta 03/12 (+3 úteis), t3 +5 úteis; o t4 vence 7 dias úteis depois do t3.
+  const T3_EM = somarDiasUteis("2026-12-03", cadenciaPadrao("t3"));
+  const VENCE = somarDiasUteis(T3_EM, cadenciaPadrao("t4"));
+  const enviosAteT3 = (letter: Letter, t3: Partial<SendRecord> = {}) => [
+    envio(letter, "t1", "2026-11-30T14:00:00Z"),
+    envio(letter, "t2", "2026-12-03T14:00:00Z"),
+    envio(letter, "t3", `${T3_EM}T14:00:00Z`, t3),
+  ];
+  const dezHoras = (dia: string) => new Date(`${dia}T13:00:00Z`);
+
+  it("a cadência padrão é dia 0, 3, 8 e 15 em dias úteis", () => {
+    expect([cadenciaPadrao("t1"), cadenciaPadrao("t2"), cadenciaPadrao("t3"), cadenciaPadrao("t4")]).toEqual([
+      0, 3, 5, 7,
+    ]);
+    expect(T3_EM).toBe("2026-12-10");
+    expect(VENCE).toBe("2026-12-21");
+  });
+
+  it("o t4 só vence 7 dias úteis depois do t3", () => {
+    const letter = comT4("L1", "c1");
+    const base = { letters: [letter], contacts: [contato("c1")], sends: enviosAteT3(letter) };
+    const antes = planejarEnvioDeCartas(entrada({ ...base, now: dezHoras("2026-12-18") }));
+    expect(antes.itens).toEqual([]);
+    expect(antes.aguardando).toEqual([{ letterId: "L1", contactId: "c1", toqueId: "t4", venceEm: VENCE }]);
+    const noDia = planejarEnvioDeCartas(entrada({ ...base, now: dezHoras(VENCE) }));
+    expect(noDia.itens.map((i) => `${i.letterId}/${i.toqueId}`)).toEqual(["L1/t4"]);
+  });
+
+  it("resposta, descadastro, supressão e bounce no t3 param o t4", () => {
+    const respondeu = comT4("L1", "c1");
+    const descadastrou = comT4("L2", "c2");
+    const suprimido = comT4("L3", "c3");
+    const bounce = comT4("L4", "c4");
+    const plano = planejarEnvioDeCartas(
+      entrada({
+        letters: [respondeu, descadastrou, suprimido, bounce],
+        contacts: [contato("c1"), contato("c2"), contato("c3"), contato("c4")],
+        sends: [
+          ...enviosAteT3(respondeu),
+          ...enviosAteT3(descadastrou),
+          ...enviosAteT3(suprimido),
+          ...enviosAteT3(bounce, { status: "bounced" }),
+        ],
+        inbox: [daCaixa("c1", "L1", "resposta"), daCaixa("c2", "L2", "descadastro")],
+        suppressions: [{ email: "c3@c3-exemplo.com.br", reason: "unsubscribe", createdAt: "2026-12-11T00:00:00Z" }],
+        now: dezHoras(VENCE),
+      }),
+    );
+    expect(plano.itens).toEqual([]);
+    const motivo = (id: string) => plano.pulados.find((p) => p.letterId === id)?.motivo ?? "";
+    expect(motivo("L1")).toMatch(/já respondeu/);
+    expect(motivo("L2")).toMatch(/já respondeu/);
+    expect(motivo("L3")).toMatch(/supressão/);
+    expect(motivo("L4")).toMatch(/bounce ou reclamação/);
+  });
+
+  it("colega da mesma empresa: o t4 respeita um contato por empresa por dia", () => {
+    const mesmoDominio = (id: string) => contato(id, { email: `${id}@aurora-exemplo.com.br` });
+    const a = comT4("L1", "c1");
+    const b = comT4("L2", "c2");
+    const plano = planejarEnvioDeCartas(
+      entrada({
+        letters: [a, b],
+        contacts: [mesmoDominio("c1"), mesmoDominio("c2")],
+        sends: [...enviosAteT3(a), ...enviosAteT3(b)],
+        now: dezHoras(VENCE),
+      }),
+    );
+    expect(plano.itens).toHaveLength(1);
+    expect(plano.pulados.some((p) => /empresa|colega/.test(p.motivo))).toBe(true);
+  });
+
+  it("o t4 sai como Re: do t1, com o t1, o t2 e o t3 em References", async () => {
+    const letter = comT4("L1", "c1");
+    const sends = enviosAteT3(letter);
+    const c = await cenario({ letters: [letter], contacts: [contato("c1")], sends, agora: dezHoras(VENCE) });
+    const resultado = await executarEnvioDeCartas(c.deps);
+    expect(resultado.enviados.map((e) => e.toqueId)).toEqual(["t4"]);
+    const msg = c.enviadas[0] as MailMessage;
+    expect(msg.subject).toBe("Re: conferência no recebimento l1");
+    expect(msg.inReplyTo).toBe(sends[0]?.messageId);
+    expect(msg.references).toEqual(sends.map((s) => s.messageId));
+    expect(msg.text).toContain("Quarta mensagem inventada da carta L1");
+    expect(msg.text).toContain("é só me avisar que eu não escrevo mais");
   });
 });

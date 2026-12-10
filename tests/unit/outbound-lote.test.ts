@@ -197,6 +197,12 @@ describe("lote-core: etapa de cada lead e próximo passo", () => {
     const texto = JSON.stringify(pacotes);
     expect(texto).not.toContain("@");
     expect(texto).not.toContain("https://");
+    const instrucoes = pacotes[0]?.instrucoes.join("\n") ?? "";
+    expect(instrucoes).toContain("src/content/outbound/GUIA-VOZ-V3.md");
+    expect(instrucoes).toContain("Papel do t4");
+    expect(instrucoes).toContain(".outbound/casos/casos.md");
+    expect(instrucoes).toContain("estamos desenhando");
+    expect(instrucoes).not.toMatch(/80 palavras|GUIA-VOZ-V2|única prova/);
     const preenchido = {
       ...pacotes[0],
       cartas: (pacotes[0]?.leads ?? []).map((l) => ({
@@ -222,11 +228,13 @@ describe("lote-core: etapa de cada lead e próximo passo", () => {
     const pacote = pacoteDeCritica(e1, base);
     expect(pacote.cartas).toHaveLength(5);
     expect(JSON.stringify(pacote)).not.toContain("@");
+    expect(Object.keys(pacote.rubrica)).toContain("corrido");
+    expect(pacote.instrucoes.join("\n")).toMatch(/"corrido"/);
     const notas = lerArquivoDeCritica({
       ...pacote,
       notas: pacote.cartas.map((c) => ({
         letterId: c.letterId,
-        rubrica: { gente: 8, especifico: 7, fato: 9, pedido: 8, apagaria: 7 },
+        rubrica: { gente: 8, especifico: 7, fato: 9, pedido: 8, apagaria: 7, corrido: 8 },
       })),
     });
     const { rows } = aplicarCriticas(base.letters, notas, new Date("2026-12-09T12:00:00Z"));

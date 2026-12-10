@@ -5,6 +5,7 @@
  * Tudo SIMULADO: nomes "Lead Carta NN", domínios `.example`, textos genéricos.
  * Determinístico (LCG com seed fixa). Só acrescenta ao que o demo.ts já gravou.
  */
+import { cadenciaPadrao } from "../../src/lib/outbound/regras-carta";
 import type { OutboundStore } from "../../src/lib/outbound/store";
 import type {
   CaixaEstado,
@@ -59,8 +60,24 @@ function diaUtil(agora: Date, dias: number, hora: number): string {
 function toques(i: number): Letter["toques"] {
   return [
     { id: "t1", offsetDays: 0, assunto: `pergunta rápida ${i}`, corpo: "Texto de demonstração do primeiro toque." },
-    { id: "t2", offsetDays: 4, assunto: `re: pergunta rápida ${i}`, corpo: "Texto de demonstração do segundo toque." },
-    { id: "t3", offsetDays: 5, assunto: `re: pergunta rápida ${i}`, corpo: "Texto de demonstração do terceiro toque." },
+    {
+      id: "t2",
+      offsetDays: cadenciaPadrao("t2"),
+      assunto: `re: pergunta rápida ${i}`,
+      corpo: "Texto de demonstração do segundo toque.",
+    },
+    {
+      id: "t3",
+      offsetDays: cadenciaPadrao("t3"),
+      assunto: `re: pergunta rápida ${i}`,
+      corpo: "Texto de demonstração do terceiro toque.",
+    },
+    {
+      id: "t4",
+      offsetDays: cadenciaPadrao("t4"),
+      assunto: `re: pergunta rápida ${i}`,
+      corpo: "Texto de demonstração do quarto toque.",
+    },
   ];
 }
 
@@ -145,10 +162,12 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
       letters.push(
         carta(id, lote, contato.id, "enviada", new Date(agora.getTime() - (diasAtras + 3) * DIA).toISOString(), n),
       );
+      // Dia 0, 3, 8 e 15 em dias úteis (REGRAS_V3.cadencia), aproximados em dias corridos.
       const passos: Array<[string, number]> = [
         ["t1", inicio],
         ["t2", inicio - 4],
-        ["t3", inicio - 9],
+        ["t3", inicio - 11],
+        ["t4", inicio - 21],
       ];
       for (const [toque, dias] of passos) {
         if (dias < 0) continue;

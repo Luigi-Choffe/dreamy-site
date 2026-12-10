@@ -27,6 +27,7 @@ import {
 } from "@/lib/outbound/calibragem";
 import {
   MOTIVOS_AVALIACAO,
+  TOQUES_SEGUINTES,
   type LetterStatus,
   type LetterToque,
   type LetterToqueSeguinte,
@@ -581,7 +582,7 @@ function Resumo({
         status: c.status,
         toques: [
           { id: "t1", offsetDays: 0, assunto: c.assunto, corpo: c.corpo },
-          ...c.demaisToques.filter((t): t is LetterToque => t.id === "t2" || t.id === "t3"),
+          ...c.demaisToques.filter((t): t is LetterToque => ehToqueSeguinte(t.id)),
         ],
         atributos: c.atributos,
         avaliacao: nota ? { ...nota, em: "", por: "" } : undefined,
@@ -695,7 +696,7 @@ function Resumo({
 // ─── O Calibrador ────────────────────────────────────────────────────────────
 
 function ehToqueSeguinte(id: string): id is LetterToqueSeguinte {
-  return id === "t2" || id === "t3";
+  return (TOQUES_SEGUINTES as readonly string[]).includes(id);
 }
 
 /**
@@ -737,7 +738,7 @@ function ToquesSeguintes({
         return (
           <article key={t.id} className="mt-4 border-t border-border pt-4">
             <p className={ROTULO}>
-              {t.id.toUpperCase()} · {t.offsetDays} {t.offsetDays === 1 ? "dia" : "dias"} depois do anterior
+              {t.id.toUpperCase()} · {t.offsetDays} {t.offsetDays === 1 ? "dia útil" : "dias úteis"} depois do anterior
             </p>
             <p className="mt-1 text-small font-semibold text-foreground">{t.assunto}</p>
             <p className="mt-1 max-w-[64ch] text-small whitespace-pre-wrap text-foreground">{t.corpo}</p>
@@ -1343,7 +1344,7 @@ export function Calibrador({
                 {atual.demaisToques.map((t) => (
                   <div key={t.id} className="mt-3 border-t border-border pt-3">
                     <p className={ROTULO}>
-                      {t.id.toUpperCase()} · {t.offsetDays} {t.offsetDays === 1 ? "dia" : "dias"} depois
+                      {t.id.toUpperCase()} · {t.offsetDays} {t.offsetDays === 1 ? "dia útil" : "dias úteis"} depois
                     </p>
                     <p className="mt-1 text-small font-semibold text-foreground">{t.assunto}</p>
                     <p className="mt-1 max-w-[64ch] text-small whitespace-pre-wrap text-foreground">{t.corpo}</p>

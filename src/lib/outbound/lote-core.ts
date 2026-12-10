@@ -2,6 +2,7 @@ import { dossieDoContato, empresaDoContato } from "./cartas-core";
 import { criticaEmDia, NOTA_MINIMA_CRITICA } from "./critica";
 import { dossieFraco, type Dossie } from "./dossie";
 import { dominioDoContato, pesquisaDoContato } from "./pesquisa";
+import { papeisDosToques, REGRA_DOS_CASOS, REGRAS_V3, resumoDaCadencia, resumoDosLimites } from "./regras-carta";
 import type { Company, Contact, Enrollment, ImportBatch, InboxItem, Letter, LoteMeta, Pesquisa, Reply } from "./types";
 import { RUBRICA_CRITICA } from "./types";
 
@@ -482,12 +483,16 @@ export function pacotesDeRedacao(estado: EstadoDoLote, input: EntradaDoLote): Pa
       model: "sessao",
       segmento,
       instrucoes: [
-        "Uma carta por lead, 3 toques (t1 dia 0, t2 e t3 em dias depois), seguindo src/content/outbound/GUIA-VOZ-V2.md.",
-        "Fato só do dossiê abaixo (é a única fonte); cite os ids em fatosUsados. Sem cliente, número ou case fora de docs/CONTENT-SOURCES.md.",
-        "t1 com até 80 palavras e pergunta de interesse; sem link de agenda no primeiro toque; sem travessão.",
+        `Uma carta por lead, até 4 toques, seguindo ${REGRAS_V3.guiaDeVoz} (regras provisórias até a calibragem final, PRD-PROSPECT §16).`,
+        ...papeisDosToques().map((p) => `Papel do ${p}.`),
+        resumoDaCadencia(),
+        `${resumoDosLimites()} Português corrido, com conectivo; nada telegráfico.`,
+        "No t1, quem escreve se apresenta em uma frase ANTES do caso; pergunta de interesse no fim; sem link de agenda no primeiro toque; sem travessão.",
+        `Sem linguagem de anúncio: ${REGRAS_V3.frasesDeAnuncio.map((f) => `"${f}"`).join(", ")}.`,
+        `Fato sobre o lead só do dossiê abaixo (é a única fonte); cite os ids em fatosUsados. ${REGRA_DOS_CASOS} Caso citado entra em fatosUsados como "caso: <rótulo curto>".`,
         "Colegas da mesma empresa: motivos e aberturas diferentes. Nenhuma frase igual a outra carta deste pacote.",
         'Em "reescrever": corrija os motivos do revisor e mantenha a MESMA estratégia (assim a carta nova substitui a anterior).',
-        'Formato de cada item em "cartas": { "contactId", "estrategia", "motivo", "fatosUsados": [ids], "toques": [{ "id": "t1", "offsetDays": 0, "assunto", "corpo" }, ...], "atributos": {...} }.',
+        'Formato de cada item em "cartas": { "contactId", "estrategia", "motivo", "fatosUsados": [ids], "toques": [{ "id": "t1", "offsetDays": 0, "assunto", "corpo" }, ... até o t4], "atributos": {...} }.',
         "Depois: pnpm outbound:cartas importar --file <pasta da fila> --dry-run e sem --dry-run.",
       ],
       leads,
@@ -540,8 +545,9 @@ export function pacoteDeCritica(estado: EstadoDoLote, input: EntradaDoLote): Pac
     instrucoes: [
       "Leia cada carta como a pessoa leria, sozinha, sem comparar com as outras. Nota ABSOLUTA de 0 a 10 em cada item da rubrica.",
       `A nota da carta é a média (o código calcula). Abaixo de ${NOTA_MINIMA_CRITICA}, reescreva os toques fracos em "reescrita"; a partir de ${NOTA_MINIMA_CRITICA}, não reescreva.`,
-      'Formato de cada item em "notas": { "letterId", "rubrica": { "gente", "especifico", "fato", "pedido", "apagaria" }, "apagaria": "o que a faria apagar", "comentario": "...", "reescrita": [{ "id": "t1", "assunto", "corpo" }] }.',
+      'Formato de cada item em "notas": { "letterId", "rubrica": { "gente", "especifico", "fato", "pedido", "apagaria", "corrido" }, "apagaria": "o que a faria apagar", "comentario": "...", "reescrita": [{ "id": "t1", "assunto", "corpo" }] }.',
       "Fato fora do dossiê derruba a nota de fato. Você não aprova nada: só dá nota.",
+      'Em "corrido": nota baixa para texto telegráfico, sem conectivo, ou t1 que conta o caso antes de dizer quem escreve.',
       `Depois: pnpm outbound:cartas criticar --lote ${estado.lote} --file <este arquivo> --dry-run e sem --dry-run.`,
     ],
     cartas,

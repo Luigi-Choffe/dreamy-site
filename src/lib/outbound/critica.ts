@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { RUBRICA_CRITICA, type ItemDaRubrica, type Letter, type LetterCritica } from "./types";
+import { REGRAS_V3 } from "./regras-carta";
+import { RUBRICA_CRITICA, type ItemDaRubrica, type Letter, type LetterCritica, type RubricaGravada } from "./types";
 
 /**
  * Leitor cético (PRD-PROSPECT §12 e §13.4): um crítico com rubrica de nota
@@ -26,10 +27,15 @@ export function criticaEmDia(letter: Pick<Letter, "toques" | "critica">): boolea
   return letter.critica !== undefined && letter.critica.textoHash === hashDoTexto(letter);
 }
 
-/** Média da rubrica, com uma casa. */
-export function notaDaRubrica(rubrica: Record<ItemDaRubrica, number>): number {
-  const soma = ITENS_DA_RUBRICA.reduce((s, item) => s + rubrica[item], 0);
-  return Math.round((soma / ITENS_DA_RUBRICA.length) * 10) / 10;
+/**
+ * Média da rubrica, com uma casa. Crítica gravada antes de um item novo
+ * (`corrido`, 2026-12-10) não o tem: a média fica sobre os itens presentes.
+ */
+export function notaDaRubrica(rubrica: RubricaGravada): number {
+  const notas = ITENS_DA_RUBRICA.map((item) => rubrica[item]).filter((n): n is number => typeof n === "number");
+  if (notas.length === 0) return 0;
+  const soma = notas.reduce((s, n) => s + n, 0);
+  return Math.round((soma / notas.length) * 10) / 10;
 }
 
 const TRAVESSAO = /[–—]/;
@@ -53,7 +59,7 @@ const rubricaSchema = z.object(
 const reescritaSchema = z
   .array(
     z.object({
-      id: z.enum(["t1", "t2", "t3"], { error: 'use "t1", "t2" ou "t3"' }),
+      id: z.enum(REGRAS_V3.toques, { error: 'use "t1", "t2", "t3" ou "t4"' }),
       assunto: textoLimpo,
       corpo: textoLimpo,
     }),

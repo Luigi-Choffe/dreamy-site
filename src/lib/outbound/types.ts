@@ -428,11 +428,12 @@ export interface WorkspaceSettings {
 
 /* ─── Carta única por lead (PRD-PROSPECT §6.2 a §6.5; aditivo: o motor de envio nunca lê esta coleção) ─── */
 
-export type LetterToqueId = "t1" | "t2" | "t3";
+/** Até 4 toques (PRD-PROSPECT §16, 2026-12-10). Cartas antigas com 3 continuam válidas. */
+export type LetterToqueId = "t1" | "t2" | "t3" | "t4";
 
 export interface LetterToque {
   id: LetterToqueId;
-  /** Dias após o toque anterior (t1 = 0). */
+  /** Dias ÚTEIS após o toque anterior (t1 = 0; padrão em regras-carta.ts). */
   offsetDays: number;
   assunto: string;
   /** Texto puro, sem assinatura (o motor anexa a oficial). */
@@ -550,7 +551,7 @@ export interface LetterEscolhaPar {
 
 /** Toques que levam veredito rápido no Calibrador (o t1 tem o veredito completo). */
 export type LetterToqueSeguinte = Exclude<LetterToqueId, "t1">;
-export const TOQUES_SEGUINTES: readonly LetterToqueSeguinte[] = ["t2", "t3"];
+export const TOQUES_SEGUINTES: readonly LetterToqueSeguinte[] = ["t2", "t3", "t4"];
 export type LetterVereditosDosToques = Partial<Record<LetterToqueSeguinte, LetterVeredito>>;
 
 /** Sequência escrita do zero para UM lead, a partir do dossiê redigido (dossie.ts). */
@@ -621,14 +622,23 @@ export const RUBRICA_CRITICA = {
   fato: "fato confere com o dossiê",
   pedido: "pedido fácil de responder",
   apagaria: "nada que a faria apagar (10 = nada)",
+  /** PRD-PROSPECT §16 (2026-12-10). */
+  corrido: "o texto se lê em português corrido, com conectivos, e fica claro quem escreve antes do caso?",
 } as const;
 
 export type ItemDaRubrica = keyof typeof RUBRICA_CRITICA;
 
+/** Itens que entraram depois (2026-12-10): crítica gravada antes deles não os tem. */
+export type ItemNovoDaRubrica = "corrido";
+
+/** Rubrica gravada: os itens novos podem faltar em crítica antiga. */
+export type RubricaGravada = Record<Exclude<ItemDaRubrica, ItemNovoDaRubrica>, number> &
+  Partial<Record<ItemNovoDaRubrica, number>>;
+
 export interface LetterCritica {
   /** Média da rubrica, calculada pelo código (0 a 10, uma casa). */
   nota: number;
-  rubrica: Record<ItemDaRubrica, number>;
+  rubrica: RubricaGravada;
   /** O que faria a pessoa apagar o e-mail, em uma frase (vazio se nada). */
   apagaria?: string;
   comentario?: string;

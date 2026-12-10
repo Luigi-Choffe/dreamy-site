@@ -1,5 +1,8 @@
 # Guia de voz v2: a carta única
 
+> **SUBSTITUÍDO em 2026-12-10 pelo `GUIA-VOZ-V3.md`** (quatro e-mails, apresentação antes do caso, todos os
+> casos citáveis). Fica só como histórico das rodadas 1 e 2.
+
 > Proposta saída do piloto de 2026-12-08 (`docs/PRD-PROSPECT.md` §6.3 e §6.4). Vale para cartas escritas uma a uma,
 > por lead. As campanhas no molde continuam regidas por `GUIA-COPY.md`. Este guia só entra em operação depois do
 > "aprovo" do Luigi (PRD-PROSPECT §6.5 e §10, pendência 3).

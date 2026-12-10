@@ -209,7 +209,7 @@ describe("humanidadeHeuristica", () => {
     expect(humanidadeHeuristica(carta())).toEqual({
       nota: 10,
       problemas: [],
-      avisos: ["t1: primeiro e-mail com 76 palavras (ideal até 70)"],
+      avisos: ["t1: não diz quem escreve antes do caso"],
     });
   });
 
@@ -238,14 +238,14 @@ describe("humanidadeHeuristica", () => {
     ).toBe(10);
   });
 
-  it("mais de uma exclamação, corpo acima de 110 palavras e falta de pergunta ou pedido descontam", () => {
+  it("mais de uma exclamação, corpo acima do teto do toque e falta de pergunta ou pedido descontam", () => {
     const exclamado = CORPO_MARINA.replace("Oi Marina,", "Oi Marina!").replace("Abraço", "Abraço!");
     expect(humanidadeHeuristica(carta({ toques: [toque(exclamado)] })).nota).toBe(8);
 
     const longo = `${CORPO_MARINA}\n\n${"Mais um detalhe da operação que eu queria comentar com você. ".repeat(8)}`;
     const rLongo = humanidadeHeuristica(carta({ toques: [toque(longo, { id: "t2", offsetDays: 3 })] }));
     expect(rLongo.nota).toBe(8);
-    expect(rLongo.problemas[0]).toMatch(/palavras \(máx\. 110\)/);
+    expect(rLongo.problemas[0]).toMatch(/palavras \(máx\. 60 no t2\)/);
 
     const semPedido =
       "Oi Marina,\n\nli que você centralizou o recebimento dos três armazéns. A gente constrói sistema em volta da operação.\n\nAbraço";
@@ -262,7 +262,7 @@ describe("humanidadeHeuristica", () => {
 /** Lições da rodada 1 de calibragem (GUIA-VOZ-V2.md). Textos inventados. */
 describe("humanidadeHeuristica: lições da rodada 1", () => {
   const CURTA =
-    "Fala Marina, tudo bem?\n\nVi no seu LinkedIn que você centralizou o recebimento dos três armazéns. Aí pensei que dá para o cliente acompanhar a carga sozinho.\n\nPodemos falar uns 30 minutos sobre isso?";
+    "Fala Marina, tudo bem?\n\nSou o Luigi, da Dreamy. Vi no seu LinkedIn que você centralizou o recebimento dos três armazéns. Aí pensei que dá para o cliente acompanhar a carga sozinho.\n\nPodemos falar uns 30 minutos sobre isso?";
   const com = (trecho: string, over: Partial<LetterToque> = {}) =>
     humanidadeHeuristica(carta({ toques: [toque(CURTA.replace("Aí pensei", `${trecho} Aí pensei`), over)] }), dossie());
   const reprova = (r: ReturnType<typeof humanidadeHeuristica>, motivo: RegExp) => {
@@ -376,19 +376,24 @@ describe("humanidadeHeuristica: lições da rodada 1", () => {
     }
   });
 
-  it("t1 acima de 70 palavras avisa; acima de 90, reprova", () => {
+  it("t1 acima de 100 palavras avisa; acima de 120, reprova (REGRAS_V3, provisório)", () => {
     const extra = (n: number) => " palavra".repeat(n);
     const base = contar(CURTA);
-    const r71 = humanidadeHeuristica(carta({ toques: [toque(`${CURTA}${extra(71 - base)}`)] }));
-    expect(r71.problemas).toEqual([]);
-    expect(r71.avisos).toEqual(["t1: primeiro e-mail com 71 palavras (ideal até 70)"]);
-    const r91 = humanidadeHeuristica(carta({ toques: [toque(`${CURTA}${extra(91 - base)}`)] }));
-    reprova(r91, /primeiro e-mail com 91 palavras \(máx\. 90\)/);
-    // o limite de 90 é só do t1: no t2 vale o de 110
-    const t2 = humanidadeHeuristica(
-      carta({ toques: [toque(CURTA), toque(`${CURTA}${extra(95 - base)}`, { id: "t2", offsetDays: 3 })] }),
-    );
-    expect(t2.problemas).toEqual([]);
+    const r100 = humanidadeHeuristica(carta({ toques: [toque(`${CURTA}${extra(100 - base)}`)] }));
+    expect(r100.avisos).toEqual([]);
+    const r101 = humanidadeHeuristica(carta({ toques: [toque(`${CURTA}${extra(101 - base)}`)] }));
+    expect(r101.problemas).toEqual([]);
+    expect(r101.avisos).toEqual(["t1: primeiro e-mail com 101 palavras (ideal até 100)"]);
+    const r121 = humanidadeHeuristica(carta({ toques: [toque(`${CURTA}${extra(121 - base)}`)] }));
+    reprova(r121, /primeiro e-mail com 121 palavras \(máx\. 120\)/);
+    // cada toque tem o seu teto: no t2, 60
+    const t2 = (n: number) =>
+      humanidadeHeuristica(
+        carta({ toques: [toque(CURTA), toque(`${CURTA}${extra(n - base)}`, { id: "t2", offsetDays: 3 })] }),
+      );
+    expect(t2(60).problemas).toEqual([]);
+    expect(t2(61).problemas).toEqual(["t2: corpo com 61 palavras (máx. 60 no t2)"]);
+    expect(t2(61).nota).toBe(8);
   });
 
   it("revisar leva os avisos para notas.lint e não reprova por eles", () => {
@@ -414,11 +419,11 @@ describe("revisar", () => {
       fato: 10,
       humanidade: 10,
       semelhanca: 10,
-      lint: ["t1 aviso humanidade: primeiro e-mail com 76 palavras (ideal até 70)", ALERTA_SEM_GANCHO],
+      lint: ["t1 aviso humanidade: não diz quem escreve antes do caso", ALERTA_SEM_GANCHO],
     });
-    expect(r.avisos).toEqual(["t1: primeiro e-mail com 76 palavras (ideal até 70)"]);
+    expect(r.avisos).toEqual(["t1: não diz quem escreve antes do caso"]);
     expect(r.alertas).toEqual([ALERTA_SEM_GANCHO]);
-    // Aprovada, mas a nota separa: 0,5 pelo aviso de tamanho e 1,5 por não ter gancho com fonte.
+    // Aprovada, mas a nota separa: 0,5 pelo aviso de apresentação e 1,5 por não ter gancho com fonte.
     expect(r.notaFinal).toBe(8);
   });
 
@@ -502,6 +507,14 @@ describe("referências em fatosUsados", () => {
     expect(checarFatos(carta({ fatosUsados: ["sobre", "case da padaria"] }), dossie()).problemas).toEqual([
       'fato "case da padaria" não existe no dossiê',
     ]);
+  });
+
+  it('todo caso da casa vale desde 2026-12-09, registrado como "caso: <rótulo>" (PRD-PROSPECT §16)', () => {
+    expect(checarFatos(carta({ fatosUsados: ["sobre", "caso: calculadora de frete"] }), dossie()).ok).toBe(true);
+    expect(checarFatos(carta({ fatosUsados: ["caso: calculadora de frete"] }), dossie()).problemas).toEqual([
+      "a carta não cita nenhum fato do dossiê",
+    ]);
+    expect(checarFatos(carta({ fatosUsados: ["sobre", "caso:"] }), dossie()).ok).toBe(false);
   });
 
   it("o local do case aprovado (São Paulo) não é acusado como nome fora do dossiê", () => {
@@ -648,5 +661,88 @@ describe("exemplos do guia de voz v2 (fictícios)", () => {
     expect(r.motivos).toEqual([]);
     expect(r.aprovado).toBe(true);
     expect(r.notas.lint.filter((l) => l.includes(" erro "))).toEqual([]);
+  });
+});
+
+/** Regras v3 (PRD-PROSPECT §16, 2026-12-10), provisórias até a calibragem final. Textos inventados. */
+describe("revisor v3: apresentação, anúncio e o t4", () => {
+  const APRESENTA =
+    "Oi Marina, tudo bem?\n\nLi que você centralizou o recebimento dos três armazéns. Quando a operação cresce assim, a conferência costuma virar o gargalo. Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo. Fiz para um operador de galpão um sistema em que a conferência nasce na doca.\n\nFaz sentido conversar sobre isso?";
+
+  it("t1 que se apresenta antes do caso passa sem aviso de apresentação", () => {
+    const r = humanidadeHeuristica(carta({ toques: [toque(APRESENTA)] }), dossie());
+    expect(r.problemas).toEqual([]);
+    expect(r.avisos).toEqual([]);
+  });
+
+  it("apresentação depois do caso avisa, sem reprovar", () => {
+    const depois = APRESENTA.replace(
+      "Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo. Fiz para um operador de galpão um sistema em que a conferência nasce na doca.",
+      "Fiz para um operador de galpão um sistema em que a conferência nasce na doca. Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo.",
+    );
+    const r = humanidadeHeuristica(carta({ toques: [toque(depois)] }), dossie());
+    expect(r.problemas).toEqual([]);
+    expect(r.avisos).toEqual(["t1: apresentação depois do caso"]);
+  });
+
+  it("t1 sem dizer quem escreve avisa; os outros toques não são cobrados", () => {
+    const sem = APRESENTA.replace("Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo. ", "");
+    const r = humanidadeHeuristica(
+      carta({
+        toques: [
+          toque(sem),
+          toque(
+            "Marina, um detalhe que ficou de fora do primeiro e-mail: no galpão, a conferência passou a sair na própria doca, sem papel indo e voltando entre as equipes. Como isso funciona aí hoje?",
+            { id: "t2", offsetDays: 3 },
+          ),
+        ],
+      }),
+      dossie(),
+    );
+    expect(r.avisos).toEqual(["t1: não diz quem escreve antes do caso"]);
+  });
+
+  it.each([
+    ["Dá para ver tudo numa tela só.", "numa tela só"],
+    ["Me veio uma ideia lendo isso.", "Me veio uma ideia"],
+    ["Só passando para retomar o assunto.", "Só passando"],
+    ["Vira receita nova para a marca.", "receita nova para a marca"],
+  ])('linguagem de anúncio desconta e cita o achado: "%s"', (frase, achado) => {
+    const corpo = APRESENTA.replace("Faz sentido", `${frase} Faz sentido`);
+    const r = humanidadeHeuristica(carta({ toques: [toque(corpo)] }), dossie());
+    expect(r.nota).toBe(8);
+    expect(r.problemas).toHaveLength(1);
+    expect(r.problemas[0]).toMatch(/linguagem de anúncio ou de IA/);
+    expect(r.problemas[0]).toContain(achado);
+  });
+
+  it("duas frases de anúncio reprovam", () => {
+    const corpo = APRESENTA.replace("Faz sentido", "Tive uma ideia: tudo numa tela só. Faz sentido");
+    expect(humanidadeHeuristica(carta({ toques: [toque(corpo)] }), dossie()).nota).toBeLessThan(8);
+  });
+
+  it("t4: despedida curta com pergunta passa; sem pergunta avisa; acima de 45 palavras desconta; abaixo de 12 avisa", () => {
+    const t4 = (corpo: string) =>
+      humanidadeHeuristica(
+        carta({ toques: [toque(APRESENTA), toque(corpo, { id: "t4", offsetDays: 7, assunto: "Re: x" })] }),
+        dossie(),
+      );
+    const ok = t4(
+      "Marina, o fim de ano costuma ser corrido e não quero insistir. Faz sentido retomar no próximo trimestre?",
+    );
+    expect(ok.problemas).toEqual([]);
+    expect(ok.avisos).toEqual([]);
+
+    const semPergunta = t4("Marina, fico por aqui. Se um dia fizer sentido retomar, me avisa que eu volto ao assunto.");
+    expect(semPergunta.problemas).toEqual([]);
+    expect(semPergunta.avisos).toEqual([
+      't4: despedida sem pergunta (ex.: "faz sentido retomar no próximo trimestre?")',
+    ]);
+
+    const longo = t4(`Marina, ${"mais uma frase longa sobre a operação ".repeat(8)}faz sentido retomar?`);
+    expect(longo.problemas[0]).toMatch(/t4: corpo com \d+ palavras \(máx\. 45 no t4\)/);
+
+    const curto = t4("Retomamos em março?");
+    expect(curto.avisos).toEqual(["t4: corpo com 3 palavras (mínimo 12 no t4): curto demais para soar corrido"]);
   });
 });
