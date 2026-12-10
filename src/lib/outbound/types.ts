@@ -494,8 +494,8 @@ export const MOTIVOS_AVALIACAO = {
 export type LetterVeredito = keyof typeof MOTIVOS_AVALIACAO;
 
 /**
- * Quem avalia no Calibrador: nome curto, só letras minúsculas ("luigi", "alice").
- * Vem da URL (`?avaliador=alice`); sem ele, vale o Luigi.
+ * Quem avalia no Calibrador: nome curto, só letras minúsculas ("luigi", "alicia").
+ * Vem da URL (`?avaliador=alicia`); sem ele, vale o Luigi.
  */
 export const AVALIADOR_PADRAO = "luigi";
 export const AVALIADOR_RE = /^[a-z]{2,20}$/;
@@ -514,6 +514,35 @@ export interface LetterAvaliacao {
    * sendo só do t1. Ausente = os toques seguintes não foram avaliados.
    */
   toques?: LetterVereditosDosToques;
+  em: string;
+  /** E-mail da sessão do console. */
+  por: string;
+}
+
+/**
+ * Calibragem por pares (docs/CALIBRAGEM-PARES.md): duas cartas do MESMO lead lado a
+ * lado, e o avaliador escolhe uma, ou nenhuma. A escolha é gravada nas DUAS cartas
+ * do par, cada uma com o próprio resultado. Não muda o `status`: gosto não é envio.
+ */
+export type LetterResultadoPar = "venceu" | "perdeu" | "nenhuma";
+export type LetterMarcaFrase = "ruim" | "boa";
+
+export interface LetterFraseMarcada {
+  /** A frase como está no t1 (assunto ou corpo), sem espaços nas pontas. */
+  frase: string;
+  marca: LetterMarcaFrase;
+}
+
+export interface LetterEscolhaPar {
+  resultado: LetterResultadoPar;
+  /** Id da outra carta do par. */
+  contra: string;
+  /** Lado em que esta carta apareceu na tela: serve para medir viés de posição. */
+  lado: "A" | "B";
+  /** Frases DESTA carta que o avaliador marcou. */
+  frases?: LetterFraseMarcada[];
+  /** Comentário livre sobre o par (o mesmo texto nas duas cartas). */
+  comentario?: string;
   em: string;
   /** E-mail da sessão do console. */
   por: string;
@@ -549,6 +578,16 @@ export interface Letter {
   createdAt: string;
   /** Escolhas de redação, só com chaves e valores de LETTER_ATRIBUTOS. */
   atributos?: Record<string, string>;
+  /**
+   * Calibragem por pares: id do par dentro do lote (ex.: "p01"). Duas cartas do
+   * mesmo lote, do mesmo contato e com o mesmo `par` formam o par. Ausente nas
+   * cartas de sempre (uma por lead, ou uma por lead e estratégia).
+   */
+  par?: string;
+  /** Rótulo de quem escreveu para a versão dentro do par ("curta", "com-prova"). Nunca aparece na tela. */
+  variante?: string;
+  /** A escolha de cada avaliador no par (chave = nome, ver AVALIADOR_RE). */
+  escolhasPar?: Record<string, LetterEscolhaPar>;
   /**
    * Carta de calibragem, escrita para um lead que JÁ recebeu campanha, só para o
    * Luigi dar nota. NUNCA pode ser enviada: todo caminho de envio precisa passar
@@ -721,8 +760,14 @@ export interface PesquisaFato {
   texto: string;
   /** Página onde o fato está (http/https). Fica no banco para conferência; não vai para o dossiê. */
   url: string;
-  /** Data da notícia (YYYY-MM-DD ou YYYY-MM). Obrigatória em "noticia". */
+  /** Data do fato (YYYY-MM-DD ou YYYY-MM), de qualquer fonte: notícia, post da página, newsletter do site. Obrigatória em "noticia". */
   data?: string;
+  /**
+   * O gancho principal da empresa: o fato que a carta deve usar. No máximo um por
+   * empresa. Sem nenhum marcado vale o primeiro fato (convenção dos dados gravados
+   * antes deste campo; ver `ganchoDaPesquisa`).
+   */
+  gancho?: true;
   /** Quando o fato foi coletado (ISO). */
   coletadoEm: string;
 }

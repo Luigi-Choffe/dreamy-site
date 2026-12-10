@@ -1,13 +1,16 @@
 /**
- * Acesso ao console pela rede local (PRD-PROSPECT §12, rodada 3 de calibragem).
+ * Acesso ao console pela rede local.
  *
  * O `next dev` escuta em todas as interfaces: sem esta trava, qualquer aparelho na
  * mesma Wi-Fi abre o console inteiro pelo IP do Mac (e, com OUTBOUND_AUTH_DISABLED,
  * sem login). A regra: fora de produção, quem chega por um endereço que não é o
- * próprio Mac só abre o Calibrador. O resto do console responde 403 no `proxy.ts`
- * e, como segunda barreira, `requireSession()` recusa página e Server Action que
- * não declararam `{ rede: true }` (uma Server Action de outra tela postada no
- * caminho do Calibrador para aqui).
+ * próprio Mac não abre nada do console: 403 no `proxy.ts` e, como segunda
+ * barreira, `requireSession()` recusa página e Server Action que não declararam
+ * `{ rede: true }`.
+ *
+ * Decisão de 2026-12-09: a Alicia avalia no próprio Mac do Luigi, então a exceção
+ * do Calibrador foi fechada (`CAMINHOS_ABERTOS_NA_REDE` vazio). Para reabrir um
+ * caminho, ele entra na lista E a tela declara `{ rede: true }`.
  *
  * Limite honesto: a origem é lida dos cabeçalhos `host` e `x-forwarded-for`, que
  * um cliente pode forjar. É trava contra acesso por engano de quem está na rede,
@@ -17,11 +20,11 @@
  * Módulo PURO: sem APIs de request, roda no proxy, no servidor e nos testes.
  */
 
-/** Caminhos que abrem pela rede local. As Server Actions do Calibrador são POST neste mesmo caminho. */
-export const CAMINHOS_ABERTOS_NA_REDE: readonly string[] = ["/interno/outbound/calibrar"];
+/** Caminhos que abrem pela rede local. Vazio: todo o console só no próprio Mac. */
+export const CAMINHOS_ABERTOS_NA_REDE: readonly string[] = [];
 
 export const MENSAGEM_SO_NO_MAC =
-  "Esta página do console só abre no próprio Mac (localhost). Pela rede local, só o Calibrador fica disponível.";
+  "Esta página do console só abre no próprio Mac (localhost). Pela rede local nada do console fica disponível.";
 
 interface CabecalhosLegiveis {
   get(nome: string): string | null;

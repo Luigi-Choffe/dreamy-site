@@ -17,6 +17,7 @@ import {
 import { classeValida, ROTULO_DA_CLASSE } from "@/lib/outbound/resposta-core";
 import { openStore, runExclusive } from "@/lib/outbound/store";
 import { demoDir } from "../data";
+import { invalidarCentral } from "./dados";
 import type { EstadoForm } from "../stateful-actions";
 
 /**
@@ -106,6 +107,8 @@ export async function responderAoLeadAction(_prev: EstadoForm | null, formData: 
     } else {
       throw new Error(`Ação desconhecida: ${op}. Recarregue a página.`);
     }
+    // A Central lê do cache em memória: depois de gravar, a próxima leitura vai ao banco.
+    invalidarCentral();
     revalidatePath("/interno/outbound", "layout");
     logger.info("outbound.console.respostas", { op, inboxId, isDemo });
     return { ok, ts: Date.now() };

@@ -850,25 +850,25 @@ describe("gravarAvaliacoesAction (store de arquivo temporário)", () => {
     expect(final[1]?.avaliacao?.veredito).toBe("nao_enviaria");
   });
 
-  it("com avaliador=alice grava só a nota dela e não toca na do Luigi", async () => {
+  it("com avaliador=alicia grava só a nota dela e não toca na do Luigi", async () => {
     const { gravarAvaliacoesAction } = await import("../../src/app/interno/outbound/calibrar/actions");
     const store = openStore(DIR_DA_ACTION);
     // Carta antiga: só o campo `avaliacao` (do Luigi), sem `avaliacoes`.
     await store.saveLetters([carta("a", { avaliacao: nota("nao_enviaria", ["generico"]) })]);
     const fd = dados([{ letterId: "a", avaliacao: { veredito: "enviaria", motivos: ["parece-eu"] } }]);
-    fd.set("avaliador", "alice");
+    fd.set("avaliador", "alicia");
     expect(await gravarAvaliacoesAction(fd)).toMatchObject({ ok: true, gravadas: 1 });
     const [a] = (await store.letters()) as [Letter];
     expect(a.avaliacao?.veredito).toBe("nao_enviaria");
     expect(a.avaliacoes?.luigi?.veredito).toBe("nao_enviaria");
-    expect(a.avaliacoes?.alice).toMatchObject({ veredito: "enviaria", motivos: ["parece-eu"] });
+    expect(a.avaliacoes?.alicia).toMatchObject({ veredito: "enviaria", motivos: ["parece-eu"] });
 
     const invalido = dados([{ letterId: "a", avaliacao: null }]);
-    invalido.set("avaliador", "Alice Silva");
+    invalido.set("avaliador", "Alicia Silva");
     const r = await gravarAvaliacoesAction(invalido);
     expect(r).toMatchObject({ ok: false, retentavel: false });
     expect(r.error).toContain("letras minúsculas");
-    expect((await store.letters())[0]?.avaliacoes?.alice?.veredito).toBe("enviaria");
+    expect((await store.letters())[0]?.avaliacoes?.alicia?.veredito).toBe("enviaria");
   });
 
   it("pedido errado volta com erro claro, sem repetir, e não grava nada", async () => {

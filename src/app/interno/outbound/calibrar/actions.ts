@@ -8,6 +8,7 @@ import {
   validarOperacoes,
   type OperacaoDeAvaliacao,
 } from "@/lib/outbound/calibragem";
+import { aplicarEscolhasDePar, validarOperacoesDePar, type OperacaoDePar } from "@/lib/outbound/calibragem-pares";
 import { openStore, runExclusive } from "@/lib/outbound/store";
 import { demoDir } from "../data";
 
@@ -61,8 +62,8 @@ function isNextControlFlow(err: unknown): boolean {
  * gravação anterior ainda está indo e manda todas de uma vez.
  */
 export async function gravarAvaliacoesAction(formData: FormData): Promise<ResultadoDaGravacao> {
-  // Aberta pela rede local junto com a tela (rede-local.ts): grava só avaliação, nunca envia.
-  const session = await requireSession({ rede: true });
+  // Só no próprio Mac (rede-local.ts): grava só avaliação, nunca envia.
+  const session = await requireSession();
   const vazio = { gravadas: 0, desfeitas: 0, naoEncontradas: [] };
   let operacoes: OperacaoDeAvaliacao[];
   let avaliador: string;
@@ -117,6 +118,93 @@ export async function gravarAvaliacoesAction(formData: FormData): Promise<Result
   } catch (err) {
     if (isNextControlFlow(err)) throw err;
     logger.warn("outbound.calibrar.falhou", { error: err instanceof Error ? err.message : String(err) });
+    return {
+      ok: false,
+      retentavel: true,
+      error: err instanceof Error ? err.message : "Não deu para gravar agora. Tente de novo.",
+      ...vazio,
+    };
+  }
+}
+
+export interface ResultadoDosPares {
+  ok: boolean;
+  /** Mensagem acionável em pt-BR quando `ok` é false. */
+  error?: string;
+  /** Com `ok` false: vale tentar de novo com os mesmos dados? */
+  retentavel?: boolean;
+  gravados: number;
+  desfeitos: number;
+  /** Pares com carta que não existe mais (lote reimportado com a tela aberta). */
+  naoEncontrados: string[];
+  /** Pares que o store não reconhece como par (as duas cartas não combinam). */
+  recusados: number;
+}
+
+/**
+ * Grava (ou desfaz) a escolha de uma leva de pares (calibragem por pares,
+ * docs/CALIBRAGEM-PARES.md). `operacoes` é um JSON `[{ a, b, escolha | null }]`.
+ * Mesmo contrato de `gravarAvaliacoesAction`: sessão antes do lock, mutação
+ * curta, sem revalidar, erro no retorno. Só toca `escolhasPar[avaliador]`.
+ */
+export async function gravarParesAction(formData: FormData): Promise<ResultadoDosPares> {
+  const session = await requireSession();
+  const vazio = { gravados: 0, desfeitos: 0, naoEncontrados: [], recusados: 0 };
+  let operacoes: OperacaoDePar[];
+  let avaliador: string;
+  try {
+    const bruto = formData.get("avaliador");
+    avaliador = validarAvaliador(typeof bruto === "string" ? bruto : undefined);
+    let json: unknown;
+    try {
+      json = JSON.parse(requiredString(formData, "operacoes"));
+    } catch (err) {
+      if (err instanceof SyntaxError) throw new Error("As escolhas chegaram fora do formato. Recarregue a página.");
+      throw err;
+    }
+    operacoes = validarOperacoesDePar(json);
+  } catch (err) {
+    return {
+      ok: false,
+      retentavel: false,
+      error: err instanceof Error ? err.message : "As escolhas chegaram fora do formato. Recarregue a página.",
+      ...vazio,
+    };
+  }
+  try {
+    const isDemo = formData.get("demo") === "1";
+    const dir = isDemo ? demoDir() : undefined;
+    const resultado = await runExclusive(
+      "calibrar",
+      async () => {
+        const store = dir ? openStore(dir) : openStore();
+        const aplicadas = aplicarEscolhasDePar(await store.letters(), operacoes, {
+          por: session.email,
+          em: new Date().toISOString(),
+          avaliador,
+        });
+        if (aplicadas.gravados.length + aplicadas.desfeitos.length > 0) await store.saveLetters(aplicadas.rows);
+        return aplicadas;
+      },
+      dir,
+    );
+    logger.info("outbound.calibrar.pares", {
+      isDemo,
+      gravados: resultado.gravados.length,
+      desfeitos: resultado.desfeitos.length,
+      naoEncontrados: resultado.naoEncontrados.length,
+      recusados: resultado.recusados.length,
+    });
+    return {
+      ok: true,
+      gravados: resultado.gravados.length,
+      desfeitos: resultado.desfeitos.length,
+      naoEncontrados: resultado.naoEncontrados,
+      recusados: resultado.recusados.length,
+    };
+  } catch (err) {
+    if (isNextControlFlow(err)) throw err;
+    logger.warn("outbound.calibrar.pares_falhou", { error: err instanceof Error ? err.message : String(err) });
     return {
       ok: false,
       retentavel: true,

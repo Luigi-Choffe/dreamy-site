@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Dossie } from "../../src/lib/outbound/dossie";
 import {
   aberturaDe,
+  ALERTA_SEM_GANCHO,
   aberturaRepetida,
   aplicarRevisao,
   checarFatos,
@@ -413,10 +414,12 @@ describe("revisar", () => {
       fato: 10,
       humanidade: 10,
       semelhanca: 10,
-      lint: ["t1 aviso humanidade: primeiro e-mail com 76 palavras (ideal até 70)"],
+      lint: ["t1 aviso humanidade: primeiro e-mail com 76 palavras (ideal até 70)", ALERTA_SEM_GANCHO],
     });
     expect(r.avisos).toEqual(["t1: primeiro e-mail com 76 palavras (ideal até 70)"]);
-    expect(r.notaFinal).toBe(10);
+    expect(r.alertas).toEqual([ALERTA_SEM_GANCHO]);
+    // Aprovada, mas a nota separa: 0,5 pelo aviso de tamanho e 1,5 por não ter gancho com fonte.
+    expect(r.notaFinal).toBe(8);
   });
 
   it("caso real: a mesma abertura para dois colegas da mesma empresa reprova as DUAS por semelhança", () => {
@@ -482,7 +485,7 @@ describe("revisar", () => {
     expect(aplicarRevisao(carta({ status: "enviada" }), reprovacao).status).toBe("enviada");
     const volta = aplicarRevisao(carta({ status: "reprovada" }), revisar(carta(), dossie(), []));
     expect(volta.status).toBe("draft");
-    expect(volta.notaFinal).toBe(10);
+    expect(volta.notaFinal).toBe(8);
   });
 });
 

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { caminhoAbertoNaRede, ehAcessoPelaRede, ehLoopback } from "@/lib/outbound/rede-local";
+import { CAMINHOS_ABERTOS_NA_REDE, caminhoAbertoNaRede, ehAcessoPelaRede, ehLoopback } from "@/lib/outbound/rede-local";
 import { proxy } from "@/proxy";
 
 /** Endereços de rede privada de exemplo: nenhum aparelho real. */
@@ -41,13 +41,13 @@ describe("rede-local: de onde veio a request", () => {
     expect(ehAcessoPelaRede(headers({ host: "www.dreamy.app.br" }), true)).toBe(false);
   });
 
-  it("só o Calibrador abre pela rede", () => {
-    expect(caminhoAbertoNaRede("/interno/outbound/calibrar")).toBe(true);
-    expect(caminhoAbertoNaRede("/interno/outbound/calibrar/")).toBe(true);
+  it("nenhum caminho do console abre pela rede (decisão de 2026-12-09: a Alicia avalia no Mac do Luigi)", () => {
+    expect(CAMINHOS_ABERTOS_NA_REDE).toEqual([]);
     for (const p of [
+      "/interno/outbound/calibrar",
+      "/interno/outbound/calibrar/",
       "/interno/outbound",
       "/interno/outbound/central",
-      "/interno/outbound/calibrarx",
       "/interno/login",
       "/api/outbound/auth/callback",
     ]) {
@@ -56,7 +56,7 @@ describe("rede-local: de onde veio a request", () => {
   });
 });
 
-describe("proxy: pela rede local só o Calibrador", () => {
+describe("proxy: pela rede local nada do console abre", () => {
   beforeEach(() => {
     vi.stubEnv("NODE_ENV", "development");
     // O caso real da rodada 3: login local desligado no Mac do Luigi.
@@ -68,13 +68,9 @@ describe("proxy: pela rede local só o Calibrador", () => {
     return proxy(new NextRequest(`http://${IP_DA_REDE}:3000${path}`, { method }));
   }
 
-  it("Calibrador e as Server Actions dele (POST no mesmo caminho) passam", () => {
-    expect(pelaRede("/interno/outbound/calibrar?avaliador=alice").headers.get("x-middleware-next")).toBe("1");
-    expect(pelaRede("/interno/outbound/calibrar", "POST").headers.get("x-middleware-next")).toBe("1");
-  });
-
-  it("o resto do console, o login e a API respondem 403 com o motivo", async () => {
+  it("o console inteiro, o Calibrador, o login e a API respondem 403 com o motivo", async () => {
     for (const path of [
+      "/interno/outbound/calibrar?avaliador=alicia",
       "/interno/outbound",
       "/interno/outbound/central",
       "/interno/outbound/contatos?demo=1",
@@ -86,6 +82,8 @@ describe("proxy: pela rede local só o Calibrador", () => {
     }
     const post = pelaRede("/interno/outbound/central", "POST");
     expect(post.status).toBe(403);
+    // A Server Action do Calibrador é POST no caminho dele: também fechada.
+    expect(pelaRede("/interno/outbound/calibrar", "POST").status).toBe(403);
     const api = pelaRede("/api/outbound/auth/callback?token=x");
     expect(api.status).toBe(403);
     expect(await api.json()).toMatchObject({ ok: false, code: "somente-localhost" });

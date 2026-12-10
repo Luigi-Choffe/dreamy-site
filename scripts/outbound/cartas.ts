@@ -10,24 +10,43 @@
  *   gerar --lote <nome> [--segmento <s>] [--limite n] [--oferta <ancora>] --dry-run|--confirm
  *       escreve cartas com o Claude Fable 5.2 para contatos ativos nunca inscritos;
  *       --dry-run só lista quem entraria e quem é "sem gancho"; --confirm exige a chave
- *   importar --file <json|pasta> [--file ...] [--simulada] [--dry-run]
+ *   importar --file <json|pasta> [--file ...] [--simulada] [--dry-run] [--teto-molde 0.3]
  *       ingere cartas escritas em sessão, roda o revisor e grava como draft/reprovada;
  *       vários arquivos (ou uma pasta de .json) entram como UM lote; --simulada marca
- *       carta de calibragem, que nunca pode ser enviada
- *   revisar --lote <nome>
- *       recalcula notas e status do lote
+ *       carta de calibragem, que nunca pode ser enviada; --teto-molde muda o teto do
+ *       anti-molde (fração do lote que um formato de abertura, ponte ou pedido pode ter)
+ *   revisar --lote <nome> [--teto-molde 0.3]
+ *       recalcula notas e status do lote, com o anti-molde (abertura, ponte e pedido
+ *       repetidos em mais de 30% do lote reprovam) e o relatório do esqueleto
  *   listar [--lote <nome>]
  *       tabela com nota e status (sem e-mail de contato)
- *   aprender --lote <nome> [--avaliador <nome>] [--comparar luigi,alice]
+ *   aprender --lote <nome> [--avaliador <nome>] [--comparar luigi,alicia]
  *       lê as notas do Calibrador (/interno/outbound/calibrar), imprime a preferência
  *       por atributo e grava .outbound/calibragem/preferencias-<lote>.json (anonimizado);
  *       --avaliador lê as notas de outra pessoa (padrão luigi; arquivo ganha o sufixo
  *       -<nome>); --comparar mostra onde dois avaliadores concordam e discordam e
- *       grava comparacao-<lote>-<a>-<b>.json
+ *       grava comparacao-<lote>-<a>-<b>.json. Lote com pares (calibragem por pares)
+ *       ganha a leitura das escolhas A/B por atributo e as frases marcadas ruins e boas
  *   pesquisa listar|gravar|ver
  *       fatos de site e notícia por empresa (cartas-pesquisa.ts); gravar é dry-run sem --confirm
  *   criticar --lote <nome> --file <json> [--dry-run]
  *       grava a nota do leitor cético em cada carta (cartas-critica.ts); não muda status
+ *
+ * Formato do arquivo do `importar` (detalhe e exemplo em docs/CALIBRAGEM-PARES.md):
+ *
+ *   carta a carta:  { "lote": "x", "model"?: "sessao", "cartas": [ CARTA + "contactId" ] }
+ *   por pares:      { "lote": "x", "model"?: "sessao", "pares": [
+ *                     { "par": "p01", "contactId": "<id>", "cartas": [ CARTA + "variante", CARTA + "variante" ] } ] }
+ *
+ *   CARTA = { "estrategia", "motivo", "fatosUsados": [ids do dossiê], "atributos"?: {...},
+ *             "toques": [ { "id": "t1", "offsetDays": 0, "assunto", "corpo" }, ... ] }
+ *
+ * "cartas" e "pares" podem vir juntos no mesmo arquivo. Cada par traz EXATAMENTE 2
+ * cartas para o MESMO lead, com variantes diferentes ("curta", "com-prova"; sem
+ * variante, viram "1" e "2"); se uma das duas está errada, o par inteiro é rejeitado.
+ * A variante nunca aparece na tela: lá as cartas viram A e B, sorteadas por avaliador.
+ * Reimportar o mesmo par e variante substitui a carta (a escolha feita fica se o texto
+ * não mudou). Lote com pares abre no Calibrador no modo por pares.
  *
  * Leitura (dossie, listar, --dry-run) não pega o lock. Gravação é curta e sob
  * `runExclusive`; a chamada à API da Anthropic acontece sempre FORA do lock.
@@ -62,11 +81,18 @@ import {
   type OfertaCarta,
 } from "../../src/lib/outbound/carta";
 import {
+  compararPares,
+  leituraDePares,
+  relatorioDeComparacaoDePares,
+  relatorioDePares,
+} from "../../src/lib/outbound/calibragem-pares";
+import {
   colegasDoContato,
   dossieDoContato,
   escreverComUmaReescrita,
   juntarArquivosDeCartas,
   mesclarLetters,
+  moldeDasCartas,
   revisarCartas,
   selecionarCandidatos,
   type ResultadoDaRevisao,
@@ -79,7 +105,7 @@ import {
   PALAVRAS_FATO_FORTE,
   type Dossie,
 } from "../../src/lib/outbound/dossie";
-import { aberturaDe, revisar } from "../../src/lib/outbound/revisor";
+import { aberturaDe, relatorioDeMolde, revisar } from "../../src/lib/outbound/revisor";
 import { openStore, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
 import type { Company, Contact, Letter, Pesquisa, SolutionAnchor } from "../../src/lib/outbound/types";
 import { cmdCriticar } from "./cartas-critica";
@@ -113,10 +139,10 @@ function uso(): never {
       "Uso: pnpm outbound:cartas <comando>",
       "  dossie --contact <id> [--json]",
       "  gerar --lote <nome> [--segmento <s>] [--limite n] [--oferta nova-receita|sistema|agente-ia] --dry-run|--confirm",
-      "  importar --file <json|pasta> [--file ...] [--simulada] [--dry-run]",
-      "  revisar --lote <nome>",
+      "  importar --file <json|pasta> [--file ...] [--simulada] [--dry-run] [--teto-molde 0.3]",
+      "  revisar --lote <nome> [--teto-molde 0.3]",
       "  listar [--lote <nome>]",
-      "  aprender --lote <nome> [--avaliador <nome>] [--comparar luigi,alice]",
+      "  aprender --lote <nome> [--avaliador <nome>] [--comparar luigi,alicia]",
       '  aprovar --lote <nome> --by "<nome>" [--confirm]',
       "  enviar [--dry-run|--confirm] [--max n|auto] [--yes]",
       "  agenda   (gatilhos sorteados para o LaunchAgent das cartas; só imprime)",
@@ -200,11 +226,30 @@ function resumo(letters: Letter[]): string {
  * Mutação curta: relê as cartas, encaixa as novas (uma por lead por lote),
  * revisa o lote inteiro de novo (carta nova muda a semelhança das outras) e grava.
  */
+/** `--teto-molde`: fração do lote (0 a 1) que um formato pode ocupar. Ausente: o padrão do revisor. */
+function tetoDoMolde(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = Number(raw.replace(",", "."));
+  if (!Number.isFinite(n) || n <= 0 || n > 1) {
+    falhar(`--teto-molde inválido: "${raw}". Use uma fração entre 0 e 1, por exemplo 0.3 (30% do lote).`);
+  }
+  return n;
+}
+
+/** O esqueleto repetido no lote (abertura, ponte, pedido), para o redator ver o que variar. */
+function imprimirMolde(letters: Letter[], base: Base, teto?: number): void {
+  const molde = moldeDasCartas(letters, dossiesDe(base, new Set(letters.map((l) => l.contactId))), {
+    ...(teto === undefined ? {} : { teto }),
+  });
+  console.log(`\n${relatorioDeMolde(molde)}`);
+}
+
 async function gravarNoLote(
   lote: string,
   novas: Letter[],
   atividade: string,
   chave: "contato" | "estrategia" = "contato",
+  teto?: number,
 ): Promise<ResultadoDaRevisao[]> {
   return runExclusive("cartas", async () => {
     const store = openStore();
@@ -213,6 +258,7 @@ async function gravarNoLote(
     const doLote = mescla.rows.filter((l) => l.lote === lote);
     const resultados = revisarCartas(doLote, doLote, dossiesDe(base, new Set(doLote.map((l) => l.contactId))), {
       empresasConhecidas: empresasConhecidas(base),
+      ...(teto === undefined ? {} : { teto }),
     });
     const revisadas = new Map(resultados.map((r) => [r.letter.id, r.letter]));
     const rows = mescla.rows.map((l) => revisadas.get(l.id) ?? l);
@@ -413,8 +459,14 @@ async function arquivosDeCartas(entradas: string[]): Promise<string[]> {
   return out;
 }
 
-async function cmdImportar(values: { file?: string[]; simulada?: boolean; "dry-run"?: boolean }): Promise<void> {
+async function cmdImportar(values: {
+  file?: string[];
+  simulada?: boolean;
+  "dry-run"?: boolean;
+  "teto-molde"?: string;
+}): Promise<void> {
   if (!values.file || values.file.length === 0) uso();
+  const teto = tetoDoMolde(values["teto-molde"]);
   const caminhos = await arquivosDeCartas(values.file);
   const lidos = [];
   for (const caminho of caminhos) {
@@ -460,14 +512,16 @@ async function cmdImportar(values: { file?: string[]; simulada?: boolean; "dry-r
           model: arquivo.model,
           atributos: carta.atributos,
           simulada,
+          ...(carta.par ? { par: carta.par, variante: carta.variante } : {}),
         },
       ),
     );
   }
 
   const comAtributos = novas.filter((l) => l.atributos).length;
+  const emPares = novas.filter((l) => l.par).length;
   console.log(
-    `${caminhos.length === 1 ? `Arquivo ${caminhos[0]}` : `${caminhos.length} arquivos`}: lote ${arquivo.lote}, ${novas.length} cartas válidas (${comAtributos} com atributos), ${rejeitadas.length} rejeitadas.${simulada ? " Marcadas como SIMULADAS: nunca serão enviadas." : ""}`,
+    `${caminhos.length === 1 ? `Arquivo ${caminhos[0]}` : `${caminhos.length} arquivos`}: lote ${arquivo.lote}, ${novas.length} cartas válidas (${comAtributos} com atributos${emPares > 0 ? `, ${emPares / 2} pares` : ""}), ${rejeitadas.length} rejeitadas.${simulada ? " Marcadas como SIMULADAS: nunca serão enviadas." : ""}`,
   );
   for (const r of rejeitadas) {
     console.log(
@@ -486,12 +540,14 @@ async function cmdImportar(values: { file?: string[]; simulada?: boolean; "dry-r
     const doLote = mescla.rows.filter((l) => l.lote === arquivo.lote);
     const resultados = revisarCartas(doLote, doLote, dossiesDe(base, new Set(doLote.map((l) => l.contactId))), {
       empresasConhecidas: empresasConhecidas(base),
+      ...(teto === undefined ? {} : { teto }),
     });
     imprimirTabela(
       resultados.map((r) => r.letter),
       base,
     );
     imprimirMotivos(resultados, base);
+    imprimirMolde(doLote, base, teto);
     console.log(`\n  Nada foi gravado (--dry-run).${avisoDeRejeitadas}`);
     return;
   }
@@ -501,30 +557,42 @@ async function cmdImportar(values: { file?: string[]; simulada?: boolean; "dry-r
     novas,
     `Importou ${novas.length} cartas ${simulada ? "simuladas (calibragem)" : "escritas em sessão"}.`,
     "estrategia",
+    teto,
   );
   imprimirTabela(
     resultados.map((r) => r.letter),
     base,
   );
   imprimirMotivos(resultados, base);
+  imprimirMolde(
+    resultados.map((r) => r.letter),
+    base,
+    teto,
+  );
   console.log(
     `\n✓ Lote ${arquivo.lote}: ${resumo(resultados.map((r) => r.letter))}. Nada foi enviado.${avisoDeRejeitadas}`,
   );
   console.log(`  Avaliar: /interno/outbound/calibrar?lote=${encodeURIComponent(arquivo.lote)}`);
 }
 
-async function cmdRevisar(values: { lote?: string }): Promise<void> {
+async function cmdRevisar(values: { lote?: string; "teto-molde"?: string }): Promise<void> {
   if (!values.lote) uso();
   const lote = values.lote;
+  const teto = tetoDoMolde(values["teto-molde"]);
   const existe = (await openStore().letters()).some((l) => l.lote === lote);
   if (!existe) falhar(`Lote "${lote}" não tem cartas. Veja os lotes com: pnpm outbound:cartas listar`);
-  const resultados = await gravarNoLote(lote, [], "Revisão recalculada.");
+  const resultados = await gravarNoLote(lote, [], "Revisão recalculada.", "contato", teto);
   const base = await carregarBase(openStore());
   imprimirTabela(
     resultados.map((r) => r.letter),
     base,
   );
   imprimirMotivos(resultados, base);
+  imprimirMolde(
+    resultados.map((r) => r.letter),
+    base,
+    teto,
+  );
   console.log(`\n✓ Lote ${lote}: ${resumo(resultados.map((r) => r.letter))}.`);
 }
 
@@ -589,12 +657,15 @@ async function cmdAprender(values: { lote?: string; avaliador?: string; comparar
   if (values.comparar !== undefined) {
     const nomes = values.comparar.split(",").map((n) => n.trim());
     if (nomes.length !== 2)
-      falhar("Use --comparar com dois nomes separados por vírgula, por exemplo: --comparar luigi,alice");
+      falhar("Use --comparar com dois nomes separados por vírgula, por exemplo: --comparar luigi,alicia");
     const [a, b] = [avaliadorOuFalha(nomes[0]), avaliadorOuFalha(nomes[1])];
-    if (a === b) falhar("Para comparar, passe dois avaliadores diferentes (ex.: luigi,alice).");
+    if (a === b) falhar("Para comparar, passe dois avaliadores diferentes (ex.: luigi,alicia).");
     const c = compararAvaliadores(doLote, [a, b], opts);
-    console.log(relatorioDeComparacao(c));
-    if (c.comparadas === 0) {
+    const temPares = doLote.some((l) => l.par);
+    const cp = temPares ? compararPares(doLote, [a, b], opts) : undefined;
+    if (c.comparadas > 0 || !cp) console.log(relatorioDeComparacao(c));
+    if (cp) console.log(relatorioDeComparacaoDePares(cp));
+    if (c.comparadas === 0 && (cp?.comparados ?? 0) === 0) {
       console.log(`  Quem avaliou este lote até aqui: ${avaliadoresDe(doLote).join(", ") || "ninguém"}.`);
       return;
     }
@@ -602,7 +673,11 @@ async function cmdAprender(values: { lote?: string; avaliador?: string; comparar
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(
       arquivo,
-      JSON.stringify({ geradoEm: new Date().toISOString(), metodo: METODO_DA_LEITURA, ...c }, null, 2) + "\n",
+      JSON.stringify(
+        { geradoEm: new Date().toISOString(), metodo: METODO_DA_LEITURA, ...c, ...(cp ? { pares: cp } : {}) },
+        null,
+        2,
+      ) + "\n",
       "utf8",
     );
     console.log(`\n✓ Gravado em ${path.relative(process.cwd(), arquivo)} (sem nome, empresa nem contato de lead).`);
@@ -611,9 +686,12 @@ async function cmdAprender(values: { lote?: string; avaliador?: string; comparar
 
   const avaliador = avaliadorOuFalha(values.avaliador);
   const p = preferencias(comoAvaliador(doLote, avaliador), opts);
+  const lp = doLote.some((l) => l.par) ? leituraDePares(doLote, avaliador, opts) : undefined;
   console.log(`Avaliador: ${rotuloAvaliador(avaliador)}.`);
-  console.log(relatorioDePreferencias(p));
-  if (p.avaliadas === 0) {
+  // Lote de pares sem nota carta a carta: só a leitura dos pares interessa.
+  if (!lp || p.avaliadas > 0) console.log(relatorioDePreferencias(p));
+  if (lp) console.log(relatorioDePares(lp));
+  if (p.avaliadas === 0 && (lp?.escolhidos ?? 0) === 0) {
     console.log(`  Quem avaliou este lote até aqui: ${avaliadoresDe(doLote).join(", ") || "ninguém"}.`);
     if (avaliador !== "luigi") {
       console.log(
@@ -627,7 +705,13 @@ async function cmdAprender(values: { lote?: string; avaliador?: string; comparar
   const sufixo = avaliador === "luigi" ? "" : `-${avaliador}`;
   const arquivo = path.join(dir, `preferencias-${nomeDeArquivo(lote)}${sufixo}.json`);
   await fs.mkdir(dir, { recursive: true });
-  const saida = { geradoEm: new Date().toISOString(), avaliador, metodo: METODO_DA_LEITURA, ...p };
+  const saida = {
+    geradoEm: new Date().toISOString(),
+    avaliador,
+    metodo: METODO_DA_LEITURA,
+    ...p,
+    ...(lp ? { escolhasPorPares: lp } : {}),
+  };
   await fs.writeFile(arquivo, JSON.stringify(saida, null, 2) + "\n", "utf8");
   console.log(`\n✓ Gravado em ${path.relative(process.cwd(), arquivo)} (sem nome, empresa nem contato de lead).`);
 }
@@ -662,6 +746,7 @@ async function main(): Promise<void> {
       "sem-pesquisa": { type: "boolean", default: false },
       dominio: { type: "string" },
       substituir: { type: "boolean", default: false },
+      "teto-molde": { type: "string" },
     },
     strict: true,
   });

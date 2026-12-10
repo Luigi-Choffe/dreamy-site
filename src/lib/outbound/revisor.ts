@@ -10,6 +10,11 @@ import type { Letter, LetterNotas, LetterToqueId } from "./types";
  *   2. Humanidade: nada de frase-carimbo, abertura de crachá ou assunto de mala direta;
  *   3. Semelhança: no máximo 35% em comum com outra carta do lote, e abertura
  *      nunca repetida (o defeito medido: a mesma frase para dois colegas).
+ *   4. Molde (PRD-PROSPECT §15): no lote, nenhuma abertura, ponte ou pedido em
+ *      mais de 30% das cartas (`moldeDoLote`).
+ *
+ * A nota final desconta também o que não reprova (aviso de humanidade, formato
+ * comum no lote, gancho sem fonte e data), para separar a carta boa da só correta.
  *
  * O que ele NÃO faz: não julga se o texto é bom nem se o motivo é forte. Passar
  * aqui é condição para a amostra do Luigi, não substituto dela.
@@ -145,6 +150,196 @@ export function semelhancaMaxNoLote(
   return out;
 }
 
+/* ─── Molde no lote (PRD-PROSPECT §15, plano 3) ───────────────────────────── */
+
+/**
+ * A rodada 2 mostrou que carta a carta tudo passa e, no lote, o esqueleto aparece:
+ * 38 de 50 abriam com "Oi X, tudo bem?", 39 pediam "30 minutos". Aqui o lote é
+ * medido por formato (abertura, ponte, pedido) e nenhum formato pode passar do teto.
+ */
+
+/** Padrão: nenhum formato em mais de 30% do lote. */
+export const TETO_MOLDE = 0.3;
+/** Abaixo disto o lote é pequeno demais para falar em molde (3 cartas: uma já é 33%). */
+export const MIN_CARTAS_MOLDE = 10;
+/** Formato que aparece em ao menos esta fração do lote, mesmo sem estourar, tira um pouco da nota. */
+export const PARTE_MOLDE_ALERTA = 0.15;
+/** Precisa repetir pelo menos isto para virar molde, qualquer que seja o tamanho do lote. */
+const MIN_REPETICOES_MOLDE = 3;
+
+export type TipoDeMolde = "abertura" | "ponte" | "pedido";
+
+export interface FormatoDaCarta {
+  tipo: TipoDeMolde;
+  /** Chave estável do formato (ex.: "abertura:oi [nome] tudo bem"). */
+  formato: string;
+  /** Como aparece na mensagem. */
+  rotulo: string;
+}
+
+const CUMPRIMENTO_INICIAL_RE = /^(?:oi|ola|opa|fala|e ai|bom dia|boa tarde|boa noite)\b/;
+
+/** Fórmulas de ponte entre o fato e a oferta que viraram muleta na rodada 2. */
+export const PONTES_DE_MOLDE: ReadonlyArray<{ id: string; re: RegExp; rotulo: string }> = [
+  { id: "pensei", re: /\bpensei (?:num|numa|em um|em uma|no|na|em)\b/, rotulo: '"pensei num/numa"' },
+  { id: "vi-linkedin", re: /\bvi (?:no|pelo|em) (?:seu |teu )?linkedin\b/, rotulo: '"vi no seu LinkedIn"' },
+  { id: "vi-perfil", re: /\bvi (?:no|pelo|em) (?:seu |teu )?perfil\b/, rotulo: '"vi no seu perfil"' },
+  { id: "vi-que", re: /\bvi que\b/, rotulo: '"vi que"' },
+  { id: "me-chamou", re: /\bme chamou (?:a )?atencao\b/, rotulo: '"me chamou atenção"' },
+];
+
+const PEDIDO_DURACAO: ReadonlyArray<{ id: string; re: RegExp; rotulo: string }> = [
+  { id: "30-minutos", re: /\b(?:30|trinta) minutos\b|\bmeia hora\b/, rotulo: '"30 minutos" ou "meia hora"' },
+  { id: "15-minutos", re: /\b(?:15|quinze) minutos\b/, rotulo: '"15 minutos"' },
+  { id: "20-minutos", re: /\b(?:20|vinte) minutos\b/, rotulo: '"20 minutos"' },
+];
+const PEDIDO_DIA_RE = /\b(?:segunda|terca|quarta|quinta|sexta)\b/;
+
+function trocarNome(normalizada: string, primeiroNome: string | undefined): string {
+  const nome = normalizarTexto(primeiroNome ?? "");
+  if (nome === "") return normalizada;
+  return normalizada.replace(new RegExp(`(?<![a-z0-9])${nome}(?![a-z0-9])`, "g"), "[nome]");
+}
+
+/**
+ * Os formatos que esta carta usa no t1. Abertura: as primeiras palavras (até 5,
+ * sem passar do fim da primeira frase), com o nome do lead trocado por [nome] e
+ * qualquer cumprimento ("Oi", "Fala", "Olá") por "oi". Ponte: as fórmulas de
+ * PONTES_DE_MOLDE. Pedido: a duração pedida e se o pedido cita dia da semana,
+ * juntos (é a forma inteira do pedido que repete, não um pedaço dele).
+ */
+export function formatosDaCarta(letter: Pick<Letter, "toques">, primeiroNome?: string): FormatoDaCarta[] {
+  const t1 = letter.toques.find((t) => t.id === "t1") ?? letter.toques[0];
+  if (!t1) return [];
+  const out: FormatoDaCarta[] = [];
+  const primeiraFrase = t1.corpo.split(/[.!?…\n]+/).find((f) => normalizarTexto(f) !== "") ?? "";
+  const abertura = trocarNome(normalizarTexto(primeiraFrase), primeiroNome)
+    .replace(CUMPRIMENTO_INICIAL_RE, "oi")
+    .split(" ")
+    .slice(0, 5)
+    .join(" ");
+  if (abertura !== "")
+    out.push({ tipo: "abertura", formato: `abertura:${abertura}`, rotulo: `abertura "${abertura}"` });
+
+  const texto = normalizarTexto(t1.corpo);
+  for (const p of PONTES_DE_MOLDE) {
+    if (p.re.test(texto)) out.push({ tipo: "ponte", formato: `ponte:${p.id}`, rotulo: `ponte ${p.rotulo}` });
+  }
+
+  // O pedido mora no fim: as duas últimas frases.
+  const frases = t1.corpo
+    .split(/[.!?…\n]+/)
+    .map(normalizarTexto)
+    .filter(Boolean);
+  const fim = frases.slice(-2).join(" ");
+  const duracao = PEDIDO_DURACAO.find((d) => d.re.test(fim));
+  const dia = PEDIDO_DIA_RE.test(fim);
+  if (duracao || dia) {
+    const partes = [duracao?.id, dia ? "dia-da-semana" : undefined].filter(Boolean).join("+");
+    const rotulo = [duracao?.rotulo, dia ? "dia da semana" : undefined].filter(Boolean).join(" com ");
+    out.push({ tipo: "pedido", formato: `pedido:${partes}`, rotulo: `pedido ${rotulo}` });
+  }
+  return out;
+}
+
+export interface FormatoNoLote extends FormatoDaCarta {
+  /** Ids das cartas com este formato. */
+  cartas: string[];
+  /** Fração do lote (0 a 1). */
+  parte: number;
+  /** Passou do teto: toda carta com este formato reprova. */
+  estoura: boolean;
+}
+
+export interface MoldeDoLote {
+  total: number;
+  teto: number;
+  /** O lote é pequeno demais para medir (menos de `minimo` cartas): nada estoura. */
+  pequeno: boolean;
+  /** Formatos repetidos (2 cartas ou mais), do mais comum para o menos. */
+  formatos: FormatoNoLote[];
+  /** Formatos de cada carta que contam (estouram ou passam de PARTE_MOLDE_ALERTA). */
+  porCarta: Map<string, FormatoNoLote[]>;
+}
+
+export interface OpcoesDeMolde {
+  /** Fração máxima do lote para um formato (padrão TETO_MOLDE). */
+  teto?: number;
+  /** Lote menor que isto não é medido (padrão MIN_CARTAS_MOLDE). */
+  minimo?: number;
+}
+
+/**
+ * Mede o esqueleto repetido no lote. `primeiroNome` diz o nome do lead de cada
+ * carta (vem do dossiê), para "Oi Ana" e "Oi Bruno" contarem como o mesmo formato.
+ */
+export function moldeDoLote(
+  letters: ReadonlyArray<Pick<Letter, "id" | "toques" | "contactId">>,
+  primeiroNome: (contactId: string) => string | undefined = () => undefined,
+  opts: OpcoesDeMolde = {},
+): MoldeDoLote {
+  const teto = opts.teto ?? TETO_MOLDE;
+  const minimo = opts.minimo ?? MIN_CARTAS_MOLDE;
+  const total = letters.length;
+  const pequeno = total < minimo;
+  const porFormato = new Map<string, FormatoNoLote>();
+  for (const l of letters) {
+    for (const f of formatosDaCarta(l, primeiroNome(l.contactId))) {
+      const atual = porFormato.get(f.formato) ?? { ...f, cartas: [], parte: 0, estoura: false };
+      if (!atual.cartas.includes(l.id)) atual.cartas.push(l.id);
+      porFormato.set(f.formato, atual);
+    }
+  }
+  const formatos = [...porFormato.values()]
+    .filter((f) => f.cartas.length >= 2)
+    .map((f) => {
+      const parte = total === 0 ? 0 : f.cartas.length / total;
+      return { ...f, parte, estoura: !pequeno && f.cartas.length >= MIN_REPETICOES_MOLDE && parte > teto };
+    })
+    .sort((a, b) => b.cartas.length - a.cartas.length || a.formato.localeCompare(b.formato));
+  const porCarta = new Map<string, FormatoNoLote[]>();
+  if (!pequeno) {
+    for (const f of formatos) {
+      if (!f.estoura && (f.parte < PARTE_MOLDE_ALERTA || f.cartas.length < MIN_REPETICOES_MOLDE)) continue;
+      for (const id of f.cartas) porCarta.set(id, [...(porCarta.get(id) ?? []), f]);
+    }
+  }
+  return { total, teto, pequeno, formatos, porCarta };
+}
+
+function pctMolde(n: number): string {
+  return `${Math.round(n * 100)}%`;
+}
+
+const CONSELHO_DO_MOLDE: Record<TipoDeMolde, string> = {
+  abertura: "varie o começo",
+  ponte: "ligue o fato à oferta com outras palavras",
+  pedido: "varie a forma do pedido",
+};
+
+/** A frase que explica o formato estourado (vai para `motivos`). */
+export function motivoDeMolde(f: FormatoNoLote, total: number, teto: number): string {
+  return `molde: ${f.rotulo} em ${f.cartas.length} de ${total} cartas do lote (${pctMolde(f.parte)}, teto ${pctMolde(teto)}); ${CONSELHO_DO_MOLDE[f.tipo]}`;
+}
+
+/** O resumo do molde para a CLI: só formatos repetidos, sem texto de carta além do esqueleto. */
+export function relatorioDeMolde(m: MoldeDoLote): string {
+  const linhas: string[] = [];
+  if (m.pequeno) {
+    linhas.push(`Molde do lote: ${m.total} cartas, pequeno demais para medir (mínimo ${MIN_CARTAS_MOLDE}).`);
+    return linhas.join("\n");
+  }
+  const estourados = m.formatos.filter((f) => f.estoura);
+  linhas.push(
+    `Molde do lote (teto ${pctMolde(m.teto)} por formato): ${estourados.length === 0 ? "nenhum formato estourou" : `${estourados.length} ${estourados.length === 1 ? "formato estourou" : "formatos estouraram"}`}.`,
+  );
+  for (const f of m.formatos.slice(0, 8)) {
+    if (f.cartas.length < MIN_REPETICOES_MOLDE) continue;
+    linhas.push(`  ${f.estoura ? "✖" : " "} ${f.rotulo}: ${f.cartas.length} de ${m.total} (${pctMolde(f.parte)})`);
+  }
+  return linhas.join("\n");
+}
+
 /* ─── Fato ────────────────────────────────────────────────────────────────── */
 
 /**
@@ -276,6 +471,8 @@ export interface OpcoesDeRevisao {
   empresasConhecidas?: readonly string[];
   /** contactIds dos colegas da mesma empresa: entre eles a abertura não pode repetir. Sem isto, vale o lote todo. */
   colegas?: ReadonlySet<string>;
+  /** O molde do lote já medido (`moldeDoLote`): formato estourado reprova, formato comum tira nota. */
+  molde?: MoldeDoLote;
 }
 
 /**
@@ -365,7 +562,8 @@ const LEITURA_AFIRMADA: ReadonlyArray<RegExp> = [
 /** Lição 2 e "contar o que viu": post ou notícia só com fato de post ou notícia no dossiê. */
 const VI_POST_RE =
   /\bvi (?:um |uma |o |a |no |na |seu |sua )*(?:post|posts|publicacao|noticia|materia|artigo)\b|\b(?:seu|sua) (?:post|publicacao)\b/;
-const FONTE_POST_RE = /post|publica|noticia|news|imprensa|materia|artigo/i;
+/** A página da empresa no LinkedIn (`pesquisa.linkedin-empresa`) publica post: "vi o post de vocês" vale com ela. */
+const FONTE_POST_RE = /post|publica|noticia|news|imprensa|materia|artigo|linkedin-empresa/i;
 /** Notícia "recente" só com fato de notícia dos últimos 12 meses (pesquisa da empresa, `recente: true`). */
 const NOTICIA_RECENTE_RE =
   /\b(?:noticia|materia)s? (?:bem |mais |muito )?recentes?\b|\brecentemente\b[^.!?\n]{0,40}\b(?:noticia|materia)\b/;
@@ -581,7 +779,45 @@ export function humanidadeHeuristica(
   return { nota: Math.max(0, nota), problemas, avisos };
 }
 
+/* ─── Gancho com fonte ────────────────────────────────────────────────────── */
+
+/** Post ou notícia vindos do Clay: têm fonte de verdade, mesmo sem data. */
+const FONTE_DO_CLAY_RE = /^custom\.(?:post|noticia):/;
+
+/**
+ * A carta usa um gancho com fonte? Vale o gancho principal da pesquisa da
+ * empresa (o fato marcado `gancho`, ou o primeiro fato dela; ver
+ * `ganchoDaPesquisa`), qualquer fato datado (notícia, post da página, site) ou
+ * o post e a notícia vindos do Clay. Sem isso o gancho é texto parado do perfil
+ * ("Sobre", cargo), o que fez a rodada 1 dizer "ele sabe que eu não li o perfil dele".
+ */
+export function temGanchoComFonte(letter: Pick<Letter, "fatosUsados">, dossie: Dossie): boolean {
+  const usados = new Set(letter.fatosUsados.flatMap((ref) => [ref, ...resolverFato(ref, dossie)]));
+  return dossie.fatos.some(
+    (f) => usados.has(f.id) && (f.gancho === true || Boolean(f.data) || FONTE_DO_CLAY_RE.test(f.fonte)),
+  );
+}
+
+export const ALERTA_SEM_GANCHO =
+  "t1 alerta gancho: nenhum fato usado tem fonte e data (post, notícia ou pesquisa da empresa); o gancho é texto parado do perfil";
+
+/** O alerta, apontando o gancho da pesquisa quando o dossiê tem um e a carta não usou. */
+export function alertaSemGancho(dossie: Dossie): string {
+  const gancho = dossie.fatos.find((f) => f.gancho === true);
+  if (!gancho) return ALERTA_SEM_GANCHO;
+  return `t1 alerta gancho: a carta não usa o gancho da pesquisa da empresa ("${gancho.id}") nem outro fato com fonte e data`;
+}
+
 /* ─── Revisão completa ────────────────────────────────────────────────────── */
+
+/** Cada aviso de humanidade tira isto da nota final, até AVISOS_TETO. */
+const PESO_AVISO = 0.5;
+const AVISOS_TETO = 1.5;
+/** Carta sem gancho com fonte perde isto da nota final. */
+const PESO_SEM_GANCHO = 1.5;
+/** Cada formato comum no lote (sem estourar) tira isto, até MOLDE_TETO_PENALIDADE. */
+const PESO_MOLDE = 0.5;
+const MOLDE_TETO_PENALIDADE = 1.5;
 
 export interface Revisao {
   aprovado: boolean;
@@ -594,6 +830,8 @@ export interface Revisao {
   semelhancaMax: number;
   /** Avisos de humanidade que não reprovam (também vão para `notas.lint`). */
   avisos: string[];
+  /** Alertas do lote e do gancho (molde comum, gancho sem fonte): não reprovam, tiram nota, vão para `notas.lint`. */
+  alertas: string[];
 }
 
 export function revisar(
@@ -637,8 +875,30 @@ export function revisar(
 
   for (const aviso of humanidade.avisos) lint.push(aviso.replace(/^(t\d): /, "$1 aviso humanidade: "));
 
+  // Molde do lote: estourou o teto, reprova; comum sem estourar, só tira nota.
+  const alertas: string[] = [];
+  let penalidadeMolde = 0;
+  for (const f of opts.molde?.porCarta.get(letter.id) ?? []) {
+    if (f.estoura) {
+      motivos.push(motivoDeMolde(f, opts.molde?.total ?? 0, opts.molde?.teto ?? TETO_MOLDE));
+    } else {
+      penalidadeMolde += PESO_MOLDE;
+      alertas.push(
+        `t1 alerta molde: ${f.rotulo} em ${f.cartas.length} de ${opts.molde?.total ?? 0} cartas do lote (${pctMolde(f.parte)})`,
+      );
+    }
+  }
+  const semGancho = !temGanchoComFonte(letter, dossie);
+  if (semGancho) alertas.push(alertaSemGancho(dossie));
+  lint.push(...alertas);
+
   const aprovado = motivos.length === 0;
-  const ponderada = 0.4 * fato.nota + 0.35 * humanidade.nota + 0.25 * notaSemelhanca - Math.min(3, errosDeLint);
+  const descontos =
+    Math.min(AVISOS_TETO, PESO_AVISO * humanidade.avisos.length) +
+    (semGancho ? PESO_SEM_GANCHO : 0) +
+    Math.min(MOLDE_TETO_PENALIDADE, penalidadeMolde);
+  const ponderada =
+    0.4 * fato.nota + 0.35 * humanidade.nota + 0.25 * notaSemelhanca - Math.min(3, errosDeLint) - descontos;
   const notaFinal = arredondar(
     Math.max(0, Math.min(10, aprovado ? ponderada : Math.min(ponderada, TETO_NOTA_REPROVADA))),
   );
@@ -649,6 +909,7 @@ export function revisar(
     motivos,
     semelhancaMax: sem.max,
     avisos: humanidade.avisos,
+    alertas,
   };
 }
 

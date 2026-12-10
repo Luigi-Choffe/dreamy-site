@@ -1,8 +1,16 @@
-import type { ArquivoDeCartas, CartaImportada } from "./carta";
+import { chaveDaCartaImportada, type ArquivoDeCartas, type CartaImportada } from "./carta";
 import { buildDossie, dossieFraco, type Dossie } from "./dossie";
 import { normalizeEmpresa } from "./ops-core";
 import { pesquisaDoContato } from "./pesquisa";
-import { aplicarRevisao, revisar, type OpcoesDeRevisao, type Revisao } from "./revisor";
+import {
+  aplicarRevisao,
+  moldeDoLote,
+  revisar,
+  type MoldeDoLote,
+  type OpcoesDeMolde,
+  type OpcoesDeRevisao,
+  type Revisao,
+} from "./revisor";
 import type { Company, Contact, Enrollment, Letter, Pesquisa } from "./types";
 
 /**
@@ -134,17 +142,30 @@ export interface ResultadoDaRevisao {
   semDossie?: boolean;
 }
 
+/** O molde do lote inteiro, com o primeiro nome de cada lead vindo do dossiê. */
+export function moldeDasCartas(
+  doLote: readonly Letter[],
+  dossies: ReadonlyMap<string, Dossie>,
+  opts: OpcoesDeMolde = {},
+): MoldeDoLote {
+  return moldeDoLote(doLote, (contactId) => dossies.get(contactId)?.primeiroNome, opts);
+}
+
 /**
  * Revisa as cartas `alvo` contra TODAS as do lote (`doLote`, que inclui as
  * alvo). Carta parecida reprova dos dois lados: não existe "a original".
- * Aprovada e enviada entram na comparação mas não são mexidas.
+ * Aprovada e enviada entram na comparação mas não são mexidas. O molde é medido
+ * no lote inteiro (`opts.molde` já medido vale sobre a medição daqui).
  */
 export function revisarCartas(
   alvo: readonly Letter[],
   doLote: readonly Letter[],
   dossies: ReadonlyMap<string, Dossie>,
-  opts: OpcoesDeRevisao = {},
+  opts: OpcoesDeRevisao & { teto?: OpcoesDeMolde["teto"] } = {},
 ): ResultadoDaRevisao[] {
+  const { teto, ...resto } = opts;
+  const molde = resto.molde ?? moldeDasCartas(doLote, dossies, teto === undefined ? {} : { teto });
+  opts = { ...resto, molde };
   return alvo.map((letter) => {
     if (letter.status === "aprovada" || letter.status === "enviada") return { letter };
     const dossie = dossies.get(letter.contactId);
@@ -209,14 +230,15 @@ function marcaDeSimulada(simulada: boolean): { simulada?: true } {
  * anterior no lugar, a não ser que ela já tenha sido aprovada ou enviada:
  * decisão humana não é sobrescrita por máquina.
  *
- * A nota do Calibrador (`avaliacao` e `avaliacoes`, de qualquer avaliador) também é decisão humana: se o texto é o
+ * A nota do Calibrador (`avaliacao`, `avaliacoes` e a escolha do par em `escolhasPar`, de qualquer avaliador) também é decisão humana: se o texto é o
  * mesmo, a carta nova entra (com atributos atualizados; a marca de simulada só sobe) e
  * a nota fica; se o texto mudou, a nota era de outra carta e a antiga é mantida.
  *
  * `chave` diz o que é "a mesma carta" dentro do lote:
  * - "contato" (geração): uma carta por lead;
  * - "estrategia" (importação): uma por lead e estratégia, porque um arquivo de
- *   piloto traz várias versões do mesmo lead para comparar.
+ *   piloto traz várias versões do mesmo lead para comparar. Carta de par conta
+ *   também o par e a variante: as duas do par podem ter a mesma estratégia.
  */
 export function mesclarLetters(
   existentes: readonly Letter[],
@@ -227,11 +249,15 @@ export function mesclarLetters(
   const out: Mescla = { rows, novas: 0, substituidas: 0, preservadas: [] };
   const lotesSimulados = new Set(existentes.filter((l) => l.simulada === true).map((l) => l.lote));
   for (const nova of novas) {
+    // Carta de par é "a mesma" só no mesmo par e na mesma variante; carta sem par nunca casa com carta de par.
     const i = rows.findIndex(
       (l) =>
         l.lote === nova.lote &&
         l.contactId === nova.contactId &&
-        (chave === "contato" || l.estrategia === nova.estrategia),
+        (chave === "contato" ||
+          (l.estrategia === nova.estrategia &&
+            (l.par ?? "") === (nova.par ?? "") &&
+            (l.variante ?? "") === (nova.variante ?? ""))),
     );
     const atual = i >= 0 ? rows[i] : undefined;
     if (atual === undefined) {
@@ -239,13 +265,18 @@ export function mesclarLetters(
       out.novas += 1;
     } else if (atual.status === "aprovada" || atual.status === "enviada") {
       out.preservadas.push(nova);
-    } else if (atual.avaliacao || Object.keys(atual.avaliacoes ?? {}).length > 0) {
+    } else if (
+      atual.avaliacao ||
+      Object.keys(atual.avaliacoes ?? {}).length > 0 ||
+      Object.keys(atual.escolhasPar ?? {}).length > 0
+    ) {
       if (mesmoTexto(atual, nova)) {
         rows[i] = {
           ...nova,
           id: atual.id,
           ...(atual.avaliacao ? { avaliacao: atual.avaliacao } : {}),
           ...(atual.avaliacoes ? { avaliacoes: atual.avaliacoes } : {}),
+          ...(atual.escolhasPar ? { escolhasPar: atual.escolhasPar } : {}),
           ...marcaDeSimulada(atual.simulada === true || nova.simulada === true),
         };
         out.substituidas += 1;
@@ -292,14 +323,16 @@ export function juntarArquivosDeCartas(arquivos: readonly ArquivoComOrigem[]): L
   for (const { origem, arquivo } of arquivos) {
     for (const r of arquivo.rejeitadas) out.rejeitadas.push({ origem, ...r });
     for (const carta of arquivo.cartas) {
-      const chaveDaCarta = `${carta.contactId}|${carta.conteudo.estrategia}`;
+      const chaveDaCarta = chaveDaCartaImportada(carta);
       const jaVeioDe = vistos.get(chaveDaCarta);
       if (jaVeioDe !== undefined) {
         out.rejeitadas.push({
           origem,
           indice: carta.indice,
           contactId: carta.contactId,
-          erro: `contactId e estratégia já vieram em ${jaVeioDe}`,
+          erro: carta.par
+            ? `par "${carta.par}" (variante ${carta.variante ?? "?"}) já veio em ${jaVeioDe}`
+            : `contactId e estratégia já vieram em ${jaVeioDe}`,
         });
         continue;
       }

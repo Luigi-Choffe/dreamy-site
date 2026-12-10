@@ -9,9 +9,12 @@
  *       importa fatos coletados em sessão (site, notícia, página da empresa no
  *       LinkedIn), valida o formato e rejeita texto com e-mail, telefone ou link.
  *       Sem --confirm é dry-run. --substituir troca os fatos guardados da empresa
- *       em vez de somar (os ids voltam a contar do 1)
+ *       em vez de somar (os ids voltam a contar do 1). `"gancho": true` num fato
+ *       marca o gancho principal da empresa (troca o anterior); sem nenhum marcado,
+ *       o primeiro fato é o gancho. `data` (AAAA-MM-DD ou AAAA-MM) vale para
+ *       qualquer fonte, não só notícia
  *   pesquisa ver --dominio <dominio>
- *       fatos guardados de uma empresa, com fonte, data, link e se a notícia é recente
+ *       fatos guardados de uma empresa, com fonte, data, link, se é recente e qual é o gancho
  *
  * Nada aqui escreve carta, inscreve ou envia. Leitura não pega o lock; a gravação
  * é curta e sob `runExclusive`. Nenhum acesso à rede: quem lê as páginas é o
@@ -26,6 +29,7 @@ import {
   aplicarMesclas,
   lerArquivoDePesquisa,
   mapaDePesquisa,
+  ganchoDaPesquisa,
   MESES_NOTICIA_RECENTE,
   mesclarPesquisa,
   noticiaRecente,
@@ -131,9 +135,8 @@ function imprimirMescla(m: ResultadoDaMescla, agora: Date): void {
     `  ${m.pesquisa.dominio} (${m.pesquisa.empresa}): ${m.novos.length} novos, ${m.repetidos} repetidos, ${m.pesquisa.fatos.length} no total`,
   );
   for (const f of m.novos) {
-    const quando =
-      f.fonte === "noticia" ? ` · ${f.data} · ${noticiaRecente(f.data, agora) ? "recente" : "antiga"}` : "";
-    console.log(`    + [${f.id}]${quando} ${f.texto}`);
+    const quando = f.data ? ` · ${f.data} · ${noticiaRecente(f.data, agora) ? "recente" : "antiga"}` : "";
+    console.log(`    + [${f.id}]${f.gancho ? " · GANCHO" : ""}${quando} ${f.texto}`);
   }
 }
 
@@ -200,12 +203,13 @@ async function cmdVer(values: { dominio?: string }): Promise<void> {
   console.log(
     `Pesquisa de ${pesquisa.empresa} (${pesquisa.dominio}) · atualizada em ${pesquisa.atualizadoEm.slice(0, 10)}`,
   );
+  const gancho = ganchoDaPesquisa(pesquisa);
   for (const f of pesquisa.fatos) {
-    const quando =
-      f.fonte === "noticia"
-        ? ` · ${f.data} · ${noticiaRecente(f.data, agora) ? "recente" : `mais de ${MESES_NOTICIA_RECENTE} meses`}`
-        : "";
-    console.log(`  [${f.id}]${quando} ${f.texto}`);
+    const quando = f.data
+      ? ` · ${f.data} · ${noticiaRecente(f.data, agora) ? "recente" : `mais de ${MESES_NOTICIA_RECENTE} meses`}`
+      : "";
+    const marca = f.id === gancho?.id ? (f.gancho ? " · GANCHO" : " · GANCHO (primeiro fato)") : "";
+    console.log(`  [${f.id}]${marca}${quando} ${f.texto}`);
     console.log(`      ${f.url} (coletado em ${f.coletadoEm.slice(0, 10)})`);
   }
 }

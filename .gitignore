@@ -72,3 +72,6 @@ Thumbs.db
 scripts/dev/__pycache__/
 # outbound: backups do banco (pnpm outbound:db pull — PII, nunca commitar)
 /.outbound-backup-*/
+
+# screenshots da Central com dados reais de leads (ficam só no Mac)
+docs/qa/central-v*/real-*

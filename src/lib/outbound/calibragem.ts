@@ -52,18 +52,18 @@ export type CartaCalibravel = Pick<
  */
 export function validarAvaliador(raw: unknown): string {
   if (raw === undefined || raw === null) return AVALIADOR_PADRAO;
-  if (typeof raw !== "string") throw new Error("Avaliador fora do formato: use só letras minúsculas, como alice.");
+  if (typeof raw !== "string") throw new Error("Avaliador fora do formato: use só letras minúsculas, como alicia.");
   const nome = raw.trim();
   if (nome === "") return AVALIADOR_PADRAO;
   if (!AVALIADOR_RE.test(nome)) {
     throw new Error(
-      `Avaliador "${nome.slice(0, 30)}" inválido: use de 2 a 20 letras minúsculas, sem acento nem espaço (ex.: alice).`,
+      `Avaliador "${nome.slice(0, 30)}" inválido: use de 2 a 20 letras minúsculas, sem acento nem espaço (ex.: alicia).`,
     );
   }
   return nome;
 }
 
-/** "alice" vira "Alice", para a tela. */
+/** "alicia" vira "Alicia", para a tela. */
 export function rotuloAvaliador(avaliador: string): string {
   return avaliador.charAt(0).toUpperCase() + avaliador.slice(1);
 }
@@ -1297,7 +1297,7 @@ export function compararAvaliadores(
   opts: OpcoesDePreferencias = {},
 ): ComparacaoDeAvaliadores {
   const [a, b] = avaliadores;
-  if (a === b) throw new Error("Para comparar, passe dois avaliadores diferentes (ex.: luigi,alice).");
+  if (a === b) throw new Error("Para comparar, passe dois avaliadores diferentes (ex.: luigi,alicia).");
   const lotes = new Set(letters.map((l) => l.lote));
   const outras = opts.outrasEmpresas ?? [];
   let omitidos = 0;

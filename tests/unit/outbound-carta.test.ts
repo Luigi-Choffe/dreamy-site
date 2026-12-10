@@ -665,7 +665,8 @@ describe("mesclarLetters e revisarCartas", () => {
 
     const sozinha = revisarCartas([marina], [marina], dossies);
     expect(sozinha[0]?.letter.status).toBe("draft");
-    expect(sozinha[0]?.letter.notaFinal).toBeGreaterThanOrEqual(9);
+    // Sem gancho com fonte e data a nota desce (PRD-PROSPECT §15), mas a carta passa.
+    expect(sozinha[0]?.letter.notaFinal).toBeGreaterThanOrEqual(8);
   });
 });
 

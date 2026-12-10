@@ -17,7 +17,8 @@ import { localParts, sendDateKey } from "./config";
  * O rosto segue o item de maior prioridade que entrou na fala.
  */
 
-export type EstadoDoRosto = "ok" | "pensando" | "alerta" | "feliz" | "dormindo";
+/** `apaixonado`: olhos de coração, só no recado especial do Calibrador (nunca sai de `falaDoMork` da Central). */
+export type EstadoDoRosto = "ok" | "pensando" | "alerta" | "feliz" | "dormindo" | "apaixonado";
 
 export const ESTADOS_DO_ROSTO: readonly EstadoDoRosto[] = ["ok", "pensando", "alerta", "feliz", "dormindo"];
 

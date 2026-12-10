@@ -790,9 +790,9 @@ export function Calibrador({
   isDemo: boolean;
   assinatura: string;
   abrirNoResumo: boolean;
-  /** Ausente quando a tela foi aberta pela rede local: lá o resto do console não abre. */
+  /** Link para a Central (ausente: a tela não oferece o atalho). */
   centralHref?: string;
-  /** Quem está avaliando ("luigi", "alice"): as notas desta tela são só dele. */
+  /** Quem está avaliando ("luigi", "alicia"): as notas desta tela são só dele. */
   avaliador: string;
   rotuloDoAvaliador: string;
 }) {

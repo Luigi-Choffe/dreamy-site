@@ -106,7 +106,7 @@ describe("aplicarAvaliacoes com toques seguintes", () => {
   const carimbo = { por: "avaliador@teste.local", em: "2026-12-08T12:00:00.000Z" };
 
   it("grava o veredito por toque dentro da nota do avaliador, sem tocar na nota de outro", () => {
-    const letters = [carta("a", [T1, T2, T3], { avaliacoes: { alice: nota("nao_enviaria", { t2: "enviaria" }) } })];
+    const letters = [carta("a", [T1, T2, T3], { avaliacoes: { alicia: nota("nao_enviaria", { t2: "enviaria" }) } })];
     const r = aplicarAvaliacoes(
       letters,
       [
@@ -120,7 +120,7 @@ describe("aplicarAvaliacoes com toques seguintes", () => {
     const a = r.rows[0] as Letter;
     expect(avaliacaoDe(a, "luigi")?.toques).toEqual({ t2: "nao_enviaria", t3: "enviaria" });
     expect(a.avaliacao?.toques).toEqual({ t2: "nao_enviaria", t3: "enviaria" });
-    expect(avaliacaoDe(a, "alice")?.toques).toEqual({ t2: "enviaria" });
+    expect(avaliacaoDe(a, "alicia")?.toques).toEqual({ t2: "enviaria" });
   });
 
   it("descarta veredito de toque que a carta não tem (lote reimportado com menos toques)", () => {
@@ -181,11 +181,11 @@ describe("aprender por toque", () => {
   it("por avaliador: cada um vê os próprios vereditos de toque", () => {
     const duas = [
       carta("a", [T1, T2], {
-        avaliacoes: { luigi: nota("enviaria", { t2: "enviaria" }), alice: nota("enviaria", { t2: "nao_enviaria" }) },
+        avaliacoes: { luigi: nota("enviaria", { t2: "enviaria" }), alicia: nota("enviaria", { t2: "nao_enviaria" }) },
       }),
     ];
     expect(leituraPorToque(comoAvaliador(duas, "luigi"))[1]?.enviaria).toBe(1);
-    expect(leituraPorToque(comoAvaliador(duas, "alice"))[1]?.enviaria).toBe(0);
+    expect(leituraPorToque(comoAvaliador(duas, "alicia"))[1]?.enviaria).toBe(0);
   });
 });
 

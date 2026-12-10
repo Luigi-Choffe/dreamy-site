@@ -1,0 +1,300 @@
+import { campaigns } from "@/content/outbound";
+import { logger } from "@/lib/observability/logger";
+import { criarCacheSwr, type CacheSwr } from "@/lib/outbound/cache-swr";
+import { databaseUrl, getSqlClient, openStore } from "@/lib/outbound/store";
+import type {
+  AgentActivity,
+  CaixaEstado,
+  CampaignRuntime,
+  Company,
+  Contact,
+  Deal,
+  Enrollment,
+  ImportBatch,
+  InboxItem,
+  Letter,
+  OutboundEvent,
+  Pesquisa,
+  Reply,
+  SendRecord,
+  Suppression,
+  WorkspaceSettings,
+} from "@/lib/outbound/types";
+import { defaultWorkspaceSettings, demoDir, type DashboardData } from "../data";
+
+/**
+ * Leitura enxuta da Central (só leitura). Medido em 2026-12-09 no Neon: a
+ * leitura de TODAS as coleções (`loadDashboardData`) levava de 2 a 2,6 s com rede
+ * boa (e até 49 s com rede ruim), e o `custom` dos contatos (o "Sobre" e o perfil
+ * do LinkedIn que o Clay manda) era quase metade dos bytes.
+ *
+ * Aqui:
+ * 1. Só as coleções que a Central usa (sem notas, tarefas, demandas e briefings).
+ * 2. Três consultas em paralelo, com o `custom` dos contatos sem os campos
+ *    de perfil (a Central nunca mostra; a prévia do e-mail usa só abertura, gancho
+ *    e colegas). Os eventos vêm só os mais recentes (a linha do tempo mostra 400 no máximo).
+ * 3. No banco, cache em memória "serve o velho e revalida" (cache-swr.ts): a
+ *    auto-atualização de 30 s responde da memória e a leitura nova corre por trás.
+ *    No store em arquivo (demo, dev sem banco) a leitura é local e não tem cache.
+ */
+
+/** Campos do `custom` do contato que só servem para escrever carta, nunca para a Central. */
+export const CUSTOM_PESADO = [
+  "summary",
+  "summarize linkedin profile",
+  "headline",
+  "notas_enriquecimento",
+  "enrich person",
+  "company table data",
+] as const;
+
+/** Eventos mais recentes lidos (a linha do tempo mostra no máximo 400 itens). */
+export const EVENTOS_RECENTES = 1000;
+
+const COLECOES = [
+  "contacts",
+  "enrollments",
+  "sends",
+  "suppressions",
+  "replies",
+  "campaigns",
+  "imports",
+  "deals",
+  "agentActivities",
+  "settings",
+  "letters",
+  "inbox",
+  "caixa",
+  "pesquisas",
+  "companies",
+] as const;
+
+type Colecao = (typeof COLECOES)[number];
+
+export interface CentralData extends DashboardData {
+  companies: Company[];
+  pesquisas: Pesquisa[];
+  /** Quando o dado foi lido da fonte (ISO). */
+  lidoEm: string;
+  /** true = servido da memória, sem esperar o banco. */
+  deCache: boolean;
+  /** Quanto a leitura levou (ms), só quando foi à fonte. */
+  leituraMs: number | null;
+}
+
+type Lido = Omit<CentralData, "lidoEm" | "deCache" | "leituraMs" | "isDemo">;
+
+function montar(p: {
+  contacts: Contact[];
+  enrollments: Enrollment[];
+  sends: SendRecord[];
+  suppressions: Suppression[];
+  replies: Reply[];
+  events: OutboundEvent[];
+  runtimes: CampaignRuntime[];
+  imports: ImportBatch[];
+  state: DashboardData["state"];
+  deals: Deal[];
+  agentActivities: AgentActivity[];
+  settings: WorkspaceSettings[];
+  letters: Letter[];
+  inbox: InboxItem[];
+  caixa: CaixaEstado[];
+  pesquisas: Pesquisa[];
+  companies: Company[];
+}): Lido {
+  return {
+    defs: [...campaigns].sort((a, b) => a.slug.localeCompare(b.slug)),
+    contacts: p.contacts,
+    enrollments: p.enrollments,
+    sends: p.sends,
+    suppressions: p.suppressions,
+    replies: p.replies,
+    events: p.events,
+    runtimes: p.runtimes,
+    imports: p.imports,
+    state: p.state,
+    deals: p.deals,
+    // A Central não lê notas, tarefas, demandas nem briefings: ficam fora da leitura.
+    notes: [],
+    tasks: [],
+    demands: [],
+    briefings: [],
+    agentActivities: p.agentActivities,
+    settings: p.settings[0] ?? defaultWorkspaceSettings(),
+    letters: p.letters,
+    inbox: p.inbox,
+    caixa: p.caixa,
+    pesquisas: p.pesquisas,
+    companies: p.companies,
+  };
+}
+
+async function lerDoBanco(): Promise<Lido> {
+  const sql = getSqlClient();
+  // Três consultas em paralelo (envios, contatos, o resto): no Neon cada consulta
+  // corre numa conexão HTTP própria, e as duas coleções maiores não esperam uma a outra.
+  const resto = COLECOES.filter((c) => c !== "sends" && c !== "contacts");
+  const [envios, contatos, outros, eventos, estado] = await Promise.all([
+    sql.query<{ data: unknown }>("SELECT data FROM outbound_documents WHERE collection = 'sends' ORDER BY seq"),
+    sql.query<{ data: unknown }>(
+      `SELECT jsonb_set(data, '{custom}', COALESCE(data->'custom', '{}'::jsonb) - $1::text[]) AS data
+         FROM outbound_documents WHERE collection = 'contacts' ORDER BY seq`,
+      [CUSTOM_PESADO],
+    ),
+    sql.query<{ collection: Colecao; data: unknown }>(
+      "SELECT collection, data FROM outbound_documents WHERE collection = ANY($1) ORDER BY collection, seq",
+      [resto],
+    ),
+    sql.query<{ data: OutboundEvent }>(
+      "SELECT data FROM (SELECT seq, data FROM outbound_events ORDER BY seq DESC LIMIT $1) e ORDER BY seq",
+      [EVENTOS_RECENTES],
+    ),
+    openStore().state(),
+  ]);
+  const docs = [
+    ...envios.map((d) => ({ collection: "sends" as const, data: d.data })),
+    ...contatos.map((d) => ({ collection: "contacts" as const, data: d.data })),
+    ...outros,
+  ];
+  const por = Object.fromEntries(COLECOES.map((c) => [c, [] as unknown[]])) as Record<Colecao, unknown[]>;
+  for (const d of docs) por[d.collection]?.push(d.data);
+  return montar({
+    contacts: por.contacts as Contact[],
+    enrollments: por.enrollments as Enrollment[],
+    sends: por.sends as SendRecord[],
+    suppressions: por.suppressions as Suppression[],
+    replies: por.replies as Reply[],
+    events: eventos.map((e) => e.data),
+    runtimes: por.campaigns as CampaignRuntime[],
+    imports: por.imports as ImportBatch[],
+    state: estado,
+    deals: por.deals as Deal[],
+    agentActivities: por.agentActivities as AgentActivity[],
+    settings: por.settings as WorkspaceSettings[],
+    letters: por.letters as Letter[],
+    inbox: por.inbox as InboxItem[],
+    caixa: por.caixa as CaixaEstado[],
+    pesquisas: por.pesquisas as Pesquisa[],
+    companies: por.companies as Company[],
+  });
+}
+
+async function lerDeArquivos(dir?: string): Promise<Lido> {
+  const store = openStore(dir);
+  const [
+    contacts,
+    enrollments,
+    sends,
+    suppressions,
+    replies,
+    events,
+    runtimes,
+    imports,
+    state,
+    deals,
+    agentActivities,
+    settings,
+    letters,
+    inbox,
+    caixa,
+    pesquisas,
+    companies,
+  ] = await Promise.all([
+    store.contacts(),
+    store.enrollments(),
+    store.sends(),
+    store.suppressions(),
+    store.replies(),
+    store.events(),
+    store.campaignRuntimes(),
+    store.imports(),
+    store.state(),
+    store.deals(),
+    store.agentActivities(),
+    store.workspaceSettings(),
+    store.letters(),
+    store.inbox(),
+    store.caixaEstado(),
+    store.pesquisas(),
+    store.companies(),
+  ]);
+  return montar({
+    contacts,
+    enrollments,
+    sends,
+    suppressions,
+    replies,
+    events: events.slice(-EVENTOS_RECENTES),
+    runtimes,
+    imports,
+    state,
+    deals,
+    agentActivities,
+    settings,
+    letters,
+    inbox,
+    caixa,
+    pesquisas,
+    companies,
+  });
+}
+
+/** Leitura direta, sem cache (o script de medição usa esta). */
+export async function lerCentralSemCache(isDemo: boolean): Promise<Lido> {
+  if (isDemo) return lerDeArquivos(demoDir());
+  return databaseUrl() ? lerDoBanco() : lerDeArquivos();
+}
+
+const FRESCO_MS = 20_000;
+const VELHO_MAX_MS = 10 * 60_000;
+
+// No globalThis: o `next dev` recarrega módulos a cada edição e o cache sobrevive a isso.
+const guardado = globalThis as typeof globalThis & { __centralCache?: CacheSwr<{ lido: Lido; ms: number }> };
+
+function cacheDoBanco(): CacheSwr<{ lido: Lido; ms: number }> {
+  guardado.__centralCache ??= criarCacheSwr(
+    async () => {
+      const t0 = performance.now();
+      const lido = await lerDoBanco();
+      return { lido, ms: Math.round(performance.now() - t0) };
+    },
+    {
+      frescoMs: FRESCO_MS,
+      velhoMaxMs: VELHO_MAX_MS,
+      onErro: (err) =>
+        logger.warn("central: leitura de fundo falhou, mantendo o dado anterior", {
+          erro: err instanceof Error ? err.message : String(err),
+        }),
+    },
+  );
+  return guardado.__centralCache;
+}
+
+/** Dados da Central: do cache quando há banco, direto do arquivo na demo e sem banco. */
+export async function carregarCentral(isDemo: boolean): Promise<CentralData> {
+  if (isDemo || !databaseUrl()) {
+    const t0 = performance.now();
+    const lido = await lerCentralSemCache(isDemo);
+    return {
+      ...lido,
+      isDemo,
+      lidoEm: new Date().toISOString(),
+      deCache: false,
+      leituraMs: Math.round(performance.now() - t0),
+    };
+  }
+  const r = await cacheDoBanco().ler();
+  return {
+    ...r.valor.lido,
+    isDemo: false,
+    lidoEm: new Date(r.lidoEm).toISOString(),
+    deCache: r.deCache,
+    leituraMs: r.deCache ? null : r.valor.ms,
+  };
+}
+
+/** Depois de gravar pela Central: a próxima leitura vai ao banco. */
+export function invalidarCentral(): void {
+  guardado.__centralCache?.invalidar();
+}

@@ -307,24 +307,25 @@ quando houver resposta real de lead, que passa a pesar mais do que o gosto.
 
 ### Rodadas de calibragem (plano do Luigi, 2026-12-08)
 
-| Rodada | Quem avalia                   | Cartas | Antes da rodada                                          |
-| ------ | ----------------------------- | ------ | -------------------------------------------------------- |
-| 1      | Luigi                         | 50     | (lote `calibragem-01`, pronto)                           |
-| 2      | Luigi                         | 50     | guia de voz e revisor ajustados com as notas da rodada 1 |
-| 3      | Alice (redatora profissional) | 25     | ajustes da rodada 2; link do Calibrador aberto para ela  |
-| 4      | Luigi e Alice, juntos         | 25     | ajustes da rodada 3                                      |
+| Rodada | Quem avalia                    | Cartas | Antes da rodada                                          |
+| ------ | ------------------------------ | ------ | -------------------------------------------------------- |
+| 1      | Luigi                          | 50     | (lote `calibragem-01`, pronto)                           |
+| 2      | Luigi                          | 50     | guia de voz e revisor ajustados com as notas da rodada 1 |
+| 3      | Alicia (redatora profissional) | 25     | ajustes da rodada 2; link do Calibrador aberto para ela  |
+| 4      | Luigi e Alicia, juntos         | 25     | ajustes da rodada 3                                      |
 
-O lote encolhe porque cada rodada já parte do que a anterior ensinou. A Alice é o último crivo
+O lote encolhe porque cada rodada já parte do que a anterior ensinou. A Alicia é o último crivo
 de texto: a edição dela ("eu escreveria assim") vale como referência de estilo acima da nota.
 
 Precisa existir antes da rodada 3:
 
 1. **Avaliador identificado.** Hoje cada carta guarda uma avaliação só, carimbada com o e-mail
-   da sessão. A Alice entra com nome próprio (`?avaliador=alice` ou login local) e a avaliação
+   da sessão. A Alicia entra com nome próprio (`?avaliador=alicia` ou login local) e a avaliação
    passa a ser por pessoa, para comparar o gosto dos dois sem um sobrescrever o outro.
-2. **Link para o aparelho dela.** O Calibrador roda no Mac do Luigi. Na mesma rede Wi-Fi ela
-   abre pelo endereço da rede local; fora de casa, precisa de um túnel temporário. Só leitura
-   das cartas e gravação das avaliações; nada de envio.
+2. **No Mac do Luigi.** Decisão de 2026-12-09: a Alicia avalia no próprio Mac do Luigi, tudo
+   local; pela rede nada do console abre, nem o Calibrador. O seletor "Quem está avaliando:
+   Luigi / Alicia" no topo do Calibrador separa as notas, e ela vê antes uma tela curta de
+   boas-vindas. Só leitura das cartas e gravação das avaliações; nada de envio.
 3. **Relatório separado por avaliador** no `aprender`, e uma visão "onde vocês discordam" para
    a rodada 4.
 
@@ -448,3 +449,57 @@ dizem onde a operação parecia robô, onde arriscava a conta e onde faltava mat
 - Confirmar os casos reais levantados nas propostas (`.outbound/casos/casos.md`).
 - Rodadas 2 a 4 de calibragem.
 - Armar o envio de cartas quando o primeiro lote real estiver aprovado.
+
+## 15. Diagnóstico da rodada 2 e plano de qualidade (2026-12-09)
+
+Leitura feita antes de o Luigi avaliar o lote `calibragem-02` (0 de 50 avaliadas).
+
+### O que os dados mostram
+
+- **A rodada 2 virou um molde novo.** Ela copiou ao pé da letra o exemplo que o Luigi deu na
+  rodada 1. Contagem nas 50 cartas: 38 abrem com "Oi/Fala X, tudo bem?", 42 trazem "Vi que…",
+  28 trazem "Vi no seu LinkedIn", 29 trazem "pensei", 39 pedem "30 minutos/meia hora". Em lote,
+  o lead e o filtro de spam enxergam o esqueleto.
+- **Nenhum gancho é recente.** Nenhuma das 50 cita post, notícia ou fato do mês. Os fatos vêm
+  do "Sobre" e do cargo (32 e 30 usos), que são texto parado. É daí que vem o "ele sabe que eu
+  não li o perfil dele" da rodada 1.
+- **A pesquisa nunca rodou.** `outbound:cartas pesquisa listar`: 379 empresas, 379 sem pesquisa.
+- **A ponte entre o fato e a oferta é fraca.** "Pensei num sistema sob medida que…" repete a
+  "oferta vaga" da rodada 1. O modelo que o Luigi descreveu tem prova de cliente parecido ("eu
+  atendo clientes com perfil parecido…", "fiz para outro cliente, olha o resultado"). Hoje só
+  existe o case do galpão, e os casos de `.outbound/casos/casos.md` aguardam confirmação.
+- **A régua do revisor saturou.** As 50 cartas têm nota entre 9,5 e 10, então a nota não
+  separa a carta boa da ruim.
+- **O jeito de calibrar cansa e ensina pouco.** Na rodada 1, nenhuma carta foi reescrita (0
+  versões). O sinal útil veio dos 23 comentários, e quase todos apontam uma frase específica
+  (o começo ou o fim).
+- **A entrega está em ordem.** `bedreamy.com.br` tem SPF do Google, DKIM `google._domainkey` e
+  DMARC `p=none`. O gargalo é o conteúdo, não o DNS.
+
+### Plano, em ordem de impacto
+
+1. **Gancho real antes da carta.** A pesquisa roda na sessão (site, notícias, posts) e grava os
+   fatos com fonte e data. Uma carta só nasce com um gancho verificável e recente ("vi a
+   notícia de…", "vi seu post sobre…"). Lead sem gancho vai para uma fila própria, sem carta.
+   Na planilha do Clay, entra a coluna de posts recentes do LinkedIn.
+2. **Ponte com prova de cliente parecido.** O Luigi confirma quais casos de `casos.md` podem
+   ser citados, sem nome do cliente. A carta passa a ligar o gancho a "fiz isso para uma
+   empresa parecida e deu tal resultado".
+3. **Anti-molde no lote.** O revisor mede o esqueleto repetido no lote (abertura, ponte,
+   pedido), com um teto por formato, e reprova acima dele.
+4. **MIRA como peneira.** As notas e os comentários do Luigi viram a rubrica da MIRA, e ela
+   corta antes de a carta chegar a ele.
+5. **Calibrar por pares.** Duas cartas para o mesmo lead, lado a lado: o Luigi escolhe A ou B e
+   toca na frase ruim. Cerca de 20 pares, uns 10 minutos.
+6. **O lead decide no fim.** Depois da calibragem, um lote real pequeno com duas variantes,
+   medido por resposta. A resposta real pesa mais que o gosto.
+
+Decisão pendente do Luigi: descartar o `calibragem-02` atual e gerar um lote novo com os
+passos 1 a 3, avaliado por pares. As rodadas da Alicia (25) e a conjunta (25) seguem iguais
+depois disso.
+
+**Decisão do Luigi (2026-12-09): todos os casos de `.outbound/casos/casos.md` podem ser
+citados nas cartas, sem nunca nomear o cliente e "sempre de forma inteligente"**: o caso entra
+só quando tem a ver com o negócio do lead, descrito pelo tipo de empresa ("um grupo de trade
+marketing em São Paulo"), sem inventar resultado que a ficha não traz. Proposta aprovada ou em
+andamento vira "estamos construindo", nunca "entregamos" nem número de resultado.

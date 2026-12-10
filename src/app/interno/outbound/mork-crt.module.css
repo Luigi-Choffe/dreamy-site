@@ -615,6 +615,22 @@
   .raiz[data-tamanho="lg"] {
     --u: 14px;
   }
+  /* md também desce: ao lado do monitor o balão fica estreito e alto demais. */
+  .raiz[data-tamanho="md"] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .raiz[data-tamanho="md"] .palco {
+    align-self: center;
+    height: calc(var(--u) * 15);
+  }
+  .raiz[data-tamanho="md"] .rabicho {
+    left: 50%;
+    top: -18px;
+    translate: -50% 0;
+    rotate: 90deg;
+  }
 }
 
 /* ─── Movimento reduzido: nada mexe, o texto aparece pronto ─────────────── */

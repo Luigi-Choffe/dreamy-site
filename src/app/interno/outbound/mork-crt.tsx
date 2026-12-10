@@ -25,7 +25,7 @@ export type TamanhoDoMork = "sm" | "md" | "lg";
 // ─── Rosto em pixel art (grade 20 x 15) ──────────────────────────────────────
 
 type Px = readonly [number, number];
-type Olhos = "abertos" | "piscando" | "de-lado" | "arregalados" | "arcos" | "fechados";
+type Olhos = "abertos" | "piscando" | "de-lado" | "arregalados" | "arcos" | "fechados" | "coracoes";
 type Boca = "sorriso" | "aberta" | "meia" | "reta" | "risada" | "o" | "hmm";
 
 function linha(y: number, x0: number, x1: number): Px[] {
@@ -50,6 +50,19 @@ const OLHOS: Record<Olhos, Px[]> = {
   "de-lado": [...bloco(8, 3, 9, 5), ...bloco(14, 3, 15, 5)],
   arregalados: [...anel(5, 3, 8, 6), ...anel(11, 3, 14, 6)],
   arcos: [...linha(4, 6, 7), [5, 5], [8, 5], [4, 6], [9, 6], ...linha(4, 12, 13), [11, 5], [14, 5], [10, 6], [15, 6]],
+  // coração 5 x 4 em cada olho (recado especial do Calibrador)
+  coracoes: [
+    [5, 3],
+    [7, 3],
+    ...linha(4, 4, 8),
+    ...linha(5, 5, 7),
+    [6, 6],
+    [12, 3],
+    [14, 3],
+    ...linha(4, 11, 15),
+    ...linha(5, 12, 14),
+    [13, 6],
+  ],
   // sono tranquilo: arquinhos para baixo
   fechados: [[5, 5], [8, 5], ...linha(6, 6, 7), [11, 5], [14, 5], ...linha(6, 12, 13)],
 };
@@ -70,6 +83,7 @@ const DESCANSO: Record<EstadoDoRosto, { olhos: Olhos; boca: Boca }> = {
   alerta: { olhos: "arregalados", boca: "reta" },
   feliz: { olhos: "arcos", boca: "risada" },
   dormindo: { olhos: "fechados", boca: "o" },
+  apaixonado: { olhos: "coracoes", boca: "sorriso" },
 };
 
 const Z_GRANDE: Px[] = [...linha(0, 15, 18), [17, 1], [16, 2], ...linha(3, 15, 18)];
@@ -251,8 +265,8 @@ function desenhar(
 }
 
 /** Pausa depois de cada caractere: pontuação respira, como quem fala. */
-function pausaDepois(ch: string | undefined): number {
-  if (ch === "." || ch === "?" || ch === "!") return 280;
+function pausaDepois(ch: string | undefined, fimDeFrase = 280): number {
+  if (ch === "." || ch === "?" || ch === "!") return fimDeFrase;
   if (ch === ",") return 130;
   return 34;
 }
@@ -262,7 +276,9 @@ function Terminal({
   tamanho,
   reduzido,
   onFalando,
+  pausaEntreFrases,
 }: {
+  pausaEntreFrases?: number;
   frases: readonly string[];
   tamanho: Exclude<TamanhoDoMork, "sm">;
   reduzido: boolean;
@@ -302,7 +318,7 @@ function Terminal({
     const passo = () => {
       n += 1;
       setFita({ chave, n });
-      if (n < total) timer = window.setTimeout(passo, pausaDepois(conteudo[n - 1]));
+      if (n < total) timer = window.setTimeout(passo, pausaDepois(conteudo[n - 1], pausaEntreFrases));
     };
     timer = window.setTimeout(passo, 500);
     return () => window.clearTimeout(timer);
@@ -364,7 +380,10 @@ export function MorkCrt({
   rotulo = "MORK",
   px,
   className,
+  pausaEntreFrases,
 }: {
+  /** Pausa (ms) depois de ponto final, interrogação ou exclamação. Padrão 280. Para falas sem pressa. */
+  pausaEntreFrases?: number;
   tamanho?: TamanhoDoMork;
   estado?: EstadoDoRosto;
   frases?: readonly string[];
@@ -483,7 +502,13 @@ export function MorkCrt({
           <p aria-hidden className={s.cabecalho}>
             MORK diz
           </p>
-          <Terminal frases={frases} tamanho={tamanho} reduzido={reduzido} onFalando={setBoca} />
+          <Terminal
+            frases={frases}
+            tamanho={tamanho}
+            reduzido={reduzido}
+            onFalando={setBoca}
+            pausaEntreFrases={pausaEntreFrases}
+          />
           <p className="sr-only" aria-live="polite">
             {frases.join(" ")}
           </p>

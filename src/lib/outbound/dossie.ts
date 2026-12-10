@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { normalizeEmpresa } from "./ops-core";
-import { noticiaRecente } from "./pesquisa";
+import { ganchoDaPesquisa, noticiaRecente } from "./pesquisa";
 import type { Company, Contact, Pesquisa } from "./types";
 
 /**
@@ -29,10 +29,12 @@ export interface DossieFato {
   fonte: string;
   /** Texto já redigido. */
   texto: string;
-  /** Só fato de pesquisa de notícia: data da notícia (AAAA-MM-DD ou AAAA-MM). */
+  /** Só fato de pesquisa: data do fato (AAAA-MM-DD ou AAAA-MM), de qualquer fonte que tenha data. */
   data?: string;
-  /** Só fato de pesquisa de notícia: publicada nos últimos 12 meses. Notícia antiga não é "recente". */
+  /** Fato datado (notícia, post da página, site): dos últimos 12 meses. Fato antigo não é "recente". */
   recente?: boolean;
+  /** O gancho principal da pesquisa da empresa (`ganchoDaPesquisa`): o fato que a carta deve usar. */
+  gancho?: true;
 }
 
 export interface Dossie {
@@ -523,7 +525,10 @@ export function buildDossie(
   if (notas) add("empresa-notas", notas.fonte, livre(notas.raw));
   jsonOuTexto("company table data", "empresa-dados");
 
-  // Pesquisa da empresa: mesma redação de PII de todo texto livre, link fora.
+  // Pesquisa da empresa: mesma redação de PII de todo texto livre, link fora. A fonte
+  // fica ("pesquisa.site", "pesquisa.linkedin-empresa") para a carta dizer "vi no site
+  // de vocês" e não "vi uma notícia"; a data vale para qualquer fonte que tenha.
+  const gancho = ganchoDaPesquisa(pesquisa);
   for (const fato of pesquisa?.fatos ?? []) {
     const texto = livre(fato.texto);
     if (texto === "" || soIdentificacao(texto)) continue;
@@ -533,7 +538,8 @@ export function buildDossie(
       id: fato.id,
       fonte: `pesquisa.${fato.fonte}`,
       texto,
-      ...(fato.fonte === "noticia" ? { data: fato.data, recente: noticiaRecente(fato.data, agora) } : {}),
+      ...(fato.data ? { data: fato.data, recente: noticiaRecente(fato.data, agora) } : {}),
+      ...(gancho && fato.id === gancho.id ? { gancho: true as const } : {}),
     });
   }
 

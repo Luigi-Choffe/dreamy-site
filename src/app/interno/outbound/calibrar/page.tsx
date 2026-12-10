@@ -1,25 +1,50 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { headers } from "next/headers";
-import { isProductionRuntime, requireSession } from "@/lib/outbound/auth";
+import { requireSession } from "@/lib/outbound/auth";
+import { avaliacaoDe, ordemDeCalibragem, rotuloAvaliador, validarAvaliador } from "@/lib/outbound/calibragem";
 import {
-  avaliacaoDe,
-  comoAvaliador,
-  ordemDeCalibragem,
-  resumoPorLote,
-  rotuloAvaliador,
-  validarAvaliador,
-} from "@/lib/outbound/calibragem";
+  ladosDoPar,
+  ordemDosPares,
+  paresDoLote,
+  progressoDosLotes,
+  type EscolhaDeParEntrada,
+  type VencedoraDoPar,
+} from "@/lib/outbound/calibragem-pares";
 import { dossieDoContato } from "@/lib/outbound/cartas-core";
 import { resolverFato, type Dossie } from "@/lib/outbound/dossie";
-import { ehAcessoPelaRede } from "@/lib/outbound/rede-local";
 import { ehProvaAprovada } from "@/lib/outbound/revisor";
 import { SIGNATURE_TEXT } from "@/lib/outbound/signature";
 import { openStore } from "@/lib/outbound/store";
 import { AVALIADOR_PADRAO, type Letter } from "@/lib/outbound/types";
 import { consoleHref, demoDir, demoRequested, type SearchParams } from "../data";
 import { Code, EmptyState } from "../ui";
+import { BoasVindas } from "./boas-vindas";
 import { Calibrador, type CartaNaTela } from "./calibrador";
+import { CalibradorDePares, type ParNaTela } from "./pares";
+
+/** Quem aparece no seletor "Quem está avaliando". Outro nome continua valendo por `?avaliador=`. */
+const AVALIADORES_DO_SELETOR = ["luigi", "alicia"] as const;
+
+/** A escolha do par vista pelo lado da tela (A e B do sorteio deste avaliador). */
+function escolhaNaTela(
+  a: Pick<Letter, "escolhasPar">,
+  b: Pick<Letter, "escolhasPar">,
+  avaliador: string,
+): EscolhaDeParEntrada | undefined {
+  const ea = a.escolhasPar?.[avaliador];
+  const eb = b.escolhasPar?.[avaliador];
+  if (!ea || !eb) return undefined;
+  const vencedora = ea.resultado === "nenhuma" ? "nenhuma" : ea.resultado === "venceu" ? "A" : "B";
+  const frases = {
+    ...(ea.frases?.length ? { A: ea.frases } : {}),
+    ...(eb.frases?.length ? { B: eb.frases } : {}),
+  };
+  return {
+    vencedora,
+    ...(Object.keys(frases).length > 0 ? { frases } : {}),
+    ...(ea.comentario ? { comentario: ea.comentario } : {}),
+  };
+}
 
 /** Sempre dinâmico: lê o store a cada abertura. Depois disso a tela anda sozinha no navegador. */
 export const dynamic = "force-dynamic";
@@ -63,13 +88,11 @@ function fatosDaCarta(letter: Letter, dossie: Dossie | undefined): string[] {
  * Tela cheia, fora da casca de abas do console, como a Central.
  */
 export default async function CalibrarPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  // Única tela do console que abre pela rede local (rede-local.ts): a rodada 3 é avaliada de outro aparelho.
-  await requireSession({ rede: true });
+  // Só no próprio Mac (rede-local.ts): a Alicia avalia no Mac do Luigi, com o nome dela no seletor.
+  await requireSession();
 
   const sp = await searchParams;
   const isDemo = demoRequested(sp);
-  // Pela rede local o resto do console responde 403: a tela não oferece link para lá.
-  const pelaRede = ehAcessoPelaRede(await headers(), isProductionRuntime());
   let avaliador = AVALIADOR_PADRAO;
   let erroDeAvaliador = "";
   try {
@@ -88,8 +111,8 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
     store.pesquisas(),
   ]);
 
-  // Progresso por avaliador: "avaliada" é a carta que ESTA pessoa já avaliou.
-  const lotes = resumoPorLote(comoAvaliador(letters, avaliador));
+  // Progresso por avaliador: "avaliada" é a carta (ou o par) que ESTA pessoa já avaliou.
+  const lotes = progressoDosLotes(letters, avaliador);
   const pedido = firstString(sp.lote)?.trim();
   // Sem ?lote=: o lote mais recente que ainda tem carta sem nota; se todos estão completos, o mais recente.
   const lote = pedido || (lotes.find((l) => l.avaliadas < l.total) ?? lotes[0])?.lote;
@@ -97,13 +120,59 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
 
   const porId = new Map(contacts.map((c) => [c.id, c]));
   const dossies = new Map<string, Dossie>();
-  const cartas: CartaNaTela[] = ordemDeCalibragem(doLote).map((letter) => {
-    const contact = porId.get(letter.contactId);
-    let dossie = dossies.get(letter.contactId);
+  const dossieDe = (contactId: string): Dossie | undefined => {
+    let dossie = dossies.get(contactId);
+    const contact = porId.get(contactId);
     if (!dossie && contact) {
       dossie = dossieDoContato(contact, contacts, companies, pesquisas);
-      dossies.set(letter.contactId, dossie);
+      dossies.set(contactId, dossie);
     }
+    return dossie;
+  };
+
+  // Lote com pares abre no modo por pares; o resto do lote (cartas sem par) fica de fora dele.
+  const agrupados = paresDoLote(doLote);
+  const porPares = agrupados.pares.length > 0;
+  const pares: ParNaTela[] = ordemDosPares(agrupados.pares, avaliador).map((par) => {
+    const { A, B } = ladosDoPar(par, avaliador);
+    const contact = porId.get(par.contactId);
+    const dossie = dossieDe(par.contactId);
+    const lado = (l: Letter) => ({
+      id: l.id,
+      assunto: l.toques[0]?.assunto ?? "",
+      corpo: l.toques[0]?.corpo ?? "",
+      estrategia: l.estrategia,
+      atributos: l.atributos,
+      ...(l.variante ? { variante: l.variante } : {}),
+    });
+    return {
+      chave: par.chave,
+      par: par.par,
+      primeiroNome: dossie?.primeiroNome ?? "",
+      cargo: dossie?.cargo ?? "",
+      empresa: dossie?.empresa ?? "",
+      foraDaBase: !contact,
+      fatos: [...new Set([...fatosDaCarta(A, dossie), ...fatosDaCarta(B, dossie)])],
+      A: lado(A),
+      B: lado(B),
+      escolha: escolhaNaTela(A, B, avaliador),
+    };
+  });
+  const foraDosPares = doLote.length - agrupados.pares.length * 2;
+
+  // A outra pessoa do seletor (Luigi para a Alicia, Alicia para o Luigi): as escolhas dela, já pelos
+  // lados A/B desta tela, só aparecem no colofão do fim do lote (antes disso, enviesaria).
+  const nomeDoOutro = avaliador === AVALIADOR_PADRAO ? "alicia" : AVALIADOR_PADRAO;
+  const escolhasDoOutro: Record<string, VencedoraDoPar> = {};
+  for (const par of agrupados.pares) {
+    const { A, B } = ladosDoPar(par, avaliador);
+    const e = escolhaNaTela(A, B, nomeDoOutro);
+    if (e) escolhasDoOutro[par.chave] = e.vencedora;
+  }
+
+  const cartas: CartaNaTela[] = (porPares ? [] : ordemDeCalibragem(doLote)).map((letter) => {
+    const contact = porId.get(letter.contactId);
+    const dossie = dossieDe(letter.contactId);
     const [t1, ...demais] = letter.toques;
     const nota = avaliacaoDe(letter, avaliador);
     return {
@@ -162,6 +231,36 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
         </div>
       ) : null}
 
+      {erroDeAvaliador ? null : (
+        <nav
+          aria-label="Quem está avaliando"
+          className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2"
+        >
+          <span className="text-xs font-semibold text-foreground">Quem está avaliando:</span>
+          {[...new Set<string>([...AVALIADORES_DO_SELETOR, avaliador])].map((nome) => {
+            const ativo = nome === avaliador;
+            return (
+              <Link
+                key={nome}
+                href={consoleHref("/interno/outbound/calibrar", isDemo, {
+                  ...(lote ? { lote } : {}),
+                  ...(nome === AVALIADOR_PADRAO ? {} : { avaliador: nome }),
+                })}
+                aria-current={ativo ? "page" : undefined}
+                className={
+                  ativo
+                    ? "rounded-full bg-foreground px-3 py-1 text-xs font-bold text-background"
+                    : "rounded-full border border-border-strong px-3 py-1 text-xs font-semibold text-foreground hover:bg-surface-hover"
+                }
+              >
+                {rotuloAvaliador(nome)}
+              </Link>
+            );
+          })}
+          <span className="text-xs text-foreground-muted">As notas de cada pessoa ficam separadas.</span>
+        </nav>
+      )}
+
       {erroDeAvaliador ? (
         <main className="pb-16">
           <p className="eyebrow">Calibrador</p>
@@ -169,14 +268,14 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
           <div className="mt-6 max-w-[52rem]">
             <EmptyState>
               {erroDeAvaliador} Abra de novo com o nome certo, por exemplo{" "}
-              <Link href={consoleHref("/interno/outbound/calibrar", isDemo, { avaliador: "alice" })} className={LINK}>
-                <Code>/interno/outbound/calibrar?avaliador=alice</Code>
+              <Link href={consoleHref("/interno/outbound/calibrar", isDemo, { avaliador: "alicia" })} className={LINK}>
+                <Code>/interno/outbound/calibrar?avaliador=alicia</Code>
               </Link>
               .
             </EmptyState>
           </div>
         </main>
-      ) : cartas.length === 0 || !lote ? (
+      ) : (cartas.length === 0 && pares.length === 0) || !lote ? (
         <main className="pb-16">
           <p className="eyebrow">Calibrador</p>
           <h1 className="mt-1.5 font-display text-h2 font-bold">Você enviaria esta carta?</h1>
@@ -204,28 +303,67 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
               </EmptyState>
             )}
           </div>
-          {pelaRede ? null : (
-            <p className="mt-6 text-small">
-              <Link href={consoleHref("/interno/outbound/central", isDemo)} className={LINK}>
-                Voltar para a Central
-              </Link>
-            </p>
-          )}
+          <p className="mt-6 text-small">
+            <Link href={consoleHref("/interno/outbound/central", isDemo)} className={LINK}>
+              Voltar para a Central
+            </Link>
+          </p>
         </main>
       ) : (
-        <Calibrador
-          key={`${avaliador}:${lote}`}
-          lote={lote}
-          lotes={lotes.map((l) => ({ lote: l.lote, total: l.total, avaliadas: l.avaliadas }))}
-          cartas={cartas}
-          isDemo={isDemo}
-          assinatura={SIGNATURE_TEXT}
-          abrirNoResumo={firstString(sp.ver) === "resumo"}
-          centralHref={pelaRede ? undefined : consoleHref("/interno/outbound/central", isDemo)}
-          avaliador={avaliador}
-          rotuloDoAvaliador={rotuloAvaliador(avaliador)}
-        />
+        <BoasVindasSeNaoForLuigi avaliador={avaliador} porPares={porPares}>
+          {porPares ? (
+            <CalibradorDePares
+              key={`${avaliador}:${lote}`}
+              lote={lote}
+              lotes={lotes.map((l) => ({ lote: l.lote, total: l.total, avaliadas: l.avaliadas }))}
+              pares={pares}
+              isDemo={isDemo}
+              assinatura={SIGNATURE_TEXT}
+              abrirNoResumo={firstString(sp.ver) === "resumo"}
+              centralHref={consoleHref("/interno/outbound/central", isDemo)}
+              avaliador={avaliador}
+              rotuloDoAvaliador={rotuloAvaliador(avaliador)}
+              foraDosPares={foraDosPares}
+              outro={{ nome: nomeDoOutro, rotulo: rotuloAvaliador(nomeDoOutro), escolhas: escolhasDoOutro }}
+              hrefDoOutro={consoleHref("/interno/outbound/calibrar", isDemo, {
+                lote,
+                ...(nomeDoOutro === AVALIADOR_PADRAO ? {} : { avaliador: nomeDoOutro }),
+              })}
+            />
+          ) : (
+            <Calibrador
+              key={`${avaliador}:${lote}`}
+              lote={lote}
+              lotes={lotes.map((l) => ({ lote: l.lote, total: l.total, avaliadas: l.avaliadas }))}
+              cartas={cartas}
+              isDemo={isDemo}
+              assinatura={SIGNATURE_TEXT}
+              abrirNoResumo={firstString(sp.ver) === "resumo"}
+              centralHref={consoleHref("/interno/outbound/central", isDemo)}
+              avaliador={avaliador}
+              rotuloDoAvaliador={rotuloAvaliador(avaliador)}
+            />
+          )}
+        </BoasVindasSeNaoForLuigi>
       )}
     </div>
+  );
+}
+
+/** A boas-vindas só aparece para quem não é o Luigi. */
+function BoasVindasSeNaoForLuigi({
+  avaliador,
+  porPares,
+  children,
+}: {
+  avaliador: string;
+  porPares: boolean;
+  children: React.ReactNode;
+}) {
+  if (avaliador === AVALIADOR_PADRAO) return <>{children}</>;
+  return (
+    <BoasVindas avaliador={avaliador} rotulo={rotuloAvaliador(avaliador)} porPares={porPares}>
+      {children}
+    </BoasVindas>
   );
 }

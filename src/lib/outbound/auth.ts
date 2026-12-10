@@ -226,7 +226,7 @@ export const getSession = cache(async (): Promise<Session | null> => {
 /**
  * Guard das páginas e actions do console: sem sessão, redireciona para o login.
  * Fora de produção, request que chegou por outro aparelho da rede local dá 404,
- * a não ser que a tela declare `{ rede: true }` (só o Calibrador; ver rede-local.ts).
+ * a não ser que a tela declare `{ rede: true }` (nenhuma declara hoje; ver rede-local.ts).
  */
 export async function requireSession(opts: { rede?: boolean } = {}): Promise<Session> {
   if (!opts.rede && ehAcessoPelaRede(await headers(), isProductionRuntime())) notFound();

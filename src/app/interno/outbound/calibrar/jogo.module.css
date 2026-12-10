@@ -1,0 +1,641 @@
+/*
+ * O jogo do Calibrador por pares. Duas tintas próprias, além das do console:
+ * o roxo de carimbo (de cartório, e o roxo de destaque da Alicia) e o verde de
+ * folha da plantação. A fonte serifada do sistema só aparece no colofão e nos
+ * carimbos: o resto continua sendo o console de sempre.
+ */
+
+.raiz {
+  --tinta: #5b3fa6;
+  --tinta-suave: rgb(91 63 166 / 0.1);
+  --folha: #3d8f4c;
+  --folha-clara: #6cc06f;
+  --terra: #8a6646;
+  --terra-escura: #6a4c33;
+  --flor: #8a5cd6;
+  --brilho: #e2a72e;
+  --serifa: var(--font-display);
+}
+
+/* ─── Mesa: MORK + plantação + placar ───────────────────────────────────── */
+
+.mork {
+  position: relative;
+  min-width: 0;
+}
+
+/* MORK mais compacto aqui: a carta é a estrela da tela. Especificidade maior que a do módulo dele. */
+.mork :global([data-tamanho="md"][data-estado]) {
+  --u: 6.5px;
+}
+
+.laco {
+  position: absolute;
+  left: calc(6.5px * 7.4);
+  top: calc(6.5px * 0.6);
+  width: 26px;
+  height: 17px;
+  rotate: -14deg;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.18));
+}
+
+/* No celular o MORK empilha e o laço perderia o lugar: some. */
+@media (max-width: 639px) {
+  .laco {
+    display: none;
+  }
+}
+
+.plantacao {
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  gap: 3px;
+}
+
+.canteiro {
+  position: relative;
+  display: grid;
+  place-items: end center;
+  height: 34px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, transparent 55%, rgb(138 102 70 / 0.1));
+  cursor: pointer;
+}
+
+.canteiro:hover {
+  background: linear-gradient(180deg, rgb(61 143 76 / 0.06) 0%, rgb(138 102 70 / 0.16));
+}
+
+.canteiro[aria-current="step"] {
+  box-shadow: inset 0 0 0 2px var(--tinta);
+}
+
+.canteiro svg {
+  width: 100%;
+  max-width: 30px;
+  height: auto;
+  image-rendering: pixelated;
+  shape-rendering: crispEdges;
+}
+
+.terra {
+  fill: var(--terra);
+}
+.terraEscura {
+  fill: var(--terra-escura);
+}
+.caule {
+  fill: var(--folha);
+}
+.folha {
+  fill: var(--folha-clara);
+}
+.flor {
+  fill: var(--flor);
+}
+.miolo {
+  fill: var(--brilho);
+}
+.brilho {
+  fill: var(--brilho);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cresce {
+    animation: cresce 420ms cubic-bezier(0.22, 1.4, 0.36, 1) both;
+    transform-origin: 50% 100%;
+  }
+  @keyframes cresce {
+    from {
+      transform: scaleY(0.2);
+      opacity: 0;
+    }
+  }
+}
+
+.marcos {
+  position: relative;
+  height: 1.1rem;
+  margin-top: 4px;
+}
+
+.marco {
+  position: absolute;
+  top: 0;
+  translate: -50% 0;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  color: var(--color-foreground-subtle);
+}
+
+.marco:first-child {
+  translate: 0 0;
+}
+
+.marco:last-child {
+  translate: -100% 0;
+}
+
+.marco[data-chegou="1"] {
+  color: var(--color-foreground);
+  font-weight: 600;
+}
+
+.coracao {
+  width: 11px;
+  height: 10px;
+  shape-rendering: crispEdges;
+}
+
+.ganho {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--folha);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ganho {
+    animation: ganho 1.2s ease-out both;
+  }
+  @keyframes ganho {
+    0% {
+      opacity: 0;
+      translate: 0 6px;
+    }
+    20% {
+      opacity: 1;
+      translate: 0 0;
+    }
+    80% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      translate: 0 -6px;
+    }
+  }
+}
+
+/* ─── Carimbo ───────────────────────────────────────────────────────────── */
+
+.carimbos {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.carimbo {
+  pointer-events: auto;
+  max-width: 19rem;
+  padding: 0.6rem 0.9rem 0.7rem;
+  border: 3px double var(--tinta);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.97);
+  color: var(--tinta);
+  rotate: -1.5deg;
+  box-shadow: 0 14px 30px -18px rgb(40 20 90 / 0.55);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .carimbo {
+    animation: bate 380ms cubic-bezier(0.2, 1.5, 0.4, 1) both;
+  }
+  @keyframes bate {
+    from {
+      opacity: 0;
+      scale: 1.6;
+      rotate: -8deg;
+    }
+  }
+}
+
+.carimboTitulo {
+  font-family: var(--serifa);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+
+.carimboSelo {
+  display: inline-grid;
+  place-items: center;
+  min-width: 7.5rem;
+  padding: 0.35rem 0.6rem;
+  border: 2px solid var(--tinta);
+  border-radius: 8px;
+  color: var(--tinta);
+  font-family: var(--serifa);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+  line-height: 1.2;
+  background: var(--tinta-suave);
+}
+
+.carimboSelo[data-ganho="0"] {
+  border-style: dashed;
+  color: var(--color-foreground-subtle);
+  border-color: var(--color-border-strong);
+  background: transparent;
+}
+
+.carimboSelo:nth-child(3n + 1)[data-ganho="1"] {
+  rotate: -2.5deg;
+}
+.carimboSelo:nth-child(3n + 2)[data-ganho="1"] {
+  rotate: 1.5deg;
+}
+.carimboSelo:nth-child(3n)[data-ganho="1"] {
+  rotate: -1deg;
+}
+
+/* ─── Colofão ───────────────────────────────────────────────────────────── */
+
+.colofao {
+  position: relative;
+  overflow: hidden;
+  padding: 2.25rem 1.25rem 2rem;
+  border-radius: 1.25rem;
+  background: #fffdf8;
+  box-shadow:
+    0 0 0 1px rgb(11 11 12 / 0.08),
+    0 30px 60px -40px rgb(30 20 60 / 0.45);
+}
+
+@media (min-width: 640px) {
+  .colofao {
+    padding: 3rem 3.5rem 2.5rem;
+  }
+}
+
+.serifa {
+  font-family: var(--serifa);
+}
+
+.versalete {
+  font-family: var(--serifa);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.14em;
+  color: var(--tinta);
+}
+
+.titulo {
+  font-family: var(--serifa);
+  font-size: clamp(2rem, 5vw, 3.1rem);
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.vinheta {
+  display: flex;
+  justify-content: center;
+  gap: 0.6rem;
+  margin: 1.4rem 0;
+}
+
+.vinheta span {
+  width: 6px;
+  height: 6px;
+  rotate: 45deg;
+  background: var(--tinta);
+  opacity: 0.6;
+}
+
+.ficha {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem 1.5rem;
+}
+
+@media (min-width: 640px) {
+  .ficha {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.ficha dt {
+  font-family: var(--serifa);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.12em;
+  font-size: 0.9rem;
+  color: var(--color-foreground-muted);
+}
+
+.ficha dd {
+  font-family: var(--serifa);
+  font-size: 1.7rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.bilhete {
+  position: relative;
+  padding: 1.25rem 1.4rem 1.1rem;
+  border-radius: 4px;
+  background: #fbf6e6;
+  box-shadow:
+    0 1px 0 rgb(0 0 0 / 0.04),
+    0 18px 30px -24px rgb(60 40 10 / 0.5);
+  rotate: -0.6deg;
+  font-family: var(--serifa);
+  font-size: 1.06rem;
+  line-height: 1.6;
+}
+
+.bilhete::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  width: 84px;
+  height: 20px;
+  translate: -50% 0;
+  rotate: 2deg;
+  background: rgb(138 92 214 / 0.22);
+}
+
+.roxo {
+  color: var(--flor);
+}
+
+/* ─── Confete de revisão ────────────────────────────────────────────────── */
+
+.confete {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.confete span {
+  position: absolute;
+  top: -2rem;
+  font-family: var(--serifa);
+  font-weight: 700;
+  animation: cai var(--dur) cubic-bezier(0.3, 0.6, 0.5, 1) var(--atraso) both;
+}
+
+@keyframes cai {
+  from {
+    translate: 0 0;
+    rotate: 0deg;
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  to {
+    translate: var(--deriva) 105vh;
+    rotate: var(--giro);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confete {
+    display: none;
+  }
+}
+
+/* ─── A mesa fala a língua do MORK (mesmo vidro de fósforo do placar da Central) ─── */
+
+.mesa {
+  position: relative;
+  isolation: isolate;
+  overflow: visible;
+  border-radius: 1.25rem;
+  color: #e9f5ec;
+  background:
+    radial-gradient(50rem 18rem at 12% -30%, rgb(70 235 126 / 0.16), transparent 60%),
+    radial-gradient(36rem 18rem at 100% 130%, rgb(70 235 126 / 0.08), transparent 65%),
+    linear-gradient(180deg, #08170f 0%, #050f09 100%);
+  box-shadow: 0 24px 48px -32px rgb(6 40 20 / 0.6);
+}
+
+.mesa::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgb(255 255 255 / 0.018) 0 1px, transparent 1px 3px);
+}
+
+.rotuloMono {
+  font-family: ui-monospace, Menlo, Monaco, monospace;
+  font-size: 0.6875rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgb(134 255 168 / 0.85);
+}
+
+.mesa .canteiro {
+  background: linear-gradient(180deg, transparent 50%, rgb(134 255 168 / 0.05));
+}
+
+.mesa .canteiro:hover {
+  background: linear-gradient(180deg, rgb(134 255 168 / 0.05), rgb(134 255 168 / 0.12));
+}
+
+.mesa .canteiro[aria-current="step"] {
+  box-shadow: inset 0 0 0 1.5px rgb(134 255 168 / 0.85);
+}
+
+.mesa .marco {
+  color: rgb(233 245 236 / 0.45);
+}
+
+.mesa .marco[data-chegou="1"] {
+  color: #86ffa8;
+}
+
+.mesa .ganho {
+  color: #86ffa8;
+}
+
+.mesa .terra {
+  fill: #7a5a3e;
+}
+
+.mesa .terraEscura {
+  fill: #5a4029;
+}
+
+@media (forced-colors: active) {
+  .mesa {
+    background: Canvas;
+    color: CanvasText;
+  }
+  .mesa::after {
+    display: none;
+  }
+}
+
+/* ─── O recado do Luigi ─────────────────────────────────────────────────── */
+
+.recado {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 2rem 1rem;
+  color: #e9f5ec;
+  background:
+    radial-gradient(40rem 26rem at 50% 30%, rgb(138 92 214 / 0.28), transparent 65%),
+    radial-gradient(60rem 30rem at 50% 120%, rgb(70 235 126 / 0.1), transparent 60%),
+    linear-gradient(180deg, #08170f 0%, #040b07 100%);
+}
+
+.recadoCaixa {
+  position: relative;
+  width: min(100%, 52rem);
+  min-width: 0;
+}
+
+.morkRecado {
+  display: flex;
+  justify-content: center;
+}
+
+.morkRecado :global([data-tamanho="lg"]) {
+  width: 100%;
+  min-width: 0;
+}
+
+.lacoGrande {
+  left: calc(18px * 7.4);
+  top: calc(18px * 0.7);
+  width: 64px;
+  height: 32px;
+}
+
+@media (max-width: 639px) {
+  .lacoGrande {
+    display: none;
+  }
+}
+
+.recadoBotao {
+  min-height: 3rem;
+  padding: 0 2rem;
+  border-radius: 1rem;
+  background: #8a5cd6;
+  color: #fff;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 700;
+  box-shadow: 0 12px 30px -14px rgb(138 92 214 / 0.8);
+}
+
+.recadoBotao:hover {
+  background: #7a4cc6;
+}
+
+.coracoesSobem {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.coracoesSobem span {
+  position: absolute;
+  bottom: -2rem;
+  opacity: 0;
+}
+
+.coracoesSobem svg {
+  width: var(--tam);
+  height: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .coracoesSobem span {
+    animation: sobe var(--dur) linear var(--atraso) infinite;
+  }
+  @keyframes sobe {
+    0% {
+      translate: 0 0;
+      opacity: 0;
+    }
+    15% {
+      opacity: 0.7;
+    }
+    85% {
+      opacity: 0.5;
+    }
+    100% {
+      translate: 12px -105vh;
+      opacity: 0;
+    }
+  }
+}
+
+.reverRecado {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  opacity: 0.55;
+  transition: opacity 160ms ease;
+}
+
+.reverRecado:hover,
+.reverRecado:focus-visible {
+  opacity: 1;
+  background: var(--tinta-suave);
+}
+
+.reverRecado svg {
+  width: 16px;
+  height: auto;
+}
+
+.coracaoFinal svg {
+  width: 30px;
+  height: auto;
+  filter: drop-shadow(0 0 8px rgb(138 92 214 / 0.7));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .coracaoFinal {
+    animation: bate-coracao 2.4s ease-in-out infinite;
+  }
+  @keyframes bate-coracao {
+    0%,
+    100% {
+      scale: 1;
+    }
+    12% {
+      scale: 1.18;
+    }
+    24% {
+      scale: 1;
+    }
+    36% {
+      scale: 1.12;
+    }
+  }
+}

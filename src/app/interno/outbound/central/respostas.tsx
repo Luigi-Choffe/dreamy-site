@@ -17,9 +17,9 @@ import type { Contact } from "@/lib/outbound/types";
 import type { DashboardData } from "../data";
 import { FormComEstado } from "../form-com-estado";
 import { SubmitButton } from "../pending";
-import { Chip, Code, ContactCell, EmptyState, fmtQuando, REPLY_CLASS_TONES } from "../ui";
+import { Chip, Code, ContactCell, fmtQuando, REPLY_CLASS_TONES } from "../ui";
 import { responderAoLeadAction } from "./respostas-actions";
-import { CAIXA, ROTULO } from "./secoes";
+import { CAIXA, ROTULO, Vazio } from "./secoes";
 
 /**
  * Bloco "Respostas esperando você" da Central (PRD-PROSPECT §6.6, §13.3): cada
@@ -86,9 +86,12 @@ function Cartao({
   return (
     <article
       aria-labelledby={tituloId}
-      className={`${CAIXA} p-5 lg:p-6 ${f.quente ? "border-brand-strong/60 ring-2 ring-brand/30" : ""}`}
+      className={`${CAIXA} relative overflow-hidden p-5 lg:p-6 ${f.quente ? "border-brand-strong/40" : ""}`}
     >
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      {f.quente ? (
+        <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-brand shadow-[0_0_12px_rgb(70_235_126/0.6)]" />
+      ) : null}
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border pb-4">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {f.quente ? <Chip tone="success">interessado</Chip> : null}
           <h3 id={tituloId} className="text-small">
@@ -113,13 +116,13 @@ function Cartao({
         </p>
       </header>
 
-      <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+      <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-8">
         <div className="min-w-0">
           <p className={ROTULO}>O que {primeiroNomeDe(contato) || "a pessoa"} escreveu</p>
           <p className="mt-1 truncate text-xs text-foreground-subtle" title={item.assunto}>
             {item.assunto || "(sem assunto)"}
           </p>
-          <blockquote className="mt-2 max-h-64 overflow-y-auto rounded-lg border-l-4 border-brand/50 bg-background-secondary/50 px-4 py-3 text-small whitespace-pre-line text-foreground">
+          <blockquote className="mt-2.5 max-h-64 overflow-y-auto rounded-lg border-l-2 border-brand bg-background-secondary/60 px-4 py-3 text-small leading-relaxed whitespace-pre-line text-foreground">
             {semEnderecos(item.texto).trim() || "(sem texto legível)"}
           </blockquote>
           <p className="mt-3 text-xs text-foreground-muted">
@@ -244,10 +247,10 @@ export function RespostasEsperando({
   const fila = filaDeRespostas(data.inbox, data.deals, agora);
   if (fila.length === 0) {
     return (
-      <EmptyState>
-        Nenhuma resposta esperando você. O vigia da caixa grava as novas sozinho e avisa no Mac. Para ver se ele está
-        rodando: <Code>pnpm outbound:caixa status</Code>
-      </EmptyState>
+      <Vazio titulo="Nenhuma resposta esperando você">
+        O vigia da caixa grava as novas sozinho e avisa no Mac. Para ver se ele está rodando:{" "}
+        <Code>pnpm outbound:caixa status</Code>
+      </Vazio>
     );
   }
   const contatos = new Map(data.contacts.map((c) => [c.id, c]));

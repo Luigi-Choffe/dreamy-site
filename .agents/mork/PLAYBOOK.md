@@ -183,41 +183,31 @@ sessão ou do Luigi (campos `classificacao` e `rascunho` do documento).
 | Log com `reconectando` e motivo `auth`            | senha de app revogada: `pnpm outbound:mailbox setup` (o vigia espera 15 minutos entre tentativas, não martela o login)                                  |
 | Vigia desligado (antes de instalar o LaunchAgent) | valem as linhas manuais da tabela de cartas acima (`outbound:reply` no mesmo dia, supressão à mão do bounce)                                            |
 
-### Calibrador por avaliador e pela rede local (rodadas 3 e 4)
+### Calibrador por avaliador (rodadas 3 e 4)
 
 Cada carta guarda uma nota por pessoa (`avaliacoes.<nome>`; a do Luigi também
-fica em `avaliacao`, como antes). Quem avalia vem da URL: `?avaliador=alice`
-(só letras minúsculas); sem o parâmetro, vale o Luigi. A tela mostra "Avaliando
-como Alice" e o progresso é o dela.
+fica em `avaliacao`, como antes) e, no modo por pares, uma escolha por pessoa
+(`escolhasPar.<nome>`). Quem avalia vem da URL: `?avaliador=alicia` (só letras
+minúsculas); sem o parâmetro, vale o Luigi. No topo do Calibrador há o seletor
+"Quem está avaliando: Luigi / Alicia", que troca o `?avaliador=` sem misturar as
+notas; para a Alicia aparece antes uma tela curta de boas-vindas (como avaliar, o
+que é a escolha A/B, nada é enviado).
 
-Para a Alice avaliar do aparelho dela, na MESMA Wi-Fi do Mac:
+Decisão de 2026-12-09: a Alicia avalia **no próprio Mac do Luigi**. Pela rede
+local nada do console abre (nem o Calibrador): `CAMINHOS_ABERTOS_NA_REDE` em
+`src/lib/outbound/rede-local.ts` está vazio e tudo responde 403 fora do
+localhost. Link: `http://localhost:3000/interno/outbound/calibrar?lote=<lote>&avaliador=alicia`
+(ou o seletor no topo da tela).
 
-```bash
-grep OUTBOUND_AUTH_DISABLED .env.local     # precisa ser true: pela rede não há tela de login
-pnpm dev                                   # o next dev já escuta na rede (linha "Network:" na saída); -H 0.0.0.0 deixa explícito
-ipconfig getifaddr en0                     # IP do Mac na Wi-Fi, ex.: 192.168.15.2
-```
-
-Link para ela: `http://<IP do Mac>:3000/interno/outbound/calibrar?lote=<lote>&avaliador=alice`.
-Se o macOS perguntar se o `node` pode aceitar conexões de entrada, permitir. Pela
-rede, SÓ o Calibrador abre (e as Server Actions dele, que só gravam nota): o resto
-do console, o login e a API respondem 403 ("só abre no próprio Mac"), e o link da
-Central some da tela dela. No próprio Mac nada muda. A recarga automática do `next
-dev` não funciona no aparelho dela (o Next bloqueia o websocket de outra origem):
-é esperado e não atrapalha a avaliação.
-
-Limites: com o login local desligado, qualquer pessoa na mesma Wi-Fi que abrir o
-link consegue gravar nota. A trava lê os cabeçalhos da requisição, que podem ser
-forjados por quem quiser atacar: serve contra acesso por engano, não contra
-ataque. Use só na rede de casa e durante a sessão. Fora de casa seria preciso um
-túnel, e túnel com `OUTBOUND_AUTH_DISABLED=true` publica o Calibrador na internet:
-não fazer.
+Lote com pares (docs/CALIBRAGEM-PARES.md) abre no modo por pares: duas cartas
+do mesmo lead lado a lado, escolha A, B ou "nenhuma serve", e toque nas frases
+(um toque, ruim; dois, boa; três, limpa).
 
 Depois da rodada:
 
 ```bash
-pnpm outbound:cartas aprender --lote <lote> --avaliador alice     # preferências dela (arquivo preferencias-<lote>-alice.json)
-pnpm outbound:cartas aprender --lote <lote> --comparar luigi,alice  # onde concordam, onde discordam, reescritas de cada um
+pnpm outbound:cartas aprender --lote <lote> --avaliador alicia     # preferências dela (arquivo preferencias-<lote>-alicia.json)
+pnpm outbound:cartas aprender --lote <lote> --comparar luigi,alicia  # onde concordam, onde discordam, reescritas de cada um
 ```
 
 ### Pesquisa da empresa antes da carta (THAO, PRD-PROSPECT §14 melhoria 3)

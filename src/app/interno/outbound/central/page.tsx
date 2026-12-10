@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { cache, Suspense } from "react";
 import { forecastCadence } from "@/lib/outbound/agenda-core";
 import { requireSession } from "@/lib/outbound/auth";
 import { resumoCaixa } from "@/lib/outbound/caixa-core";
+import { empresaDoContato } from "@/lib/outbound/cartas-core";
+import { envioDeCartasAtivo, MAILBOX_CAP_MAXIMO, tetoConfigurado, tetoDoDia } from "@/lib/outbound/cartas-envio";
 import {
   agruparPorDia,
   BASE_MINIMA_GARGALO,
@@ -17,31 +20,48 @@ import {
   type SituacaoCampanha,
 } from "@/lib/outbound/central-core";
 import { getOutboundEnv, sendDateKey } from "@/lib/outbound/config";
-import { dailyCap, usedTodayCount } from "@/lib/outbound/engine";
-import { evaluateGuardRails } from "@/lib/outbound/guardrails";
-import { campaignMetrics, meetingStats, stepFunnel } from "@/lib/outbound/metrics";
+import { dailyCap } from "@/lib/outbound/engine";
+import { campaignMetrics, stepFunnel } from "@/lib/outbound/metrics";
 import { falaDoMork } from "@/lib/outbound/mork-fala";
+import { mapaDePesquisa } from "@/lib/outbound/pesquisa";
+import {
+  coberturaDePesquisa,
+  filaDeCartas,
+  funil as calcularFunil,
+  leadsAptosSemCarta,
+  lerEscopo,
+  lerPeriodo,
+  linhasDosLeads,
+  placarDaCarta,
+  proximasAcoes,
+  ROTULO_PERIODO,
+  rodadasDeCalibragem,
+  tendencia as calcularTendencia,
+  totaisDoEscopo,
+  veredito as calcularVeredito,
+} from "@/lib/outbound/placar-core";
 import { filaDeRespostas } from "@/lib/outbound/resposta-core";
 import { SIGNATURE_TEXT } from "@/lib/outbound/signature";
-import { consoleHref, demoRequested, loadDashboardData, type SearchParams } from "../data";
+import { consoleHref, demoRequested, type SearchParams } from "../data";
+import { MorkCrt } from "../mork-crt";
 import {
   BounceChip,
   campaignTitle,
   Chip,
   type ChipTone,
   Code,
-  EmptyState,
   fmtDateTime,
   fmtInt,
   fmtPct,
   fmtQuando,
   plural,
 } from "../ui";
-import { MorkCrt } from "../mork-crt";
 import { lerAutoLog } from "./auto-log";
-import { BlocoCartas } from "./cartas";
-import { RespostasEsperando } from "./respostas";
+import { LotesDeCartas, RespostasDasCartasBloco } from "./cartas";
 import { AutoAtualiza, PreviaEmails, type PreviaCampanhaProps } from "./central-client";
+import { carregarCentral } from "./dados";
+import { Comparacao, fmtTaxaFina, FunilETendencia, PainelDoPlacar, ProximaAcao, Qualidade } from "./placar";
+import { RespostasEsperando } from "./respostas";
 import {
   AgoraItem,
   CAIXA,
@@ -53,11 +73,11 @@ import {
   fmtDiaCabecalho,
   fmtDiaRelativo,
   fmtQuandoRelativo,
-  fmtTaxa,
   Glifo,
   IconeTipo,
   LegendaCiclos,
   Medidor,
+  Pixel,
   resumoDoCiclo,
   ROTULO,
   ROTULO_ESTADO,
@@ -65,6 +85,7 @@ import {
   Secao,
   TOM_ESTADO,
   type Tom,
+  Vazio,
 } from "./secoes";
 
 /** Sempre dinâmico: lê o store e o log local a cada request (e a cada auto-atualização). */
@@ -104,22 +125,140 @@ function firstString(value: string | string[] | undefined): string | undefined {
 
 const LINK = "font-semibold text-brand-strong underline underline-offset-2 hover:text-foreground";
 
+/** Uma leitura por request, mesmo com dois pedaços da página pedindo os dados. */
+const lerDados = cache(async (isDemo: boolean) => {
+  const [data, logTexto] = await Promise.all([carregarCentral(isDemo), lerAutoLog(isDemo)]);
+  return { data, logTexto };
+});
+
 /**
- * Central (PRD-PROSPECT §6.7): a operação inteira numa tela, só leitura.
+ * Central (PRD-PROSPECT §6.7): a operação inteira numa tela, só leitura, com o
+ * placar da carta única no topo ("estamos indo bem ou não?").
  * Tela cheia, fora da casca de 11 abas do console; atualiza sozinha a cada 30 s.
+ * O cabeçalho sai na hora; o resto chega por streaming quando os dados chegam
+ * (no banco, quase sempre da memória: dados.ts).
  */
 export default async function OutboundCentralPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   await requireSession();
 
   const sp = await searchParams;
   const isDemo = demoRequested(sp);
-  const [data, logTexto] = await Promise.all([loadDashboardData(isDemo), lerAutoLog(isDemo)]);
+
+  return (
+    <div data-app="console" className="mx-auto w-full max-w-[86rem] px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">
+      {/* Luz ambiente (decorativa): a mesma do console, para o vidro ter o que desfocar. */}
+      <div
+        aria-hidden
+        className="pointer-events-none fixed inset-0 -z-10"
+        style={{
+          background:
+            "radial-gradient(50rem 30rem at 12% -6%, rgb(70 235 126 / 0.08), transparent 60%), radial-gradient(44rem 26rem at 88% 10%, rgb(70 235 126 / 0.05), transparent 65%)",
+        }}
+      />
+
+      {isDemo ? (
+        <div className="mb-8 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-warning/40 bg-warning-soft px-4 py-2.5 text-small text-foreground">
+          <span className="rounded-full bg-warning px-2 py-0.5 font-mono text-[0.6875rem] font-semibold tracking-[0.14em] text-background uppercase">
+            Demo
+          </span>
+          <span>
+            Dados simulados por <Code>pnpm outbound:demo</Code>. Nenhum número aqui é real.
+          </span>
+          <Link href="/interno/outbound/central" className={LINK}>
+            Sair do modo demo
+          </Link>
+        </div>
+      ) : null}
+
+      <header className="flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
+        <div className="min-w-0">
+          <p className="eyebrow">MORK nas campanhas</p>
+          <h1 className="mt-2 font-display text-h2 leading-(--leading-display) font-bold tracking-(--tracking-display)">
+            Central
+          </h1>
+          <p className="mt-3 max-w-[60ch] text-body leading-relaxed text-foreground-muted">
+            Se a máquina está marcando reuniões, o que fazer agora e tudo o que ela fez, numa tela só. Aqui você
+            responde quem respondeu; para o resto da operação, use o console.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+          <Suspense
+            fallback={
+              <p className="flex items-center gap-2 text-xs text-foreground-muted" role="status">
+                <span aria-hidden className="pulse-live size-2 shrink-0 rounded-full bg-brand" />
+                lendo os dados
+              </p>
+            }
+          >
+            <EstadoDaLeitura isDemo={isDemo} />
+          </Suspense>
+          <Link
+            href={consoleHref("/interno/outbound", isDemo)}
+            className="group inline-flex items-center gap-1.5 rounded-full bg-foreground px-4 py-2 text-xs font-semibold text-background shadow-sm transition-[background-color,box-shadow] duration-(--duration-fast) hover:bg-foreground/85 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            Abrir console
+            <span aria-hidden className="transition-transform duration-(--duration-fast) group-hover:translate-x-0.5">
+              →
+            </span>
+          </Link>
+        </div>
+      </header>
+
+      <Suspense fallback={<EsqueletoDaCentral />}>
+        <CorpoDaCentral sp={sp} isDemo={isDemo} />
+      </Suspense>
+    </div>
+  );
+}
+
+/** Horário da leitura e o botão de atualizar (no cabeçalho). */
+async function EstadoDaLeitura({ isDemo }: { isDemo: boolean }) {
+  const { data } = await lerDados(isDemo);
+  const now = new Date();
+  const idadeS = Math.max(0, Math.round((now.getTime() - Date.parse(data.lidoEm)) / 1000));
+  return (
+    <div className="flex flex-col items-start gap-1 sm:items-end">
+      <AutoAtualiza horario={horarioFmt.format(now)} iso={now.toISOString()} />
+      <p className="pl-4 text-[0.6875rem] text-foreground-subtle tabular-nums sm:pl-0">
+        {data.deCache
+          ? `dados lidos do banco há ${idadeS < 60 ? `${idadeS} s` : `${Math.round(idadeS / 60)} min`}${idadeS > 20 ? ", relendo por trás" : ""}`
+          : data.leituraMs !== null
+            ? `leitura em ${(data.leituraMs / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`
+            : null}
+      </p>
+    </div>
+  );
+}
+
+/** O que aparece enquanto os dados não chegam: a forma da página, sem número inventado. */
+function EsqueletoDaCentral() {
+  return (
+    <div className="mt-10 flex flex-col gap-6" aria-busy="true">
+      <div
+        data-theme="dark"
+        className="flex min-h-[29rem] items-center justify-center rounded-2xl border border-[#173d27] bg-[#07140d] font-mono text-xs tracking-[0.14em] text-foreground-muted uppercase"
+      >
+        <span className="flex items-center gap-2">
+          <span aria-hidden className="pulse-live size-2 rounded-full bg-brand" />
+          Lendo o placar no banco
+        </span>
+      </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className={`${CAIXA} h-40 animate-pulse motion-reduce:animate-none`} />
+        <div className={`${CAIXA} h-40 animate-pulse motion-reduce:animate-none`} />
+      </div>
+    </div>
+  );
+}
+
+async function CorpoDaCentral({ sp, isDemo }: { sp: SearchParams; isDemo: boolean }) {
+  const { data, logTexto } = await lerDados(isDemo);
   const now = new Date();
   const env = getOutboundEnv();
   const fuso = env.utcOffset;
   const hojeKey = sendDateKey(now, fuso);
 
-  // ── Agora ──────────────────────────────────────────────────────────────────
+  // ── Ciclos e caixa ─────────────────────────────────────────────────────────
   const ciclos = logTexto ? parseAutoLog(logTexto) : [];
   const ultimoCiclo = ciclos.at(-1);
   const estadoUltimo = ultimoCiclo ? estadoDoCiclo(ultimoCiclo, now) : null;
@@ -131,7 +270,6 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
     now.getTime() - cicloEsperado.getTime() > 2 * 60_000 &&
     Date.parse(ultimoCiclo.startedAt) < cicloEsperado.getTime() - 60_000;
   const cap = dailyCap(data.state, env, now);
-  const usados = usedTodayCount(data.sends, now, fuso);
   const pendentes = data.sends.filter((s) => s.status === "pending").length;
   // Caixa própria (ADR-029): só o núcleo puro, `caixa-imap` puxa `node:net` e não entra em página.
   const caixa = resumoCaixa(data.inbox, data.sends, {
@@ -141,18 +279,57 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
   });
   const breakerAt = data.state.breakerTrippedAt;
 
-  // ── Resultado ──────────────────────────────────────────────────────────────
-  const rails = evaluateGuardRails(data.sends);
-  const entregues = data.sends.filter((s) => s.status === "delivered").length;
-  // Agendados no Resend e cancelados antes de sair: não contam como enviados, mas explicam a diferença
-  // para o total de registros de envio.
-  const cancelados = data.sends.filter((s) => s.status === "canceled").length;
-  const reunioes = meetingStats(data.deals, data.replies);
-  const respostasReais = data.replies.filter((r) => r.classification !== "ooo");
-  const foraDoEscritorio = data.replies.length - respostasReais.length;
-  const interessados = new Set(data.replies.filter((r) => r.classification === "interested").map((r) => r.contactId))
-    .size;
-  const taxaResposta = rails.sent > 0 ? respostasReais.length / rails.sent : null;
+  // ── Placar (placar-core.ts) ────────────────────────────────────────────────
+  const escopo = lerEscopo(firstString(sp.escopo));
+  const periodo = lerPeriodo(firstString(sp.periodo));
+  const linhas = linhasDosLeads(data);
+  const placar = placarDaCarta(data, now, undefined, linhas);
+  const totaisCartas = totaisDoEscopo(data, "cartas", linhas);
+  const totaisMolde = totaisDoEscopo(data, "molde", linhas);
+  const sinal = calcularVeredito(placar, { breaker: Boolean(breakerAt), molde: totaisMolde });
+  const funilAtual = calcularFunil(data, escopo, periodo, now, fuso, linhas);
+  const tendenciaAtual = calcularTendencia(data, escopo, periodo, now, fuso, linhas);
+
+  const rodadas = rodadasDeCalibragem(data.letters);
+  const fila = filaDeCartas(data.letters);
+  const pesquisa = coberturaDePesquisa(
+    mapaDePesquisa({
+      contacts: data.contacts,
+      companies: data.companies,
+      pesquisas: data.pesquisas,
+      empresaDoContato: (c) => empresaDoContato(c, data.companies),
+    }),
+    data.pesquisas,
+    now,
+  );
+  const aptos = leadsAptosSemCarta(data.contacts, data.sends, data.letters, data.enrollments);
+  const filaResp = filaDeRespostas(data.inbox, data.deals, now);
+  const quentes = filaResp.filter((f) => f.quente).length;
+  const outrasResp = filaResp.filter((f) => !f.quente && f.estado !== "aguardando-reuniao").length;
+  const acoes = proximasAcoes({
+    interessadosEsperando: quentes,
+    outrasRespostasEsperando: outrasResp,
+    breaker: Boolean(breakerAt),
+    vigiaAtrasado: caixa.vigiaAtrasado,
+    vigiaNuncaLeu: caixa.ultimaLeituraEm === undefined,
+    ultimoCicloFalhou: estadoUltimo === "falhou",
+    lotesEsperandoAprovacao: fila.lotesEsperandoAprovacao,
+    calibragemEsperando: rodadas.filter((r) => r.esperando),
+    empresasSemPesquisa: pesquisa.semPesquisa,
+    leadsAptos: aptos,
+    operador: (data.settings.operadorNome ?? "").split(" ")[0] || "Luigi",
+  });
+
+  // ── Saúde do envio pela caixa própria (ADR-027/028) ───────────────────────
+  let tetoCfg: number | null = null;
+  let erroDoTeto: string | null = null;
+  try {
+    tetoCfg = tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP);
+  } catch (err) {
+    erroDoTeto = err instanceof Error ? err.message : String(err);
+  }
+  const hojeNaCaixa = tetoCfg === null ? null : tetoDoDia(data.sends, now, fuso, tetoCfg);
+  const cartasLigadas = envioDeCartasAtivo(process.env.OUTBOUND_CARTAS_ATIVO);
 
   // ── Esteira ────────────────────────────────────────────────────────────────
   const fluxo = esteira(data);
@@ -214,6 +391,10 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
     .filter((c) => c.m.sent > 0 || c.m.enrollmentsTotal > 0 || c.status.situacao !== "aguardando")
     .sort((a, b) => b.m.sent - a.m.sent);
   const foraDaLista = todas.length - campanhas.length;
+  // Motivo repetido em várias campanhas (ex.: o molde inteiro pausado no mesmo dia) aparece uma vez, no topo da lista.
+  const porMotivo = new Map<string, number>();
+  for (const c of campanhas) porMotivo.set(c.status.motivo, (porMotivo.get(c.status.motivo) ?? 0) + 1);
+  const motivoComum = [...porMotivo.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1])[0];
 
   // ── O que está saindo ──────────────────────────────────────────────────────
   const previas: PreviaCampanhaProps[] = campanhas.map(({ def, m, status }) => ({
@@ -256,16 +437,12 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
   const falhasNaFaixa = estados.filter((e) => e === "falhou").length;
   const ultimaFalha = [...faixa].reverse().find((c) => estadoDoCiclo(c, now) === "falhou");
 
-  // ── A fala do MORK (mork-fala.ts): mesmos números do Agora, na voz dele ─────
-  const fila = filaDeRespostas(data.inbox, data.deals, now);
+  // ── A fala do MORK (mork-fala.ts): mesmos números do topo, na voz dele ─────
   const fala = falaDoMork({
     agora: now,
     utcOffset: fuso,
     nome: data.settings.operadorNome,
-    respostas: {
-      interessados: fila.filter((f) => f.quente).length,
-      outras: fila.filter((f) => !f.quente && f.estado !== "aguardando-reuniao").length,
-    },
+    respostas: { interessados: quentes, outras: outrasResp },
     alertas: {
       breaker: Boolean(breakerAt),
       pendentes,
@@ -274,108 +451,231 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
       vigiaAtrasado: caixa.vigiaAtrasado,
       vigiaNuncaLeu: caixa.ultimaLeituraEm === undefined,
     },
-    reunioes: reunioes.geradas,
+    reunioes: totaisCartas.reunioes + totaisMolde.reunioes,
     automacao: { armada: data.state.armed },
-    enviosHoje: { usados, limite: cap },
+    enviosHoje: { usados: hojeNaCaixa?.usadosHoje ?? 0, limite: hojeNaCaixa?.teto ?? cap },
     proximoCiclo,
   });
 
   const semDados = data.contacts.length === 0 && data.sends.length === 0 && data.enrollments.length === 0;
+  const respostasNoTopo = filaResp.length > 0;
+  const blocoDeRespostas = (
+    <Secao
+      id="respostas"
+      titulo="Respostas esperando você"
+      nota="Responder em menos de 1 hora é o que mais converte. Nada sai sem o seu clique."
+    >
+      <RespostasEsperando data={data} agora={now} utcOffset={fuso} />
+    </Secao>
+  );
+  const noPeriodo = periodo === "tudo" ? "até hoje" : `nos últimos ${ROTULO_PERIODO[periodo]}`;
+  const linkEscopo = (e: string) =>
+    `${consoleHref("/interno/outbound/central", isDemo, { escopo: e, periodo: "tudo" })}#funil`;
 
   return (
-    <div data-app="console" className="mx-auto w-full max-w-[86rem] px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">
-      {/* Luz ambiente (decorativa): a mesma do console, para o vidro ter o que desfocar. */}
-      <div
-        aria-hidden
-        className="pointer-events-none fixed inset-0 -z-10"
-        style={{
-          background:
-            "radial-gradient(50rem 30rem at 12% -6%, rgb(70 235 126 / 0.08), transparent 60%), radial-gradient(44rem 26rem at 88% 10%, rgb(70 235 126 / 0.05), transparent 65%)",
-        }}
-      />
+    <div className="mt-10 flex flex-col gap-12 lg:gap-16">
+      {/* 1. O placar: estamos indo bem ou não? */}
+      <PainelDoPlacar placar={placar} veredito={sinal} isDemo={isDemo} molde={totaisMolde} />
 
-      {data.isDemo ? (
-        <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-warning/60 bg-warning/10 px-4 py-2.5 text-small text-foreground">
-          <span className="rounded-full bg-warning px-2 py-0.5 text-xs font-bold tracking-wide text-background uppercase">
-            Demo
-          </span>
-          <span>
-            Dados simulados por <Code>pnpm outbound:demo</Code>. Nenhum número aqui é real.
-          </span>
-          <Link href="/interno/outbound/central" className={LINK}>
-            Sair do modo demo
-          </Link>
+      {/* 2. O MORK fala o momento; ao lado, o que o Luigi faz agora. */}
+      <Secao
+        id="agora"
+        titulo="Faça agora"
+        nota={
+          acoes.length > 0
+            ? "O MORK lê o momento; o que depende de você vem em ordem de urgência."
+            : "O MORK lê o momento. Nada depende de você agora."
+        }
+      >
+        <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:items-center xl:gap-10">
+          <div className="min-w-0" aria-label="O MORK agora" role="group">
+            <MorkCrt tamanho="md" estado={fala.estado} frases={fala.frases} />
+          </div>
+          <ProximaAcao
+            acoes={acoes}
+            isDemo={isDemo}
+            emDia={`A máquina segue sozinha. Próximo ciclo ${fmtQuandoRelativo(proximoCiclo.toISOString(), now, fuso)}.`}
+          />
         </div>
-      ) : null}
+      </Secao>
 
-      <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
-        <div className="min-w-0">
-          <p className="eyebrow">{data.settings.empresaNome} · MORK nas campanhas</p>
-          <h1 className="mt-1.5 font-display text-h2 font-bold">Central</h1>
-          <p className="mt-2 max-w-[62ch] text-small text-foreground-muted">
-            Tudo o que a máquina fez, está fazendo e vai fazer nas campanhas, numa tela só. Aqui você responde quem
-            respondeu; para o resto da operação, use o console.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <AutoAtualiza horario={horarioFmt.format(now)} iso={now.toISOString()} />
-          <Link
-            href={consoleHref("/interno/outbound", isDemo)}
-            className="text-xs text-foreground-muted underline underline-offset-2 hover:text-foreground"
-          >
-            abrir console
-          </Link>
-        </div>
-      </header>
+      {respostasNoTopo ? blocoDeRespostas : null}
 
-      {/* O MORK em pessoa: monitor de tubo falando o resumo do momento. */}
-      <section aria-label="O MORK agora" className="mt-6">
-        <MorkCrt tamanho="lg" estado={fala.estado} frases={fala.frases} />
-      </section>
+      {/* 3. Carta única contra o molde antigo (linha de base) e o mercado */}
+      <Secao
+        id="comparacao"
+        titulo="Carta única contra o molde antigo"
+        nota={`Linha de base: o molde, com ${plural(totaisMolde.enviados, "e-mail enviado", "e-mails enviados")} e ${plural(totaisMolde.reunioes, "reunião", "reuniões")}`}
+      >
+        <Comparacao cartas={totaisCartas} molde={totaisMolde} />
+      </Secao>
 
-      <div className="mt-10 flex flex-col gap-10 lg:gap-12">
-        {/* 0. Respostas esperando você (PRD-PROSPECT §6.6): o que vira reunião vem antes de tudo. */}
-        <Secao
-          id="respostas"
-          titulo="Respostas esperando você"
-          nota="Responder em menos de 1 hora é o que mais converte. Nada sai sem o seu clique."
-        >
-          <RespostasEsperando data={data} agora={now} utcOffset={fuso} />
-        </Secao>
+      {/* 4. Funil e tendência, com escopo e período */}
+      <Secao id="funil" titulo="Funil" nota="De quem recebeu e-mail até a reunião na agenda.">
+        <FunilETendencia
+          funil={funilAtual}
+          tendencia={tendenciaAtual}
+          isDemo={isDemo}
+          escopo={escopo}
+          periodo={periodo}
+          vazio={
+            escopo === "cartas" ? (
+              <Vazio>
+                Ainda não há envio de carta única {noPeriodo}. O funil começa no primeiro envio aprovado; para ver o que
+                sairia, sem enviar: <Code>pnpm outbound:cartas enviar --dry-run</Code>. Enquanto isso, veja o{" "}
+                <Link href={linkEscopo("molde")} scroll={false} className={LINK}>
+                  funil do molde antigo
+                </Link>
+                .
+              </Vazio>
+            ) : escopo === "molde" ? (
+              <Vazio>
+                Nenhum e-mail do molde {noPeriodo}: as campanhas antigas foram pausadas em 08/12 e a base descansa até
+                junho de 2027.{" "}
+                <Link href={linkEscopo("molde")} scroll={false} className={LINK}>
+                  Ver o molde em todo o período
+                </Link>
+                .
+              </Vazio>
+            ) : (
+              <Vazio>
+                Nenhum e-mail saiu {noPeriodo}.{" "}
+                <Link href={linkEscopo("tudo")} scroll={false} className={LINK}>
+                  Ver todo o período
+                </Link>
+                .
+              </Vazio>
+            )
+          }
+        />
+      </Secao>
 
-        {/* 1. Agora */}
-        <Secao id="agora" titulo="Agora">
-          <dl
-            className={`${CAIXA} grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-6 lg:divide-x`}
-          >
+      {/* 5. Qualidade da máquina antes do envio */}
+      <Secao
+        id="qualidade"
+        titulo="Qualidade antes do envio"
+        nota="Calibragem, cartas na fila e gancho real. Lote por lote fica recolhido logo abaixo."
+      >
+        <Qualidade
+          rodadas={rodadas}
+          fila={fila}
+          pesquisa={pesquisa}
+          isDemo={isDemo}
+          detalhe={<LotesDeCartas letters={data.letters} contacts={data.contacts} isDemo={isDemo} />}
+        />
+      </Secao>
+
+      {/* 6. Saúde do envio */}
+      <Secao id="saude" titulo="Saúde do envio" nota="Caixa própria, bounce, descadastro, vigia e automação.">
+        <div className={`${CAIXA} overflow-hidden`}>
+          <dl className="-mt-px -ml-px grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
             <AgoraItem
-              rotulo="Automação"
-              tom={data.state.armed ? "bom" : "neutro"}
-              valor={data.state.armed ? "armada" : "desarmada"}
+              rotulo="Caixa própria hoje"
+              tom={erroDoTeto ? "ruim" : undefined}
+              valor={
+                hojeNaCaixa ? (
+                  <>
+                    {fmtInt(hojeNaCaixa.usadosHoje)}{" "}
+                    <span className="font-sans text-small font-normal text-foreground-muted">
+                      de {fmtInt(hojeNaCaixa.teto)}
+                    </span>
+                  </>
+                ) : (
+                  "teto inválido"
+                )
+              }
               detalhe={
-                data.state.armed ? (
-                  data.state.armedAt ? (
-                    `desde ${fmtQuando(data.state.armedAt)}`
-                  ) : (
-                    "envia sozinha nos ciclos"
-                  )
+                hojeNaCaixa ? (
+                  <>
+                    rampa na semana {fmtInt(hojeNaCaixa.semana)}, teto de {fmtInt(tetoCfg ?? 0)} (máximo{" "}
+                    {fmtInt(MAILBOX_CAP_MAXIMO)}). Envio de cartas{" "}
+                    {cartasLigadas ? (
+                      "ligado"
+                    ) : (
+                      <>
+                        desligado (<Code>OUTBOUND_CARTAS_ATIVO</Code>)
+                      </>
+                    )}
+                    .
+                  </>
+                ) : (
+                  erroDoTeto
+                )
+              }
+            >
+              {hojeNaCaixa ? (
+                <Medidor
+                  valor={hojeNaCaixa.usadosHoje}
+                  limite={hojeNaCaixa.teto}
+                  rotulo="Envios de hoje pela caixa própria sobre o teto do dia"
+                />
+              ) : null}
+            </AgoraItem>
+            <AgoraItem
+              rotulo="Bounce das cartas"
+              tom={
+                placar.bounceRate === null ? "neutro" : placar.bounceRate > placar.meta.bounceMaximo ? "ruim" : "bom"
+              }
+              valor={placar.bounceRate === null ? "sem envio" : fmtTaxaFina(placar.bounceRate)}
+              detalhe={
+                placar.bounceRate === null
+                  ? `teto de ${fmtTaxaFina(placar.meta.bounceMaximo)}; o molde fechou em ${fmtTaxaFina(totaisMolde.enviados ? totaisMolde.bounces / totaisMolde.enviados : 0)}`
+                  : `${fmtInt(placar.bounces)} de ${fmtInt(placar.enviados)}, teto de ${fmtTaxaFina(placar.meta.bounceMaximo)}`
+              }
+            />
+            <AgoraItem
+              rotulo="Descadastros"
+              valor={fmtInt(caixa.porTipo.descadastro)}
+              detalhe={`pedidos lidos na caixa; ${plural(data.suppressions.length, "endereço", "endereços")} na supressão`}
+            />
+            <AgoraItem
+              rotulo="Vigia da caixa"
+              tom={
+                caixa.ultimaLeituraEm === undefined
+                  ? "neutro"
+                  : caixa.vigiaAtrasado
+                    ? "atencao"
+                    : caixa.aguardandoClassificacao > 0 || caixa.aRevisar > 0
+                      ? "atencao"
+                      : "bom"
+              }
+              valor={
+                caixa.ultimaLeituraEm === undefined
+                  ? "sem leitura"
+                  : caixa.vigiaAtrasado
+                    ? "atrasado"
+                    : caixa.aguardandoClassificacao > 0
+                      ? plural(caixa.aguardandoClassificacao, "resposta aguardando", "respostas aguardando")
+                      : "em dia"
+              }
+              detalhe={
+                caixa.ultimaLeituraEm === undefined ? (
+                  <>
+                    o vigia nunca leu a caixa: <Code>pnpm outbound:caixa check</Code>
+                  </>
                 ) : (
                   <>
-                    nada sai até armar: <Code>pnpm outbound:arm arm --confirm</Code>
+                    última leitura {fmtQuandoRelativo(caixa.ultimaLeituraEm, now, fuso)}
+                    {caixa.aRevisar > 0 ? ` · ${plural(caixa.aRevisar, "item a revisar", "itens a revisar")}` : ""}
                   </>
                 )
               }
             />
             <AgoraItem
-              rotulo="Breaker"
-              tom={breakerAt ? "ruim" : "bom"}
-              valor={breakerAt ? "disparado" : "ok"}
+              rotulo="Automação"
+              tom={breakerAt ? "ruim" : data.state.armed ? "bom" : "neutro"}
+              valor={breakerAt ? "breaker disparado" : data.state.armed ? "armada" : "desarmada"}
               detalhe={
-                breakerAt
-                  ? `${data.state.breakerReason ?? "sem motivo registrado"} · desde ${fmtQuando(breakerAt)}`
-                  : pendentes > 0
-                    ? `${plural(pendentes, "envio pendente", "envios pendentes")} de um run interrompido`
-                    : "nenhuma trava de segurança ativa"
+                breakerAt ? (
+                  `${data.state.breakerReason ?? "sem motivo registrado"} · desde ${fmtQuando(breakerAt)}`
+                ) : (
+                  <>
+                    próximo ciclo {fmtQuandoRelativo(proximoCiclo.toISOString(), now, fuso)}{" "}
+                    <span className="tabular-nums">({fmtContagem(proximoCiclo.getTime() - now.getTime())})</span>
+                    {data.state.armed ? "" : "; roda, mas não envia"}
+                    {pendentes > 0 ? ` · ${plural(pendentes, "envio pendente", "envios pendentes")}` : ""}
+                  </>
+                )
               }
             />
             {ultimoCiclo && estadoUltimo ? (
@@ -393,532 +693,463 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
                 detalhe="o log da automação só existe na máquina onde ela roda"
               />
             )}
-            <AgoraItem
-              rotulo="Próximo ciclo"
-              valor={fmtQuandoRelativo(proximoCiclo.toISOString(), now, fuso)}
-              detalhe={
-                <>
-                  <span className="tabular-nums">{fmtContagem(proximoCiclo.getTime() - now.getTime())}</span>
-                  {data.state.armed ? "" : " · roda, mas não envia (desarmada)"}
-                </>
-              }
-            />
-            <AgoraItem
-              rotulo="Envios hoje"
-              valor={
-                <>
-                  {fmtInt(usados)}{" "}
-                  <span className="font-sans text-small font-normal text-foreground-muted">de {fmtInt(cap)}</span>
-                </>
-              }
-            >
-              <Medidor valor={usados} limite={cap} rotulo="Envios de hoje sobre o limite do dia" />
-            </AgoraItem>
-            <AgoraItem
-              rotulo="Caixa de respostas"
-              tom={
-                caixa.ultimaLeituraEm === undefined
-                  ? "neutro"
-                  : caixa.aguardandoClassificacao > 0 || caixa.aRevisar > 0 || caixa.vigiaAtrasado
-                    ? "atencao"
-                    : "bom"
-              }
-              valor={
-                caixa.aguardandoClassificacao > 0
-                  ? plural(caixa.aguardandoClassificacao, "resposta aguardando", "respostas aguardando")
-                  : caixa.ultimaLeituraEm === undefined
-                    ? "sem leitura"
-                    : "nada aguardando"
-              }
-              detalhe={
-                caixa.ultimaLeituraEm === undefined ? (
-                  <>
-                    o vigia nunca leu a caixa: <Code>pnpm outbound:caixa check</Code>
-                  </>
-                ) : (
-                  <>
-                    {caixa.vigiaAtrasado ? "vigia atrasado, " : ""}última leitura{" "}
-                    {fmtQuandoRelativo(caixa.ultimaLeituraEm, now, fuso)}
-                    {caixa.aRevisar > 0 ? ` · ${plural(caixa.aRevisar, "item a revisar", "itens a revisar")}` : ""}
-                  </>
-                )
-              }
-            />
           </dl>
-          {cicloPerdido ? (
-            <p className="mt-3 flex items-start gap-2 rounded-lg border border-warning/50 bg-warning-soft px-4 py-2.5 text-small text-foreground">
-              <Glifo tom="atencao" className="mt-1" />
-              <span>
-                Não há registro do ciclo agendado para {fmtQuandoRelativo(cicloEsperado.toISOString(), now, fuso)}. O
-                último que rodou foi o de {fmtQuandoRelativo(ultimoCiclo.startedAt, now, fuso)}.
-              </span>
-            </p>
-          ) : null}
-        </Secao>
+        </div>
+        {cicloPerdido ? (
+          <p className="mt-3 flex items-start gap-2 rounded-lg border border-warning/50 bg-warning-soft px-4 py-2.5 text-small text-foreground">
+            <Glifo tom="atencao" className="mt-1" />
+            <span>
+              Não há registro do ciclo agendado para {fmtQuandoRelativo(cicloEsperado.toISOString(), now, fuso)}. O
+              último que rodou foi o de {fmtQuandoRelativo(ultimoCiclo.startedAt, now, fuso)}.
+            </span>
+          </p>
+        ) : null}
+      </Secao>
 
-        {semDados ? (
-          <EmptyState>
-            Ainda não há contatos, inscrições nem envios. Comece importando a planilha do Clay:{" "}
-            <Code>pnpm outbound:import --file lista.xlsx --origin &quot;Clay run X&quot;</Code>
-          </EmptyState>
-        ) : (
-          <>
-            {/* 2. Resultado */}
-            <Secao id="resultado" titulo="Resultado" nota="a régua que decide tudo é reunião marcada">
-              <div className={CAIXA}>
-                <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,5fr)_minmax(0,8fr)]">
-                  <div className="px-6 py-6 lg:px-8 lg:py-8">
-                    <p className={ROTULO}>Reuniões marcadas</p>
-                    <p className="mt-2 font-display text-[clamp(5rem,3.5rem+6vw,8.5rem)] leading-[0.85] font-bold tracking-tight text-foreground">
-                      {fmtInt(reunioes.geradas)}
-                    </p>
-                    <p className="mt-4 text-small text-foreground-muted">
-                      {reunioes.geradas === 0
-                        ? "Nenhum negócio chegou a reunião marcada até agora."
-                        : `${plural(reunioes.realizadas, "já realizada", "já realizadas")}.`}
-                    </p>
-                  </div>
-                  <dl className="grid grid-cols-1 divide-y divide-border border-t border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0 lg:border-t-0 lg:border-l">
-                    <ResultadoItem
-                      rotulo="Interessados"
-                      valor={fmtInt(interessados)}
-                      detalhe="leads que responderam com interesse"
-                    />
-                    <ResultadoItem
-                      rotulo="Respostas"
-                      valor={fmtInt(respostasReais.length)}
-                      detalhe={
-                        foraDoEscritorio > 0
-                          ? `de gente, fora ${plural(foraDoEscritorio, "aviso automático", "avisos automáticos")} de ausência`
-                          : "de gente, nenhum aviso automático na conta"
-                      }
-                    />
-                    <ResultadoItem
-                      rotulo="Taxa de resposta"
-                      valor={taxaResposta === null ? "n/d" : fmtTaxa(taxaResposta)}
-                      detalhe={
-                        taxaResposta === null
-                          ? "nenhum e-mail enviado ainda"
-                          : `${plural(respostasReais.length, "resposta")} em ${fmtInt(rails.sent)} enviados`
-                      }
-                    />
-                  </dl>
-                </div>
-                <p className="border-t border-border px-6 py-3.5 text-small text-foreground lg:px-8">
-                  De <strong className="font-semibold tabular-nums">{fmtInt(rails.sent)}</strong> e-mails enviados,{" "}
-                  <strong className="font-semibold tabular-nums">{fmtInt(entregues)}</strong> foram entregues,{" "}
-                  <strong className="font-semibold tabular-nums">{fmtInt(respostasReais.length)}</strong>{" "}
-                  {respostasReais.length === 1 ? "teve resposta" : "tiveram resposta"} e{" "}
-                  <strong className="font-semibold">
-                    {reunioes.geradas === 0
-                      ? "nenhum virou reunião"
-                      : `${fmtInt(reunioes.geradas)} ${reunioes.geradas === 1 ? "virou reunião" : "viraram reunião"}`}
-                  </strong>
-                  . Bounce de {fmtPct(rails.bounceRate)}.
-                  {cancelados > 0 ? (
-                    <span className="text-foreground-muted">
-                      {" "}
-                      Outros <span className="tabular-nums">{fmtInt(cancelados)}</span>{" "}
-                      {cancelados === 1 ? "foi agendado e cancelado" : "foram agendados e cancelados"} antes de sair e
-                      não entram na conta.
-                    </span>
-                  ) : null}
-                </p>
-              </div>
-            </Secao>
-
-            {/* 3. Esteira */}
-            <Secao id="esteira" titulo="Esteira" nota="leads únicos em cada etapa, da planilha à reunião">
-              <div className={`${CAIXA} px-5 py-6 lg:px-6`}>
-                <EsteiraFluxo dados={fluxo} />
-                <div className="mt-5 border-t border-border pt-4 text-small">
-                  {fluxo.gargalo ? (
-                    <p className="flex items-start gap-2 text-foreground">
-                      <Glifo tom="ruim" className="mt-1" />
-                      <span>
-                        <strong className="font-semibold">
-                          Gargalo: de {fluxo.gargalo.deLabel} para {fluxo.gargalo.paraLabel}.
-                        </strong>{" "}
-                        {fmtInt(fluxo.gargalo.perdidos)} {fluxo.gargalo.perdidos === 1 ? "lead fica" : "leads ficam"}{" "}
-                        pelo caminho nessa passagem, uma queda de {fmtPct(fluxo.gargalo.queda)}.
-                      </span>
-                    </p>
-                  ) : (
-                    <p className="text-foreground-muted">Nenhuma queda entre etapas ainda.</p>
-                  )}
-                  <p className="mt-2 text-xs text-foreground-subtle">
-                    O gargalo é a maior queda proporcional entre etapas vizinhas. Passagem que parte de menos de{" "}
-                    {BASE_MINIMA_GARGALO} leads não disputa: a amostra é pequena demais para apontar culpado. E2 a E4
-                    ainda crescem enquanto a cadência roda.
-                  </p>
-                </div>
-              </div>
-            </Secao>
-
-            {/* Cartas: lotes de carta única e o que o Calibrador já aprendeu (PRD-PROSPECT §12) */}
-            <Secao id="cartas" titulo="Cartas" nota="carta única por lead: lotes, revisão e a sua calibragem">
-              <BlocoCartas
-                letters={data.letters}
-                contacts={data.contacts}
-                sends={data.sends}
-                inbox={data.inbox}
-                replies={data.replies}
-                isDemo={isDemo}
-              />
-            </Secao>
-
-            {/* 4. Campanhas */}
-            <Secao
-              id="campanhas"
-              titulo="Campanhas"
-              nota={`próximos envios: previsão para ${HORIZONTE_DIAS} dias${
-                foraDaLista > 0
-                  ? ` · ${plural(foraDaLista, "rascunho sem envio fica", "rascunhos sem envio ficam")} fora da lista`
-                  : ""
-              }`}
-            >
-              {campanhas.length === 0 ? (
-                <EmptyState>
-                  Nenhuma campanha com contatos ainda. Aprove a copy e inscreva:{" "}
-                  <Code>pnpm outbound:campaign enroll --slug {"<slug>"}</Code>
-                </EmptyState>
-              ) : (
-                <ul className={`${CAIXA} divide-y divide-border`}>
-                  {campanhas.map(({ def, m, status, passos, proximo }) => (
-                    <li
-                      key={def.slug}
-                      className="grid grid-cols-1 gap-x-6 gap-y-4 px-5 py-4 lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,6.5rem)_minmax(0,9.5rem)] lg:items-start"
-                    >
-                      <div className="min-w-0">
-                        <h3 className="font-display text-body leading-snug font-bold">
-                          <Link
-                            href={consoleHref(`/interno/outbound/${def.slug}`, isDemo)}
-                            className="underline-offset-2 hover:text-brand-strong hover:underline"
-                          >
-                            {campaignTitle(def)}
-                          </Link>
-                        </h3>
-                        <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <Chip tone={SITUACAO[status.situacao].chip}>
-                            <Glifo tom={SITUACAO[status.situacao].tom} className="size-3" />
-                            {status.rotulo}
-                          </Chip>
-                        </p>
-                        <p className="mt-1.5 text-xs text-foreground-muted">{status.motivo}</p>
-                      </div>
-
-                      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-                        {passos.map((passo) => (
-                          <div key={passo.stepId} className="min-w-0">
-                            <dt className={ROTULO}>{passo.stepId}</dt>
-                            <dd
-                              className={`mt-1 font-display text-body leading-none font-bold tabular-nums ${
-                                passo.sent === 0 ? "text-foreground-subtle" : "text-foreground"
-                              }`}
-                            >
-                              {fmtInt(passo.sent)}
-                              <span className="ml-1 font-sans text-xs font-normal text-foreground-subtle">
-                                {passo.sent === 1 ? "enviado" : "enviados"}
-                              </span>
-                            </dd>
-                            <dd className="mt-1 text-xs text-foreground-muted tabular-nums">
-                              <span className="whitespace-nowrap">
-                                {fmtInt(passo.delivered)} {passo.delivered === 1 ? "entregue" : "entregues"},
-                              </span>{" "}
-                              <span
-                                className={`whitespace-nowrap ${passo.replies > 0 ? "font-semibold text-foreground" : ""}`}
-                              >
-                                {plural(passo.replies, "resposta")}
-                              </span>
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-
-                      <div className="grid grid-cols-2 gap-x-4 lg:contents">
-                        <div className="min-w-0">
-                          <p className={ROTULO}>Bounce</p>
-                          {m.rails.sent > 0 ? (
-                            <>
-                              <p className="mt-1">
-                                <BounceChip rate={m.rails.bounceRate} sample={m.rails.sent} />
-                              </p>
-                              <p className="mt-1 text-xs text-foreground-muted tabular-nums">
-                                {fmtInt(m.rails.bounced)} de {fmtInt(m.rails.sent)}
-                              </p>
-                            </>
-                          ) : (
-                            <p className="mt-1 text-xs text-foreground-subtle">sem envios</p>
-                          )}
-                        </div>
-
-                        <div className="min-w-0">
-                          <p className={ROTULO}>Próximos envios</p>
-                          {proximo ? (
-                            <>
-                              <p className="mt-1 font-display text-body leading-none font-bold text-foreground tabular-nums">
-                                {fmtInt(proximo.n)}
-                              </p>
-                              <p className="mt-1 text-xs text-foreground-muted">
-                                {fmtDiaRelativo(proximo.dateKey, hojeKey)}
-                              </p>
-                            </>
-                          ) : (
-                            <p className="mt-1 text-xs text-foreground-subtle">nada previsto</p>
-                          )}
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Secao>
-
-            {/* 5 e 6. O que está saindo + Próximos disparos */}
-            <div className="grid grid-cols-1 gap-10 xl:grid-cols-[minmax(0,7fr)_minmax(0,4fr)] xl:gap-8">
-              <Secao
-                id="saindo"
-                titulo="O que está saindo"
-                nota="o texto de cada passo, montado para quem o recebeu por último"
+      {/* Daqui para baixo: o detalhe da operação */}
+      <nav aria-labelledby="detalhe-titulo" className="flex flex-col gap-4 border-t border-border pt-10 lg:pt-12">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+          <h2
+            id="detalhe-titulo"
+            className="flex items-center gap-2.5 font-mono text-xs tracking-[0.18em] text-foreground uppercase"
+          >
+            <Pixel />
+            Detalhe da operação
+          </h2>
+          <p className="text-small text-foreground-muted">Tudo o que a máquina fez, para conferir quando quiser.</p>
+        </div>
+        <ul className="flex flex-wrap gap-2">
+          {[
+            ...(respostasNoTopo ? [] : [["respostas", "Respostas"]]),
+            ...(semDados
+              ? []
+              : [
+                  ["esteira", "Esteira"],
+                  ["cartas", "Resposta das cartas"],
+                  ["campanhas", "Campanhas"],
+                  ["saindo", "O que está saindo"],
+                  ["proximos", "Próximos disparos"],
+                  ["linha", "Linha do tempo"],
+                ]),
+            ...(faixa.length > 0 ? [["ciclos", "Ciclos"]] : []),
+          ].map(([alvo, nome]) => (
+            <li key={alvo}>
+              <a
+                href={`#${alvo}`}
+                className="inline-flex rounded-full border border-border bg-surface px-3 py-1 text-xs font-semibold text-foreground-muted transition-colors duration-(--duration-fast) hover:border-border-strong hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
               >
-                {previas.length === 0 ? (
-                  <EmptyState>Nenhuma campanha com contatos para mostrar a copy.</EmptyState>
-                ) : (
-                  <>
-                    <PreviaEmails campanhas={previas} assinatura={SIGNATURE_TEXT} />
-                    <p className="mt-3 text-xs text-foreground-subtle">
-                      Montado agora com a copy atual de <Code>src/content/outbound</Code>. Se a copy mudou depois do
-                      envio, quem recebeu antes leu a versão anterior. Do contato aparecem só primeiro nome, cargo e
-                      empresa.
-                    </p>
-                  </>
-                )}
-              </Secao>
+                {nome}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
 
-              <Secao id="proximos" titulo="Próximos disparos" nota="previsão, recalculada a cada ciclo">
-                {previsao.blockedReason ? (
-                  <p className="flex items-start gap-2 rounded-lg border border-error/40 bg-error-soft px-4 py-3 text-small text-foreground">
+      {respostasNoTopo ? null : blocoDeRespostas}
+
+      {semDados ? (
+        <Vazio titulo="Ainda não há contatos, inscrições nem envios">
+          Comece importando a planilha do Clay:{" "}
+          <Code>pnpm outbound:import --file lista.xlsx --origin &quot;Clay run X&quot;</Code>
+        </Vazio>
+      ) : (
+        <>
+          {/* 3. Esteira */}
+          <Secao id="esteira" titulo="Esteira" nota="Leads únicos em cada etapa, da planilha à reunião.">
+            <div className={`${CAIXA} px-5 py-6 lg:px-8 lg:py-7`}>
+              <EsteiraFluxo dados={fluxo} />
+              <div className="mt-5 border-t border-border pt-4 text-small">
+                {fluxo.gargalo ? (
+                  <p className="flex items-start gap-2 text-foreground">
                     <Glifo tom="ruim" className="mt-1" />
-                    <span>Sem previsão: a operação está travada ({previsao.blockedReason}).</span>
-                  </p>
-                ) : totalPrevisto === 0 ? (
-                  <EmptyState>
-                    Nenhum envio previsto nos próximos {HORIZONTE_DIAS} dias. Para a esteira voltar a andar, inscreva
-                    contatos: <Code>pnpm outbound:campaign enroll --slug {"<slug>"}</Code>
-                  </EmptyState>
-                ) : (
-                  <div className={`${CAIXA} px-5 py-4`}>
-                    <p className="text-small text-foreground">
-                      <strong className="font-display text-h4 font-bold tabular-nums">
-                        {fmtInt(proximoDiaUtil?.items.length ?? 0)}
+                    <span>
+                      <strong className="font-semibold">
+                        Gargalo: de {fluxo.gargalo.deLabel} para {fluxo.gargalo.paraLabel}.
                       </strong>{" "}
-                      {proximoDiaUtil
-                        ? `previstos para ${fmtDiaRelativo(proximoDiaUtil.dateKey, hojeKey)} (${fmtDia(proximoDiaUtil.dateKey)})`
-                        : "previstos para o próximo dia útil"}
-                    </p>
-                    <ol className="mt-4 flex flex-col gap-3.5">
-                      {diasPrevistos.map((dia) => (
-                        <li key={dia.dateKey}>
-                          <div className="flex items-baseline justify-between gap-3 text-small">
-                            <span className="font-semibold text-foreground">
-                              {dia.dateKey === hojeKey ? "hoje, ainda por sair" : fmtDia(dia.dateKey)}
-                            </span>
-                            <span className="font-semibold text-foreground tabular-nums">{fmtInt(dia.total)}</span>
-                          </div>
-                          <div className="mt-1.5">
-                            <Medidor
-                              valor={dia.total}
-                              limite={Math.max(cap, 1)}
-                              rotulo={`Envios previstos em ${fmtDia(dia.dateKey)} sobre o limite do dia`}
-                            />
-                          </div>
-                          <p className="mt-1.5 text-xs text-foreground-muted">
-                            {dia.grupos
-                              .map(
-                                (g) =>
-                                  `${fmtInt(g.n)} ${g.stepId.toUpperCase()} · ${tituloPorSlug.get(g.slug) ?? g.slug}`,
-                              )
-                              .join(", ")}
-                          </p>
-                        </li>
-                      ))}
-                    </ol>
-                    {diasSemEnvio > 0 && fimDoHorizonte ? (
-                      <p className="mt-3.5 text-xs text-foreground-muted">
-                        {diasSemEnvio === 1 ? "No outro dia útil" : `Nos outros ${fmtInt(diasSemEnvio)} dias úteis`} até{" "}
-                        {fmtDia(fimDoHorizonte)} não há envio previsto.
-                      </p>
-                    ) : null}
-                    <p className="mt-4 border-t border-border pt-3 text-xs text-foreground-subtle">
-                      Barra cheia é o limite de {fmtInt(cap)} envios por dia.
-                      {naFilaDoResend > 0
-                        ? ` ${plural(naFilaDoResend, "e-mail já está", "e-mails já estão")} na fila do Resend com hora marcada.`
-                        : ""}{" "}
-                      Respostas, pausas e supressões mudam a conta.{" "}
-                      <Link href={consoleHref("/interno/outbound/agenda", isDemo)} className={LINK}>
-                        Ver a agenda
-                      </Link>
-                    </p>
-                  </div>
+                      {fmtInt(fluxo.gargalo.perdidos)} {fluxo.gargalo.perdidos === 1 ? "lead fica" : "leads ficam"} pelo
+                      caminho nessa passagem, uma queda de {fmtPct(fluxo.gargalo.queda)}.
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-foreground-muted">Nenhuma queda entre etapas ainda.</p>
                 )}
-              </Secao>
-            </div>
-
-            {/* 7. Linha do tempo */}
-            <Secao
-              id="linha"
-              titulo="Linha do tempo"
-              nota="tudo o que a máquina fez, agrupado, do mais recente ao mais antigo"
-            >
-              {diasDoFeed.length === 0 ? (
-                <EmptyState>
-                  Nada registrado ainda. Os envios aparecem aqui depois do primeiro ciclo (
-                  <Code>pnpm outbound:auto</Code>).
-                </EmptyState>
-              ) : (
-                <div className={`${CAIXA} overflow-hidden`}>
-                  {diasDoFeed.map((dia) => (
-                    <section key={dia.dateKey} aria-label={fmtDiaCabecalho(dia.dateKey, hojeKey)}>
-                      <h3 className="border-b border-border bg-background-secondary/50 px-5 py-2 font-sans text-xs font-semibold text-foreground-muted first-letter:uppercase">
-                        {fmtDiaCabecalho(dia.dateKey, hojeKey)}
-                      </h3>
-                      <ul className="divide-y divide-border">
-                        {dia.itens.map((item) => (
-                          <li
-                            key={item.id}
-                            className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 px-5 py-2.5"
-                          >
-                            <IconeTipo tipo={item.tipo} tom={item.tom} />
-                            <div className="min-w-0 pt-0.5 lg:flex lg:items-baseline lg:gap-x-4">
-                              <p className="text-small font-medium text-foreground">
-                                <span className="sr-only">{ROTULO_TIPO[item.tipo]}: </span>
-                                {item.titulo}
-                              </p>
-                              {item.detalhe ? (
-                                <p className="min-w-0 text-xs text-foreground-muted">{item.detalhe}</p>
-                              ) : null}
-                            </div>
-                            <time
-                              dateTime={item.at}
-                              title={fmtDateTime(item.at)}
-                              className="pt-1 text-xs whitespace-nowrap text-foreground-subtle tabular-nums"
-                            >
-                              {horaLocal(item.at, fuso)}
-                            </time>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  ))}
-                  {haMais && limite < LINHA_TETO ? (
-                    <p className="border-t border-border bg-background-secondary/30 px-5 py-2.5 text-center text-small">
-                      <Link
-                        href={consoleHref("/interno/outbound/central", isDemo, {
-                          linha: String(Math.min(limite + LINHA_PASSO * 2, LINHA_TETO)),
-                        })}
-                        scroll={false}
-                        className={LINK}
-                      >
-                        Mostrar registros mais antigos
-                      </Link>
-                    </p>
-                  ) : null}
-                </div>
-              )}
-            </Secao>
-          </>
-        )}
-
-        {/* 8. Ciclos (só onde o log local existe) */}
-        {faixa.length > 0 ? (
-          <Secao id="ciclos" titulo="Ciclos" nota="cada execução da automação: seg a sex, 09:05, 12:05 e 15:05">
-            <div className={`${CAIXA} px-5 py-5`}>
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-                <p className="text-small text-foreground">
-                  Últimos {fmtInt(faixa.length)} ciclos:{" "}
-                  <strong className="font-semibold tabular-nums">{fmtInt(okNaFaixa)}</strong>{" "}
-                  {okNaFaixa === 1 ? "concluído" : "concluídos"},{" "}
-                  <strong className="font-semibold tabular-nums">{fmtInt(falhasNaFaixa)}</strong>{" "}
-                  {falhasNaFaixa === 1 ? "falhou" : "falharam"}.
+                <p className="mt-2 text-xs text-foreground-subtle">
+                  O gargalo é a maior queda proporcional entre etapas vizinhas. Passagem que parte de menos de{" "}
+                  {BASE_MINIMA_GARGALO} leads não disputa: a amostra é pequena demais para apontar culpado. E2 a E4
+                  ainda crescem enquanto a cadência roda.
                 </p>
-                <LegendaCiclos />
               </div>
-              <FaixaDeCiclos
-                ciclos={faixa}
-                agora={now}
-                utcOffset={fuso}
-                padrao={
-                  ultimaFalha
-                    ? `Última falha: ${fmtQuandoRelativo(ultimaFalha.startedAt, now, fuso)}, ${resumoDoCiclo(ultimaFalha, "falhou")}.`
-                    : "Nenhuma falha nesta faixa."
-                }
-              />
-              <details className="mt-2 text-small">
-                <summary className="cursor-pointer text-xs font-semibold text-foreground-muted underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
-                  Ver os ciclos em tabela
-                </summary>
-                <div
-                  tabIndex={0}
-                  role="region"
-                  aria-label="Ciclos da automação em tabela"
-                  className="mt-3 overflow-x-auto rounded-lg border border-border"
-                >
-                  <table className="w-full min-w-[44rem] text-xs">
-                    <thead>
-                      <tr className="text-left text-foreground-subtle">
-                        {["Início", "Resultado", "Sync", "Plano", "Disparados", "O que aconteceu"].map((coluna) => (
-                          <th key={coluna} scope="col" className="px-3 py-2 font-semibold tracking-wide uppercase">
-                            {coluna}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {[...faixa].reverse().map((ciclo) => {
-                        const estado = estadoDoCiclo(ciclo, now);
-                        return (
-                          <tr key={ciclo.startedAt} className="border-t border-border align-top">
-                            <td className="px-3 py-2 whitespace-nowrap text-foreground tabular-nums">
-                              {fmtQuando(ciclo.startedAt)}
-                            </td>
-                            <td className="px-3 py-2 whitespace-nowrap">
-                              <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
-                                <Glifo tom={TOM_ESTADO[estado]} className="size-3.5" />
-                                {ROTULO_ESTADO[estado]}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2 whitespace-nowrap text-foreground-muted tabular-nums">
-                              {ciclo.syncConsultados === null
-                                ? "não rodou"
-                                : `${fmtInt(ciclo.syncConsultados)} consultados, ${plural(ciclo.syncFalhas ?? 0, "falha")}`}
-                            </td>
-                            <td className="px-3 py-2 whitespace-nowrap text-foreground-muted tabular-nums">
-                              {ciclo.planItems === null ? "não rodou" : plural(ciclo.planItems, "item", "itens")}
-                            </td>
-                            <td className="px-3 py-2 text-foreground-muted tabular-nums">{fmtInt(ciclo.sent)}</td>
-                            <td className="px-3 py-2 text-foreground-muted">{resumoDoCiclo(ciclo, estado)}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
             </div>
           </Secao>
-        ) : null}
-      </div>
-    </div>
-  );
-}
 
-/** Número secundário do Resultado (par dt/dd; usar dentro de <dl>). */
-function ResultadoItem({ rotulo, valor, detalhe }: { rotulo: string; valor: string; detalhe: string }) {
-  return (
-    <div className="min-w-0 px-6 py-5 lg:py-8">
-      <dt className={ROTULO}>{rotulo}</dt>
-      <dd className="mt-2 font-display text-h2 leading-none font-bold text-foreground">{valor}</dd>
-      <dd className="mt-2.5 text-xs text-foreground-muted">{detalhe}</dd>
+          {/* Cartas: lotes de carta única e o que o Calibrador já aprendeu (PRD-PROSPECT §12) */}
+          <Secao
+            id="cartas"
+            titulo="Resposta das cartas"
+            nota="Respostas de gente por 1.000 envios, por lote, estratégia e convite. Os lotes em si estão em Qualidade."
+          >
+            <RespostasDasCartasBloco
+              letters={data.letters}
+              contacts={data.contacts}
+              sends={data.sends}
+              inbox={data.inbox}
+              replies={data.replies}
+            />
+          </Secao>
+
+          {/* 4. Campanhas */}
+          <Secao
+            id="campanhas"
+            titulo="Campanhas"
+            nota={`Próximos envios: previsão para ${HORIZONTE_DIAS} dias${
+              foraDaLista > 0
+                ? ` · ${plural(foraDaLista, "rascunho sem envio fica", "rascunhos sem envio ficam")} fora da lista`
+                : ""
+            }`}
+          >
+            {campanhas.length === 0 ? (
+              <Vazio>
+                Nenhuma campanha com contatos ainda. Aprove a copy e inscreva:{" "}
+                <Code>pnpm outbound:campaign enroll --slug {"<slug>"}</Code>
+              </Vazio>
+            ) : (
+              <ul className={`${CAIXA} divide-y divide-border overflow-hidden`}>
+                {motivoComum ? (
+                  <li className="flex items-start gap-2.5 bg-background-secondary/60 px-5 py-3 text-xs leading-relaxed text-foreground-muted">
+                    <Glifo tom="neutro" className="mt-0.5 size-3.5" />
+                    <span>
+                      <strong className="font-semibold text-foreground">
+                        {plural(motivoComum[1], "campanha", "campanhas")} pelo mesmo motivo:
+                      </strong>{" "}
+                      {motivoComum[0]}
+                    </span>
+                  </li>
+                ) : null}
+                {campanhas.map(({ def, m, status, passos, proximo }) => (
+                  <li
+                    key={def.slug}
+                    className="grid grid-cols-1 gap-x-8 gap-y-4 px-5 py-5 transition-colors duration-(--duration-fast) hover:bg-foreground/[0.015] lg:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_minmax(0,6.5rem)_minmax(0,8.5rem)] lg:items-start lg:px-6"
+                  >
+                    <div className="min-w-0">
+                      <h3 className="font-display text-[1.0625rem] leading-snug font-bold">
+                        <Link
+                          href={consoleHref(`/interno/outbound/${def.slug}`, isDemo)}
+                          className="rounded-sm underline-offset-4 hover:text-brand-strong hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                        >
+                          {campaignTitle(def)}
+                        </Link>
+                      </h3>
+                      <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <Chip tone={SITUACAO[status.situacao].chip}>
+                          <Glifo tom={SITUACAO[status.situacao].tom} className="size-3" />
+                          {status.rotulo}
+                        </Chip>
+                      </p>
+                      {motivoComum && status.motivo === motivoComum[0] ? null : (
+                        <p className="mt-1.5 text-xs leading-relaxed text-foreground-muted">{status.motivo}</p>
+                      )}
+                    </div>
+
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+                      {passos.map((passo) => (
+                        <div key={passo.stepId} className="min-w-0">
+                          <dt className={ROTULO}>{passo.stepId}</dt>
+                          <dd
+                            className={`mt-1 font-display text-body leading-none font-bold tabular-nums ${
+                              passo.sent === 0 ? "text-foreground-subtle" : "text-foreground"
+                            }`}
+                          >
+                            {fmtInt(passo.sent)}
+                            <span className="ml-1 font-sans text-xs font-normal text-foreground-subtle">
+                              {passo.sent === 1 ? "enviado" : "enviados"}
+                            </span>
+                          </dd>
+                          <dd className="mt-1 text-xs text-foreground-muted tabular-nums">
+                            <span className="whitespace-nowrap">
+                              {fmtInt(passo.delivered)} {passo.delivered === 1 ? "entregue" : "entregues"},
+                            </span>{" "}
+                            <span
+                              className={`whitespace-nowrap ${passo.replies > 0 ? "font-semibold text-foreground" : ""}`}
+                            >
+                              {plural(passo.replies, "resposta")}
+                            </span>
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+
+                    <div className="grid grid-cols-2 gap-x-4 lg:contents">
+                      <div className="min-w-0">
+                        <p className={ROTULO}>Bounce</p>
+                        {m.rails.sent > 0 ? (
+                          <>
+                            <p className="mt-1">
+                              <BounceChip rate={m.rails.bounceRate} sample={m.rails.sent} />
+                            </p>
+                            <p className="mt-1 text-xs text-foreground-muted tabular-nums">
+                              {fmtInt(m.rails.bounced)} de {fmtInt(m.rails.sent)}
+                            </p>
+                          </>
+                        ) : (
+                          <p className="mt-1 text-xs text-foreground-subtle">sem envios</p>
+                        )}
+                      </div>
+
+                      <div className="min-w-0">
+                        <p className={ROTULO}>Próximos envios</p>
+                        {proximo ? (
+                          <>
+                            <p className="mt-1 font-display text-body leading-none font-bold text-foreground tabular-nums">
+                              {fmtInt(proximo.n)}
+                            </p>
+                            <p className="mt-1 text-xs text-foreground-muted">
+                              {fmtDiaRelativo(proximo.dateKey, hojeKey)}
+                            </p>
+                          </>
+                        ) : (
+                          <p className="mt-1 text-xs text-foreground-subtle">nada previsto</p>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Secao>
+
+          {/* 5 e 6. O que está saindo + Próximos disparos */}
+          <div className="grid grid-cols-1 gap-10 xl:grid-cols-[minmax(0,7fr)_minmax(0,4fr)] xl:gap-8">
+            <Secao
+              id="saindo"
+              titulo="O que está saindo"
+              nota="O texto de cada passo, montado para quem o recebeu por último."
+            >
+              {previas.length === 0 ? (
+                <Vazio>Nenhuma campanha com contatos para mostrar a copy.</Vazio>
+              ) : (
+                <>
+                  <PreviaEmails campanhas={previas} assinatura={SIGNATURE_TEXT} />
+                  <p className="mt-3 text-xs text-foreground-subtle">
+                    Montado agora com a copy atual de <Code>src/content/outbound</Code>. Se a copy mudou depois do
+                    envio, quem recebeu antes leu a versão anterior. Do contato aparecem só primeiro nome, cargo e
+                    empresa.
+                  </p>
+                </>
+              )}
+            </Secao>
+
+            <Secao id="proximos" titulo="Próximos disparos" nota="Previsão, recalculada a cada ciclo.">
+              {previsao.blockedReason ? (
+                <p className="flex items-start gap-2 rounded-lg border border-error/40 bg-error-soft px-4 py-3 text-small text-foreground">
+                  <Glifo tom="ruim" className="mt-1" />
+                  <span>Sem previsão: a operação está travada ({previsao.blockedReason}).</span>
+                </p>
+              ) : totalPrevisto === 0 ? (
+                <Vazio>
+                  Nenhum envio previsto nos próximos {HORIZONTE_DIAS} dias. Para a esteira voltar a andar, inscreva
+                  contatos: <Code>pnpm outbound:campaign enroll --slug {"<slug>"}</Code>
+                </Vazio>
+              ) : (
+                <div className={`${CAIXA} px-5 py-4`}>
+                  <p className="text-small text-foreground">
+                    <strong className="font-display text-h4 font-bold tabular-nums">
+                      {fmtInt(proximoDiaUtil?.items.length ?? 0)}
+                    </strong>{" "}
+                    {proximoDiaUtil
+                      ? `previstos para ${fmtDiaRelativo(proximoDiaUtil.dateKey, hojeKey)} (${fmtDia(proximoDiaUtil.dateKey)})`
+                      : "previstos para o próximo dia útil"}
+                  </p>
+                  <ol className="mt-4 flex flex-col gap-3.5">
+                    {diasPrevistos.map((dia) => (
+                      <li key={dia.dateKey}>
+                        <div className="flex items-baseline justify-between gap-3 text-small">
+                          <span className="font-semibold text-foreground">
+                            {dia.dateKey === hojeKey ? "hoje, ainda por sair" : fmtDia(dia.dateKey)}
+                          </span>
+                          <span className="font-semibold text-foreground tabular-nums">{fmtInt(dia.total)}</span>
+                        </div>
+                        <div className="mt-1.5">
+                          <Medidor
+                            valor={dia.total}
+                            limite={Math.max(cap, 1)}
+                            rotulo={`Envios previstos em ${fmtDia(dia.dateKey)} sobre o limite do dia`}
+                          />
+                        </div>
+                        <p className="mt-1.5 text-xs text-foreground-muted">
+                          {dia.grupos
+                            .map(
+                              (g) =>
+                                `${fmtInt(g.n)} ${g.stepId.toUpperCase()} · ${tituloPorSlug.get(g.slug) ?? g.slug}`,
+                            )
+                            .join(", ")}
+                        </p>
+                      </li>
+                    ))}
+                  </ol>
+                  {diasSemEnvio > 0 && fimDoHorizonte ? (
+                    <p className="mt-3.5 text-xs text-foreground-muted">
+                      {diasSemEnvio === 1 ? "No outro dia útil" : `Nos outros ${fmtInt(diasSemEnvio)} dias úteis`} até{" "}
+                      {fmtDia(fimDoHorizonte)} não há envio previsto.
+                    </p>
+                  ) : null}
+                  <p className="mt-4 border-t border-border pt-3 text-xs text-foreground-subtle">
+                    Barra cheia é o limite de {fmtInt(cap)} envios por dia.
+                    {naFilaDoResend > 0
+                      ? ` ${plural(naFilaDoResend, "e-mail já está", "e-mails já estão")} na fila do Resend com hora marcada.`
+                      : ""}{" "}
+                    Respostas, pausas e supressões mudam a conta.{" "}
+                    <Link href={consoleHref("/interno/outbound/agenda", isDemo)} className={LINK}>
+                      Ver a agenda
+                    </Link>
+                  </p>
+                </div>
+              )}
+            </Secao>
+          </div>
+
+          {/* 7. Linha do tempo */}
+          <Secao
+            id="linha"
+            titulo="Linha do tempo"
+            nota="Tudo o que a máquina fez, agrupado por dia, do mais recente ao mais antigo."
+          >
+            {diasDoFeed.length === 0 ? (
+              <Vazio>
+                Nada registrado ainda. Os envios aparecem aqui depois do primeiro ciclo (<Code>pnpm outbound:auto</Code>
+                ).
+              </Vazio>
+            ) : (
+              <div className={`${CAIXA} overflow-hidden`}>
+                {diasDoFeed.map((dia) => (
+                  <section key={dia.dateKey} aria-label={fmtDiaCabecalho(dia.dateKey, hojeKey)}>
+                    <h3 className="border-b border-border bg-background-secondary/50 px-5 py-2 font-sans text-xs font-semibold text-foreground-muted first-letter:uppercase">
+                      {fmtDiaCabecalho(dia.dateKey, hojeKey)}
+                    </h3>
+                    <ul className="divide-y divide-border">
+                      {dia.itens.map((item) => (
+                        <li
+                          key={item.id}
+                          className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 px-5 py-2.5"
+                        >
+                          <IconeTipo tipo={item.tipo} tom={item.tom} />
+                          <div className="min-w-0 pt-0.5 lg:flex lg:items-baseline lg:gap-x-4">
+                            <p className="text-small font-medium text-foreground">
+                              <span className="sr-only">{ROTULO_TIPO[item.tipo]}: </span>
+                              {item.titulo}
+                            </p>
+                            {item.detalhe ? (
+                              <p className="min-w-0 text-xs text-foreground-muted">{item.detalhe}</p>
+                            ) : null}
+                          </div>
+                          <time
+                            dateTime={item.at}
+                            title={fmtDateTime(item.at)}
+                            className="pt-1 text-xs whitespace-nowrap text-foreground-subtle tabular-nums"
+                          >
+                            {horaLocal(item.at, fuso)}
+                          </time>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+                {haMais && limite < LINHA_TETO ? (
+                  <p className="border-t border-border bg-background-secondary/30 px-5 py-2.5 text-center text-small">
+                    <Link
+                      href={consoleHref("/interno/outbound/central", isDemo, {
+                        linha: String(Math.min(limite + LINHA_PASSO * 2, LINHA_TETO)),
+                      })}
+                      scroll={false}
+                      className={LINK}
+                    >
+                      Mostrar registros mais antigos
+                    </Link>
+                  </p>
+                ) : null}
+              </div>
+            )}
+          </Secao>
+        </>
+      )}
+
+      {/* 8. Ciclos (só onde o log local existe) */}
+      {faixa.length > 0 ? (
+        <Secao id="ciclos" titulo="Ciclos" nota="Cada execução da automação: seg a sex, 09:05, 12:05 e 15:05.">
+          <div className={`${CAIXA} px-5 py-5`}>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+              <p className="text-small text-foreground">
+                Últimos {fmtInt(faixa.length)} ciclos:{" "}
+                <strong className="font-semibold tabular-nums">{fmtInt(okNaFaixa)}</strong>{" "}
+                {okNaFaixa === 1 ? "concluído" : "concluídos"},{" "}
+                <strong className="font-semibold tabular-nums">{fmtInt(falhasNaFaixa)}</strong>{" "}
+                {falhasNaFaixa === 1 ? "falhou" : "falharam"}.
+              </p>
+              <LegendaCiclos />
+            </div>
+            <FaixaDeCiclos
+              ciclos={faixa}
+              agora={now}
+              utcOffset={fuso}
+              padrao={
+                ultimaFalha
+                  ? `Última falha: ${fmtQuandoRelativo(ultimaFalha.startedAt, now, fuso)}, ${resumoDoCiclo(ultimaFalha, "falhou")}.`
+                  : "Nenhuma falha nesta faixa."
+              }
+            />
+            <details className="mt-2 text-small">
+              <summary className="cursor-pointer text-xs font-semibold text-foreground-muted underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+                Ver os ciclos em tabela
+              </summary>
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Ciclos da automação em tabela"
+                className="mt-3 overflow-x-auto rounded-lg border border-border"
+              >
+                <table className="w-full min-w-[44rem] text-xs">
+                  <thead>
+                    <tr className="text-left text-foreground-subtle">
+                      {["Início", "Resultado", "Sync", "Plano", "Disparados", "O que aconteceu"].map((coluna) => (
+                        <th key={coluna} scope="col" className="px-3 py-2 font-semibold tracking-wide uppercase">
+                          {coluna}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...faixa].reverse().map((ciclo) => {
+                      const estado = estadoDoCiclo(ciclo, now);
+                      return (
+                        <tr key={ciclo.startedAt} className="border-t border-border align-top">
+                          <td className="px-3 py-2 whitespace-nowrap text-foreground tabular-nums">
+                            {fmtQuando(ciclo.startedAt)}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                              <Glifo tom={TOM_ESTADO[estado]} className="size-3.5" />
+                              {ROTULO_ESTADO[estado]}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap text-foreground-muted tabular-nums">
+                            {ciclo.syncConsultados === null
+                              ? "não rodou"
+                              : `${fmtInt(ciclo.syncConsultados)} consultados, ${plural(ciclo.syncFalhas ?? 0, "falha")}`}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap text-foreground-muted tabular-nums">
+                            {ciclo.planItems === null ? "não rodou" : plural(ciclo.planItems, "item", "itens")}
+                          </td>
+                          <td className="px-3 py-2 text-foreground-muted tabular-nums">{fmtInt(ciclo.sent)}</td>
+                          <td className="px-3 py-2 text-foreground-muted">{resumoDoCiclo(ciclo, estado)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </div>
+        </Secao>
+      ) : null}
     </div>
   );
 }

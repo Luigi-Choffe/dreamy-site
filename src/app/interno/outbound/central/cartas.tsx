@@ -9,13 +9,14 @@ import {
 import type { Contact, InboxItem, Letter, Reply, SendRecord } from "@/lib/outbound/types";
 import { consoleHref } from "../data";
 import { LeituraCalibragem } from "../calibrar/leitura";
-import { Code, EmptyState, fmtInt, plural } from "../ui";
-import { CAIXA, ROTULO } from "./secoes";
+import { Code, fmtInt, plural } from "../ui";
+import { CAIXA, ROTULO, Vazio } from "./secoes";
 
 /**
- * Bloco "Cartas" da Central (PRD-PROSPECT §6.5 e §12): os lotes de carta única,
- * em que pé cada um está e o que o Luigi já ensinou no Calibrador. Só leitura:
- * a avaliação acontece em /interno/outbound/calibrar.
+ * Cartas na Central (PRD-PROSPECT §6.5 e §12), em dois lugares sem repetição:
+ * os lotes e o que o Luigi já ensinou ficam recolhidos sob "Qualidade antes do
+ * envio" (o detalhe dos totais dos cartões); a resposta por 1.000 envios fica no
+ * detalhe da operação. Só leitura: a avaliação acontece em /interno/outbound/calibrar.
  */
 
 const LINK =
@@ -35,16 +36,16 @@ function TabelaDeRespostas({ titulo, coluna, grupos }: { titulo: string; coluna:
         tabIndex={0}
         role="region"
         aria-label={`Respostas por 1.000 envios, ${titulo.toLowerCase()}`}
-        className="mt-2 overflow-x-auto rounded-lg border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        className="mt-2.5 overflow-x-auto rounded-lg border border-border bg-surface/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
         <table className="w-full min-w-[20rem] text-small">
           <thead>
-            <tr className="text-left text-xs text-foreground-subtle">
+            <tr className="text-left">
               {[coluna, "Envios", "Respostas", "Por 1.000"].map((c, i) => (
                 <th
                   key={c}
                   scope="col"
-                  className={`px-3 py-2 font-semibold tracking-wide whitespace-nowrap uppercase ${i > 0 ? "text-right" : ""}`}
+                  className={`${ROTULO} px-3 pt-3 pb-2 whitespace-nowrap ${i > 0 ? "text-right" : ""}`}
                 >
                   {c}
                 </th>
@@ -76,19 +77,11 @@ function TabelaDeRespostas({ titulo, coluna, grupos }: { titulo: string; coluna:
 
 /** Respostas de gente por 1.000 envios: a métrica que decide sequência, estratégia e convite. */
 function RespostasPorMil({ r }: { r: RespostasDasCartas }) {
-  if (r.envios === 0) {
-    return (
-      <p className="text-small text-foreground-muted">
-        Nenhuma carta saiu ainda, então não há resposta por 1.000 envios para medir. A conta começa no primeiro envio
-        aprovado: <Code>pnpm outbound:cartas enviar</Code>
-      </p>
-    );
-  }
   return (
     <>
       <p className={ROTULO}>Respostas de gente por 1.000 envios</p>
-      <p className="mt-1 max-w-[86ch] text-small text-foreground">
-        <span className="font-display text-h4 font-bold tabular-nums">{fmtPorMil(r.geral)}</span>{" "}
+      <p className="mt-2 max-w-[86ch] text-small text-foreground">
+        <span className="font-display text-h3 leading-none font-bold tabular-nums">{fmtPorMil(r.geral)}</span>{" "}
         <span className="text-foreground-muted">
           por 1.000 envios: {plural(r.respostas, "carta respondida", "cartas respondidas")} em{" "}
           {plural(r.envios, "envio", "envios")} ({plural(r.cartasEnviadas, "carta", "cartas")}).
@@ -109,28 +102,26 @@ function RespostasPorMil({ r }: { r: RespostasDasCartas }) {
   );
 }
 
-export function BlocoCartas({
+/**
+ * Os lotes um a um e o que o Luigi já ensinou no Calibrador. Mora dentro de
+ * "Qualidade antes do envio" (recolhido): é o detalhe dos totais dos cartões.
+ */
+export function LotesDeCartas({
   letters,
   contacts,
-  sends,
-  inbox,
-  replies,
   isDemo,
 }: {
   letters: Letter[];
   contacts: Contact[];
-  sends: SendRecord[];
-  inbox: InboxItem[];
-  replies: Reply[];
   isDemo: boolean;
 }) {
   const lotes = resumoPorLote(letters);
   if (lotes.length === 0) {
     return (
-      <EmptyState>
-        Nenhuma carta única ainda. Importe um lote escrito em sessão:{" "}
+      <Vazio titulo="Nenhuma carta única ainda">
+        Importe um lote escrito em sessão:{" "}
         <Code>pnpm outbound:cartas importar --file .outbound/calibragem --simulada</Code>
-      </EmptyState>
+      </Vazio>
     );
   }
 
@@ -155,13 +146,13 @@ export function BlocoCartas({
       >
         <table className="w-full min-w-[46rem] text-small">
           <thead>
-            <tr className="text-left text-xs text-foreground-subtle">
+            <tr className="text-left">
               {["Lote", "Cartas", "Em draft", "Reprovadas", "Aprovadas", "Avaliadas por você", "Enviaria", ""].map(
                 (coluna, i) => (
                   <th
                     key={coluna || "acao"}
                     scope="col"
-                    className={`px-5 py-3 font-semibold tracking-wide whitespace-nowrap uppercase ${i > 0 && i < 7 ? "text-right" : ""}`}
+                    className={`${ROTULO} px-5 pt-4 pb-2.5 whitespace-nowrap ${i > 0 && i < 7 ? "text-right" : ""}`}
                   >
                     {coluna || <span className="sr-only">Ação</span>}
                   </th>
@@ -173,12 +164,15 @@ export function BlocoCartas({
             {lotes.map((l) => {
               const faltam = l.total - l.avaliadas;
               return (
-                <tr key={l.lote} className="border-t border-border">
+                <tr
+                  key={l.lote}
+                  className="border-t border-border transition-colors duration-(--duration-fast) hover:bg-foreground/[0.02]"
+                >
                   <th scope="row" className="px-5 py-3 text-left font-semibold whitespace-nowrap text-foreground">
                     {l.lote}
                     {l.simuladas > 0 ? (
                       <span
-                        className="ml-2 rounded-full bg-background-secondary px-2 py-0.5 text-xs leading-none font-semibold text-foreground-muted"
+                        className="ml-2 rounded-full border border-border bg-background-secondary px-2 py-0.5 align-middle text-xs leading-none font-medium text-foreground-muted"
                         title="Cartas de calibragem: escritas só para receber nota, nunca são enviadas."
                       >
                         {l.simuladas === l.total ? "simulado" : `${fmtInt(l.simuladas)} simuladas`}
@@ -186,14 +180,20 @@ export function BlocoCartas({
                     ) : null}
                   </th>
                   <td className="px-5 py-3 text-right text-foreground tabular-nums">{fmtInt(l.total)}</td>
-                  <td className="px-5 py-3 text-right text-foreground tabular-nums">{fmtInt(l.draft)}</td>
-                  <td className="px-5 py-3 text-right text-foreground tabular-nums">{fmtInt(l.reprovada)}</td>
-                  <td className="px-5 py-3 text-right text-foreground tabular-nums">{fmtInt(l.aprovada)}</td>
+                  <td className="px-5 py-3 text-right text-foreground-muted tabular-nums">{fmtInt(l.draft)}</td>
+                  <td className="px-5 py-3 text-right text-foreground-muted tabular-nums">{fmtInt(l.reprovada)}</td>
+                  <td className="px-5 py-3 text-right text-foreground-muted tabular-nums">{fmtInt(l.aprovada)}</td>
                   <td className="px-5 py-3 text-right text-foreground tabular-nums">
-                    {fmtInt(l.avaliadas)} de {fmtInt(l.total)}
+                    {fmtInt(l.avaliadas)} <span className="text-foreground-subtle">de {fmtInt(l.total)}</span>
                   </td>
                   <td className="px-5 py-3 text-right text-foreground tabular-nums">
-                    {l.avaliadas === 0 ? "n/d" : `${fmtInt(l.enviaria)} de ${fmtInt(l.avaliadas)}`}
+                    {l.avaliadas === 0 ? (
+                      <span className="text-foreground-subtle">n/d</span>
+                    ) : (
+                      <>
+                        {fmtInt(l.enviaria)} <span className="text-foreground-subtle">de {fmtInt(l.avaliadas)}</span>
+                      </>
+                    )}
                   </td>
                   <td className="px-5 py-3 text-right whitespace-nowrap">
                     <Link href={faltam > 0 ? href(l.lote) : href(l.lote, { ver: "resumo" })} className={LINK}>
@@ -211,17 +211,13 @@ export function BlocoCartas({
         </table>
       </div>
 
-      <div className="border-t border-border px-5 py-4 lg:px-6">
-        <RespostasPorMil r={respostasDasCartas({ letters, sends, inbox, replies, contacts })} />
-      </div>
-
-      <div className="border-t border-border px-5 py-4 lg:px-6">
+      <div className="border-t border-border px-5 py-5 lg:px-6">
         {leitura && comNota ? (
           <>
             <p className={ROTULO}>
               O que você ensinou em {comNota.lote} ({fmtInt(leitura.avaliadas)} de {fmtInt(leitura.total)} avaliadas)
             </p>
-            <div className="mt-2 max-w-[86ch]">
+            <div className="mt-3 max-w-[86ch]">
               <LeituraCalibragem p={leitura} compacta />
             </div>
             <p className="mt-3 text-xs text-foreground-subtle">
@@ -237,6 +233,36 @@ export function BlocoCartas({
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Resposta de gente por 1.000 envios, por lote, estratégia e convite (detalhe da operação). */
+export function RespostasDasCartasBloco({
+  letters,
+  contacts,
+  sends,
+  inbox,
+  replies,
+}: {
+  letters: Letter[];
+  contacts: Contact[];
+  sends: SendRecord[];
+  inbox: InboxItem[];
+  replies: Reply[];
+}) {
+  const r = respostasDasCartas({ letters, sends, inbox, replies, contacts });
+  if (r.envios === 0) {
+    return (
+      <Vazio titulo="Nenhuma carta saiu ainda">
+        Sem envio, não há resposta por 1.000 envios para medir. A conta começa no primeiro envio aprovado:{" "}
+        <Code>pnpm outbound:cartas enviar</Code>
+      </Vazio>
+    );
+  }
+  return (
+    <div className={`${CAIXA} px-5 py-5 lg:px-6`}>
+      <RespostasPorMil r={r} />
     </div>
   );
 }

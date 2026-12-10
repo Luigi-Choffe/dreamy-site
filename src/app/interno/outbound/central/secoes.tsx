@@ -129,37 +129,114 @@ export function Glifo({ tom, className }: { tom: Tom; className?: string }) {
 
 // ─── Blocos de página ────────────────────────────────────────────────────────
 
-export const CAIXA = "rounded-xl border border-border bg-surface shadow-sm";
-export const ROTULO = "text-xs font-semibold tracking-wide text-foreground-subtle uppercase";
+/** Cartão da Central: o mesmo vidro do console (sheen do Card do site), sombra curta e larga. */
+export const CAIXA =
+  "surface-sheen rounded-xl border border-border bg-surface shadow-[0_1px_2px_rgb(11_11_12/0.04),0_18px_40px_-28px_rgb(11_11_12/0.22)]";
 
-/** Seção com título visível (h2) e, se couber, uma nota curta à direita. */
+/**
+ * Rótulo de dado: a mesma letra de terminal do placar escuro e do MORK (mono,
+ * caixa alta, espaçada), aqui em tinta neutra para o claro.
+ */
+export const ROTULO =
+  "font-mono text-[0.6875rem] leading-tight font-medium tracking-[0.14em] text-foreground-muted uppercase";
+
+/** O pixel de fósforo do MORK: marca de seção, a ponte entre o placar escuro e o resto da página. */
+export function Pixel({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "inline-block size-[7px] shrink-0 rounded-[1px] bg-brand shadow-[0_0_8px_rgb(70_235_126/0.7)]",
+        className,
+      )}
+    />
+  );
+}
+
+/** Seção com título visível (h2) e, se couber, uma nota curta que explica o recorte. */
 export function Secao({
   id,
   titulo,
   nota,
+  acessorio,
   children,
   className,
 }: {
   id: string;
   titulo: string;
   nota?: ReactNode;
+  /** Controle ou legenda que mora à direita do título. */
+  acessorio?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
   return (
-    <section aria-labelledby={`${id}-titulo`} className={cn("min-w-0", className)}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-        <h2 id={`${id}-titulo`} className="font-display text-h4 font-bold">
-          {titulo}
-        </h2>
-        {nota ? <p className="text-xs text-foreground-subtle">{nota}</p> : null}
-      </div>
-      <div className="mt-3">{children}</div>
+    <section id={id} aria-labelledby={`${id}-titulo`} className={cn("min-w-0 scroll-mt-6", className)}>
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+        <div className="min-w-0">
+          <h2
+            id={`${id}-titulo`}
+            className="flex items-center gap-2.5 font-display text-[1.4375rem] leading-tight font-bold tracking-[-0.02em] text-foreground"
+          >
+            <Pixel />
+            {titulo}
+          </h2>
+          {nota ? <p className="mt-1 max-w-[70ch] pl-[17px] text-small text-foreground-muted">{nota}</p> : null}
+        </div>
+        {acessorio ? <div className="shrink-0">{acessorio}</div> : null}
+      </header>
+      <div className="mt-4">{children}</div>
     </section>
   );
 }
 
-/** Célula da faixa "Agora": estado (glifo + palavra) e uma linha de contexto. Usar dentro de <dl>. */
+/**
+ * Estado vazio da Central: o que falta e o próximo passo, em tom de painel
+ * (alinhado à esquerda, anel neutro), nunca uma caixa tracejada perdida.
+ */
+export function Vazio({ children, titulo, className }: { children: ReactNode; titulo?: string; className?: string }) {
+  return (
+    <div
+      className={cn(
+        "flex items-start gap-3.5 rounded-xl border border-border bg-background-secondary/45 px-5 py-4",
+        className,
+      )}
+    >
+      <span
+        aria-hidden
+        className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full border border-border-strong bg-surface"
+      >
+        <span className="size-1.5 rounded-full bg-foreground-subtle" />
+      </span>
+      <div className="min-w-0 text-small leading-relaxed text-foreground-muted">
+        {titulo ? <p className="font-semibold text-foreground">{titulo}</p> : null}
+        <div className={titulo ? "mt-0.5" : undefined}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Comando para rodar no terminal, na tela do MORK: fósforo verde sobre vidro
+ * escuro, uma linha só (rola na horizontal se não couber).
+ */
+export function Comando({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <p
+      className={cn(
+        "scroll-slim overflow-x-auto rounded-md border border-[#173d27] bg-[#07140d] px-3 py-2 font-mono text-xs leading-relaxed whitespace-nowrap text-[#9dfbbd]",
+        className,
+      )}
+    >
+      <span aria-hidden className="mr-2 text-[#46eb7e]/60 select-none">
+        $
+      </span>
+      <code>{children}</code>
+    </p>
+  );
+}
+
+/** Célula da faixa de saúde: estado (glifo + palavra) e uma linha de contexto. Usar dentro de <dl>. */
 export function AgoraItem({
   rotulo,
   tom,
@@ -174,14 +251,14 @@ export function AgoraItem({
   children?: ReactNode;
 }) {
   return (
-    <div className="min-w-0 px-5 py-4">
+    <div className="flex min-w-0 flex-col border-t border-l border-border px-5 py-4">
       <dt className={ROTULO}>{rotulo}</dt>
-      <dd className="mt-1.5 flex items-center gap-2 font-display text-body leading-snug font-bold text-foreground">
+      <dd className="mt-2 flex items-center gap-2 font-display text-[1.0625rem] leading-snug font-bold text-foreground">
         {tom ? <Glifo tom={tom} /> : null}
         <span className="min-w-0">{valor}</span>
       </dd>
-      {detalhe ? <dd className="mt-1 text-xs text-foreground-muted">{detalhe}</dd> : null}
-      {children ? <dd className="mt-2">{children}</dd> : null}
+      {detalhe ? <dd className="mt-1 text-xs leading-relaxed text-foreground-muted">{detalhe}</dd> : null}
+      {children ? <dd className="mt-auto pt-3">{children}</dd> : null}
     </div>
   );
 }
@@ -197,10 +274,10 @@ export function Medidor({ valor, limite, rotulo }: { valor: number; limite: numb
       aria-valuemax={limite}
       aria-valuenow={Math.min(valor, limite)}
       aria-valuetext={`${fmtInt(valor)} de ${fmtInt(limite)}`}
-      className="h-1.5 w-full overflow-hidden rounded-full bg-background-secondary"
+      className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.07]"
     >
       {pct > 0 ? (
-        <div className="h-full rounded-full bg-foreground-muted" style={{ width: `${Math.max(pct, 2)}%` }} />
+        <div className="h-full rounded-full bg-foreground/70" style={{ width: `${Math.max(pct, 2)}%` }} />
       ) : null}
     </div>
   );

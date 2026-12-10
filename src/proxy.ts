@@ -22,8 +22,8 @@ import { caminhoAbertoNaRede, ehAcessoPelaRede, MENSAGEM_SO_NO_MAC } from "@/lib
  * de produção (a checagem vive em `isAuthDisabled`).
  *
  * Rede local (rede-local.ts): fora de produção, quem chega por outro aparelho da
- * Wi-Fi só abre o Calibrador (`/interno/outbound/calibrar` e as Server Actions
- * dele, que são POST no mesmo caminho). O resto responde 403, inclusive o login.
+ * Wi-Fi recebe 403 em todo o console, inclusive o login (a lista de caminhos
+ * abertos na rede está vazia desde 2026-12-09).
  */
 export const config = {
   matcher: ["/interno/:path*", "/api/outbound/:path*"],

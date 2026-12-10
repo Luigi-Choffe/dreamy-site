@@ -125,6 +125,8 @@ export interface FatoDeEntrada {
   texto: string;
   url: string;
   data?: string;
+  /** Gancho principal da empresa (`"gancho": true` no arquivo). */
+  gancho?: true;
 }
 
 export interface PesquisaDeEntrada {
@@ -188,7 +190,18 @@ function validarFato(raw: unknown, dominio: string, agora: Date): FatoDeEntrada 
     if (!d) return `data "${data}" inválida (use AAAA-MM-DD ou AAAA-MM)`;
     if (d.getTime() > agora.getTime() + 24 * 60 * 60 * 1000) return `data "${data}" está no futuro`;
   }
-  return { fonte, texto: t, url, ...(data ? { data } : {}) };
+  if (r.gancho !== undefined && r.gancho !== null && typeof r.gancho !== "boolean")
+    return 'gancho precisa ser true ou false ("gancho": true marca o fato principal)';
+  return { fonte, texto: t, url, ...(data ? { data } : {}), ...(r.gancho === true ? { gancho: true as const } : {}) };
+}
+
+/**
+ * O gancho principal da empresa: o fato marcado com `gancho`, ou, sem nenhum
+ * marcado, o primeiro fato (convenção dos dados gravados antes do campo existir).
+ */
+export function ganchoDaPesquisa(pesquisa: Pick<Pesquisa, "fatos"> | undefined): PesquisaFato | undefined {
+  if (!pesquisa) return undefined;
+  return pesquisa.fatos.find((f) => f.gancho === true) ?? pesquisa.fatos[0];
 }
 
 /**
@@ -273,8 +286,10 @@ export function mesclarPesquisa(
   agora: Date = new Date(),
   substituir = false,
 ): ResultadoDaMescla {
+  // Gancho novo no arquivo troca o antigo: no máximo um por empresa.
+  const ganchoNovo = entrada.fatos.some((f) => f.gancho === true);
   const base = substituir ? [] : (existente?.fatos ?? []);
-  const fatos = [...base];
+  const fatos: PesquisaFato[] = ganchoNovo ? base.map(({ gancho: _gancho, ...f }) => f) : [...base];
   const vistos = new Set(fatos.map((f) => chaveDeTexto(f.texto)));
   const proximo = new Map<PesquisaFonte, number>();
   for (const f of fatos) {
@@ -287,6 +302,11 @@ export function mesclarPesquisa(
     const k = chaveDeTexto(f.texto);
     if (vistos.has(k)) {
       repetidos += 1;
+      // Fato já guardado que agora veio marcado como gancho: a marca passa para ele.
+      if (f.gancho) {
+        const i = fatos.findIndex((x) => chaveDeTexto(x.texto) === k);
+        if (i >= 0) fatos[i] = { ...(fatos[i] as PesquisaFato), gancho: true };
+      }
       continue;
     }
     vistos.add(k);

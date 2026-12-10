@@ -16,6 +16,7 @@ import { isBusinessDay, isoAtLocalMinute, sendDateKey } from "../../src/lib/outb
 import { applyStageMove, reconcileDeals } from "../../src/lib/outbound/crm-core";
 import { campaignContentHash } from "../../src/lib/outbound/render";
 import { openStore, runExclusive } from "../../src/lib/outbound/store";
+import { semearCartaUnica } from "./demo-cartas";
 import type {
   AgentActivity,
   CampaignDefinition,
@@ -184,6 +185,11 @@ async function main(): Promise<void> {
     "settings.json",
     "events.jsonl",
     "config.json",
+    "companies.json",
+    "letters.json",
+    "inbox.json",
+    "caixa.json",
+    "pesquisas.json",
   ];
   for (const file of STORE_FILES) {
     await fs.rm(path.join(DEMO_DIR, file), { force: true });
@@ -806,6 +812,9 @@ async function main(): Promise<void> {
     },
   ]);
 
+  // Carta única (placar da Central) ---------------------------------------------
+  const resumoCartas = await semearCartaUnica(store, now);
+
   // Resumo -------------------------------------------------------------------
   const count = (st: SendStatus) => sends.filter((s) => s.status === st).length;
   const contactCount = (st: Contact["status"]) => contacts.filter((c) => c.status === st).length;
@@ -827,6 +836,7 @@ async function main(): Promise<void> {
   console.log(
     `  crm:         ${deals.length} negócios · ${tasks.length} tarefas · ${demands.length} demandas · 1 briefing de exemplo`,
   );
+  console.log(resumoCartas);
   console.log("");
   console.log("Abra o console: pnpm dev e acesse /interno/outbound?demo=1");
 }

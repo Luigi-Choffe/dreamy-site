@@ -106,6 +106,7 @@ describe("C4: a marca de simulada é permanente", () => {
       motivos: [],
       semelhancaMax: 0,
       avisos: [],
+      alertas: [],
     });
     expect(revisada.simulada).toBe(true);
   });

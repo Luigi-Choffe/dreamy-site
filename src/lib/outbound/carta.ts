@@ -267,15 +267,44 @@ const cartaImportadaSchema = z
   )
   .superRefine(conferirToques);
 
-const arquivoSchema = z.object(
+const arquivoSchema = z
+  .object(
+    {
+      lote: texto(),
+      /** Opcional: quem escreveu. Sem isto as cartas entram como "sessao". */
+      model: texto().optional(),
+      cartas: z.array(z.unknown(), { error: "lista de cartas obrigatória" }).optional(),
+      /** Calibragem por pares (docs/CALIBRAGEM-PARES.md). */
+      pares: z.array(z.unknown(), { error: "pares precisa ser uma lista" }).optional(),
+    },
+    { error: "o arquivo precisa ser um objeto" },
+  )
+  .refine((a) => (a.cartas?.length ?? 0) + (a.pares?.length ?? 0) > 0, {
+    message: 'nenhuma carta no arquivo (use "cartas" ou "pares")',
+    path: ["cartas"],
+  });
+
+/** Id do par: curto, sem espaço, porque vira chave e aparece na CLI. */
+export const PAR_RE = /^[A-Za-z0-9._-]{1,40}$/;
+
+const parSchema = z.object(
   {
-    lote: texto(),
-    /** Opcional: quem escreveu. Sem isto as cartas entram como "sessao". */
-    model: texto().optional(),
-    cartas: z.array(z.unknown(), { error: "lista de cartas obrigatória" }).min(1, "nenhuma carta no arquivo"),
+    par: z
+      .string({ error: "id do par obrigatório" })
+      .trim()
+      .regex(PAR_RE, "use até 40 letras, números, ponto, hífen ou sublinhado"),
+    contactId: texto(),
+    cartas: z
+      .array(z.unknown(), { error: "cada par traz a lista cartas" })
+      .length(2, "cada par traz exatamente 2 cartas"),
   },
-  { error: "o arquivo precisa ser um objeto" },
+  { error: "cada par é um objeto com par, contactId e cartas" },
 );
+
+const varianteSchema = z
+  .string({ error: "variante é um texto" })
+  .trim()
+  .regex(/^[A-Za-z0-9._-]{1,30}$/, "variante: até 30 letras, números, ponto, hífen ou sublinhado");
 
 /** JSON Schema da saída estruturada (sem limites numéricos: quem confere é o zod). */
 const CARTA_JSON_SCHEMA = {
@@ -346,12 +375,20 @@ export function parseCartaResposta(raw: string): CartaConteudo {
 }
 
 export interface CartaImportada {
-  /** Posição no arquivo (base 0), para apontar o item em mensagens. */
+  /** Posição no arquivo (base 0), para apontar o item em mensagens. Em `pares`, é a posição do par. */
   indice: number;
   contactId: string;
   conteudo: CartaConteudo;
   /** Escolhas de redação já conferidas contra LETTER_ATRIBUTOS. */
   atributos?: Record<string, string>;
+  /** Só carta de par: id do par e rótulo da versão (docs/CALIBRAGEM-PARES.md). */
+  par?: string;
+  variante?: string;
+}
+
+/** O que identifica uma carta dentro do lote: lead, estratégia e, no par, o par e a variante. */
+export function chaveDaCartaImportada(c: Pick<CartaImportada, "contactId" | "conteudo" | "par" | "variante">): string {
+  return `${c.contactId}|${c.conteudo.estrategia}|${c.par ?? ""}|${c.variante ?? ""}`;
 }
 
 export interface ArquivoDeCartas {
@@ -372,13 +409,13 @@ export function parseArquivoDeCartas(json: unknown): ArquivoDeCartas {
   const arquivo = arquivoSchema.safeParse(json);
   if (!arquivo.success) {
     throw new Error(
-      `Arquivo de cartas fora do formato (${descreverErros(arquivo.error)}). Esperado: { "lote": "...", "cartas": [ ... ] }.`,
+      `Arquivo de cartas fora do formato (${descreverErros(arquivo.error)}). Esperado: { "lote": "...", "cartas": [ ... ] } ou, por pares, { "lote": "...", "pares": [ ... ] } (docs/CALIBRAGEM-PARES.md).`,
     );
   }
   const cartas: CartaImportada[] = [];
   const rejeitadas: ArquivoDeCartas["rejeitadas"] = [];
   const vistos = new Set<string>();
-  arquivo.data.cartas.forEach((item, indice) => {
+  (arquivo.data.cartas ?? []).forEach((item, indice) => {
     const parsed = cartaImportadaSchema.safeParse(item);
     const contactIdCru = (item as { contactId?: unknown } | null)?.contactId;
     const contactId = typeof contactIdCru === "string" ? contactIdCru : undefined;
@@ -396,6 +433,54 @@ export function parseArquivoDeCartas(json: unknown): ArquivoDeCartas {
     const { contactId: id, atributos, ...conteudo } = parsed.data;
     cartas.push({ indice, contactId: id, conteudo, ...(atributos ? { atributos } : {}) });
   });
+
+  // Pares: as duas cartas entram juntas ou nenhuma entra (meio par não serve para comparar).
+  const paresVistos = new Set<string>();
+  (arquivo.data.pares ?? []).forEach((item, indice) => {
+    const contactIdCru = (item as { contactId?: unknown } | null)?.contactId;
+    const contactId = typeof contactIdCru === "string" ? contactIdCru : undefined;
+    const par = parSchema.safeParse(item);
+    if (!par.success) {
+      rejeitadas.push({ indice, contactId, erro: `par: ${descreverErros(par.error)}` });
+      return;
+    }
+    const { par: idDoPar, contactId: idDoContato, cartas: itens } = par.data;
+    const rotulo = `par "${idDoPar}"`;
+    if (paresVistos.has(`${idDoContato}|${idDoPar}`)) {
+      rejeitadas.push({ indice, contactId, erro: `${rotulo} repetido no arquivo para o mesmo contato` });
+      return;
+    }
+    const duas: CartaImportada[] = [];
+    const erros: string[] = [];
+    itens.forEach((carta, i) => {
+      const bruta = carta !== null && typeof carta === "object" ? (carta as Record<string, unknown>) : {};
+      const { variante: varianteCrua, contactId: _ignorado, ...resto } = bruta;
+      const variante = varianteSchema.safeParse(varianteCrua ?? String(i + 1));
+      const parsed = cartaImportadaSchema.safeParse({ ...resto, contactId: idDoContato });
+      if (!variante.success) erros.push(`carta ${i + 1}: ${descreverErros(variante.error)}`);
+      if (!parsed.success) erros.push(`carta ${i + 1}: ${descreverErros(parsed.error)}`);
+      if (!variante.success || !parsed.success) return;
+      const { contactId: id, atributos, ...conteudo } = parsed.data;
+      duas.push({
+        indice,
+        contactId: id,
+        conteudo,
+        ...(atributos ? { atributos } : {}),
+        par: idDoPar,
+        variante: variante.data,
+      });
+    });
+    if (erros.length > 0) {
+      rejeitadas.push({ indice, contactId, erro: `${rotulo}: ${erros.join("; ")}` });
+      return;
+    }
+    if (duas[0]?.variante === duas[1]?.variante) {
+      rejeitadas.push({ indice, contactId, erro: `${rotulo}: as duas cartas têm a mesma variante` });
+      return;
+    }
+    paresVistos.add(`${idDoContato}|${idDoPar}`);
+    cartas.push(...duas);
+  });
   return { lote: arquivo.data.lote, model: arquivo.data.model ?? "sessao", cartas, rejeitadas };
 }
 
@@ -412,6 +497,9 @@ export function montarLetter(
     atributos?: Record<string, string>;
     /** Carta de calibragem: nunca é enviada (ver `cartaEnviavel`). */
     simulada?: boolean;
+    /** Carta de par (calibragem por pares). */
+    par?: string;
+    variante?: string;
   },
 ): Letter {
   return {
@@ -428,6 +516,7 @@ export function montarLetter(
     createdAt: (meta.now ?? new Date()).toISOString(),
     ...(meta.atributos && Object.keys(meta.atributos).length > 0 ? { atributos: meta.atributos } : {}),
     ...(meta.simulada ? { simulada: true } : {}),
+    ...(meta.par ? { par: meta.par, ...(meta.variante ? { variante: meta.variante } : {}) } : {}),
   };
 }
 

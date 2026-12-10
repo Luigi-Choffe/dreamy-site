@@ -8,6 +8,7 @@ import { buildDossie, dossieFraco, ehFatoForte, resolverFato } from "../../src/l
 import {
   aplicarMesclas,
   dominioDoContato,
+  ganchoDaPesquisa,
   lerArquivoDePesquisa,
   mapaDePesquisa,
   mesclarPesquisa,
@@ -16,9 +17,9 @@ import {
   problemaDoTexto,
   type PesquisaDeEntrada,
 } from "../../src/lib/outbound/pesquisa";
-import { humanidadeHeuristica } from "../../src/lib/outbound/revisor";
+import { ALERTA_SEM_GANCHO, humanidadeHeuristica, revisar, temGanchoComFonte } from "../../src/lib/outbound/revisor";
 import { openFileStore } from "../../src/lib/outbound/store";
-import type { Company, Contact, LetterToque, Pesquisa } from "../../src/lib/outbound/types";
+import type { Company, Contact, Letter, LetterToque, Pesquisa } from "../../src/lib/outbound/types";
 
 /** Dados INVENTADOS: nenhuma pessoa ou empresa real. */
 const AGORA = new Date("2026-12-08T12:00:00Z");
@@ -227,7 +228,8 @@ describe("buildDossie com pesquisa", () => {
   it("acrescenta os fatos com id, fonte pesquisa.<fonte>, data e recência; sem link", () => {
     const d = buildDossie(contato(), EMPRESA, [], pesquisa([SITE, NOTICIA, NOTICIA_VELHA]), AGORA);
     const site = d.fatos.find((f) => f.id === "site-1");
-    expect(site).toEqual({ id: "site-1", fonte: "pesquisa.site", texto: SITE.texto });
+    // Primeiro fato e nenhum marcado: é o gancho (convenção dos dados gravados antes do campo).
+    expect(site).toEqual({ id: "site-1", fonte: "pesquisa.site", texto: SITE.texto, gancho: true });
     expect(d.fatos.find((f) => f.id === "noticia-1")).toMatchObject({
       fonte: "pesquisa.noticia",
       data: "2026-10-20",
@@ -330,5 +332,143 @@ describe("store: coleção pesquisas", () => {
     const p = pesquisa([SITE]);
     await store.savePesquisas([p]);
     expect(await store.pesquisas()).toEqual([p]);
+  });
+});
+
+describe("gancho da pesquisa e data de qualquer fonte", () => {
+  const POST_DA_PAGINA = {
+    id: "linkedin-empresa-1",
+    fonte: "linkedin-empresa" as const,
+    texto: "A página da empresa anunciou a abertura de vagas para a nova operação de cross docking.",
+    url: "https://www.linkedin.com/company/aurora-exemplo/posts",
+    data: "2026-11-05",
+    coletadoEm: AGORA.toISOString(),
+  };
+  const VAGAS_DO_MES = {
+    ...SITE,
+    id: "site-2",
+    texto: "O site lista vagas de conferente e de analista de estoque abertas em dezembro para Campinas.",
+    data: "2026-12",
+  };
+
+  it("site e página do LinkedIn com data levam data e recência para o dossiê, mantendo a fonte", () => {
+    const d = buildDossie(contato(), EMPRESA, [], pesquisa([SITE, POST_DA_PAGINA, VAGAS_DO_MES]), AGORA);
+    expect(d.fatos.find((f) => f.id === "linkedin-empresa-1")).toMatchObject({
+      fonte: "pesquisa.linkedin-empresa",
+      data: "2026-11-05",
+      recente: true,
+    });
+    expect(d.fatos.find((f) => f.id === "site-2")).toMatchObject({
+      fonte: "pesquisa.site",
+      data: "2026-12",
+      recente: true,
+    });
+  });
+
+  it("gancho marcado vale sobre o primeiro fato; sem marcado, vale o primeiro", () => {
+    expect(ganchoDaPesquisa(pesquisa([SITE, NOTICIA]))?.id).toBe("site-1");
+    expect(ganchoDaPesquisa(pesquisa([SITE, { ...NOTICIA, gancho: true }]))?.id).toBe("noticia-1");
+    expect(ganchoDaPesquisa(undefined)).toBeUndefined();
+    const d = buildDossie(contato(), EMPRESA, [], pesquisa([SITE, { ...NOTICIA, gancho: true }]), AGORA);
+    expect(d.fatos.filter((f) => f.gancho).map((f) => f.id)).toEqual(["noticia-1"]);
+  });
+
+  it("gravar aceita gancho: true, recusa gancho que não é booleano e troca o gancho antigo", () => {
+    const lido = lerArquivoDePesquisa(
+      {
+        pesquisas: [
+          {
+            dominio: DOMINIO,
+            empresa: "Transportes Aurora",
+            fatos: [
+              { fonte: "site", texto: VAGAS_DO_MES.texto, url: VAGAS_DO_MES.url, data: "2026-12", gancho: true },
+              { fonte: "site", texto: SITE.texto, url: SITE.url, gancho: "sim" },
+            ],
+          },
+        ],
+      },
+      AGORA,
+    );
+    expect(lido.pesquisas[0]?.fatos).toEqual([
+      { fonte: "site", texto: VAGAS_DO_MES.texto, url: VAGAS_DO_MES.url, data: "2026-12", gancho: true },
+    ]);
+    expect(lido.rejeitados[0]?.erro).toContain("gancho precisa ser true ou false");
+
+    const antes = pesquisa([{ ...SITE, gancho: true }]);
+    const depois = mesclarPesquisa(antes, lido.pesquisas[0]!, AGORA);
+    expect(depois.pesquisa.fatos.map((f) => [f.id, f.gancho ?? false])).toEqual([
+      ["site-1", false],
+      ["site-2", true],
+    ]);
+    // Fato que já existia e volta marcado: a marca passa para ele.
+    const remarcado = mesclarPesquisa(depois.pesquisa, {
+      dominio: DOMINIO,
+      empresa: "Transportes Aurora",
+      fatos: [{ fonte: "site", texto: SITE.texto, url: SITE.url, gancho: true }],
+    });
+    expect(ganchoDaPesquisa(remarcado.pesquisa)?.id).toBe("site-1");
+    expect(remarcado.pesquisa.fatos.filter((f) => f.gancho)).toHaveLength(1);
+  });
+
+  it("revisor: carta que usa o gancho não leva alerta; carta só com o 'Sobre' leva, apontando o gancho", () => {
+    const d = buildDossie(
+      contato({
+        custom: {
+          segmento: "controladoria",
+          summary: "Lidera a controladoria de três unidades e fechou o orçamento do ano em outubro.",
+        },
+      }),
+      EMPRESA,
+      [],
+      pesquisa([SITE, NOTICIA]),
+      AGORA,
+    );
+    const toque: LetterToque = {
+      id: "t1",
+      offsetDays: 0,
+      assunto: "o armazém de Campinas",
+      corpo:
+        "Oi Marina, tudo bem?\n\nVi no site que vocês abriram o segundo armazém em Campinas. Faz sentido conversar na quinta ou na sexta?\n\nAbraço",
+    };
+    const carta = (fatosUsados: string[]): Letter => ({
+      id: "l1",
+      lote: "x",
+      contactId: "c-marina",
+      estrategia: "S1",
+      motivo: "Armazém novo.",
+      fatosUsados,
+      toques: [toque],
+      status: "draft",
+      model: "sessao",
+      dossieHash: d.hash,
+      createdAt: AGORA.toISOString(),
+    });
+    expect(temGanchoComFonte(carta(["site-1"]), d)).toBe(true);
+    expect(temGanchoComFonte(carta(["noticia-1"]), d)).toBe(true);
+    const semGancho = revisar(carta(["sobre"]), d, []);
+    expect(temGanchoComFonte(carta(["sobre"]), d)).toBe(false);
+    expect(semGancho.alertas[0]).toContain('não usa o gancho da pesquisa da empresa ("site-1")');
+    expect(revisar(carta(["site-1"]), d, []).alertas).toEqual([]);
+    expect(semGancho.alertas).not.toContain(ALERTA_SEM_GANCHO);
+  });
+
+  it('"vi o post de vocês" passa com fato da página da empresa no LinkedIn', () => {
+    const d = buildDossie(contato(), EMPRESA, [], pesquisa([POST_DA_PAGINA, SITE]), AGORA);
+    const h = humanidadeHeuristica(
+      {
+        fatosUsados: ["linkedin-empresa-1"],
+        toques: [
+          {
+            id: "t1",
+            offsetDays: 0,
+            assunto: "as vagas novas",
+            corpo:
+              "Oi Marina, tudo bem? Vi um post de vocês sobre as vagas do cross docking. Consegue conversar na quinta?",
+          },
+        ],
+      },
+      d,
+    );
+    expect(h.problemas.filter((p) => p.includes("post"))).toEqual([]);
   });
 });
