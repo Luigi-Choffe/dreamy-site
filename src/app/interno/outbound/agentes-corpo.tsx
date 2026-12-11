@@ -3,149 +3,36 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { SeatSlug } from "@/lib/outbound/team";
 import a from "./agentes-corpo.module.css";
-import {
-  bloco,
-  Caixa,
-  corpo3d as c,
-  Grupo,
-  linha,
-  OLHOS_FECHADOS,
-  Pixels,
-  Placa,
-  Tambor,
-  usePiscada,
-  useMovimentoReduzido,
-  Zzz,
-  type Px,
-} from "./corpo-3d";
+import { Caixa, corpo3d as c, Grupo, Placa, Tambor, usePiscada, useMovimentoReduzido } from "./corpo-3d";
 
 /**
- * O time do MORK em corpo de objeto retrô (pedido do Luigi, 2026-12-11): cada
- * agente é um objeto de plástico bege em CSS 3D de verdade, com uma telinha de
- * fósforo e rosto em pixel art verde, na mesma grade, cor e brilho do MORK
- * (corpo-3d.tsx). O objeto conta o cargo:
+ * O time do MORK, cada um no próprio corpo (pedido do Luigi, 2026-12-11, v2):
+ * nada de "todos creme com a mesma telinha". O que é comum é só a linguagem
+ * visual: objeto em CSS 3D de verdade (corpo-3d.tsx), luz de cima com brilho
+ * especular suave, sombra de contato, cantos arredondados, escala parecida com
+ * a do MORK pequeno. Cor, material e rosto são de cada um:
  *
- * - NIX (verbo, redator): máquina de escrever; o rosto é o visor na folha.
- * - THAO (garimpo, leads e ICP): carrinho de mina com uma gema verde em cima.
- * - TAY (trato, respostas e CRM): caixa de correio de poste; a bandeirinha
- *   verde sobe quando há trabalho real.
- * - ZED (forja, engenheiro): caixa de ferramentas com alça de metal e chave.
- * - MIRA (mira, leitora cética): lupa; a lente é a tela, sobrancelha arqueada.
+ * - NIX (verbo, redator): máquina de escrever em esmalte verde-sálvia, teclas
+ *   pretas com aro cromado; o rosto é desenhado a tinta na folha.
+ * - THAO (garimpo, leads e ICP): cristal de esmeralda facetado (bipirâmide de
+ *   8 faces translúcidas) sobre um pedestal de nogueira; rosto luminoso dentro.
+ * - TAY (trato, respostas e CRM): caixa de correio de metal vermelho-tomate,
+ *   poste grafite, olhos de botão esmaltados; a bandeirinha amarela sobe
+ *   quando há trabalho real.
+ * - ZED (forja, engenheiro): robozinho industrial laranja, chapas e parafusos,
+ *   visor de vidro escuro com olhos de LED ciano, chave inglesa cromada.
+ * - MIRA (mira, leitora cética): lupa de latão polido com cabo de madeira
+ *   escura; atrás da lente azulada, um olho grande de sobrancelha arqueada.
  *
  * Estados como o MORK no Aquário: `ativo` (status.live) mostra o rosto de
  * trabalho; senão o agente dorme, com o rosto de descanso dele e os "z". No
  * hover/foco do nó (atributo `data-acorda` no ancestral) ele acorda para a
- * ficha, só no rosto: a bandeira do TAY e a gema do THAO seguem o estado real.
- * Movimento reduzido: sem piscada, sem respiração, sem brilho pulsando na gema
+ * ficha, só no rosto: a bandeira do TAY e o brilho da gema seguem o estado
+ * real. Movimento reduzido: sem piscada, sem respiração, sem brilho pulsando
  * nem carro datilografando.
  */
 
 export type SlugDoAgente = Exclude<SeatSlug, "mork">;
-
-// ─── Rostos (grade 20 x 15 do MORK; a tela mostra a janela x 2..18, y 0..14) ─
-
-interface RostoDoAgente {
-  /** Traços fixos do rosto acordado (sobrancelhas). */
-  tracos?: Px[];
-  olhos: Px[];
-  piscada: Px[];
-  boca: Px[];
-  /** Bochechas em meia-luz. */
-  fraco?: Px[];
-  /** Rosto de descanso (dormindo), sem os "z". */
-  sono: Px[];
-  /** Encaixe dos "z" na tela de cada um. */
-  zzz: { dx: number; dy: number };
-}
-
-const ROSTOS: Record<SlugDoAgente, RostoDoAgente> = {
-  // Concentrado na folha: pálpebra baixa, olhar para o teclado, pontinha da língua.
-  verbo: {
-    tracos: [...linha(3, 5, 8), ...linha(3, 11, 14)],
-    olhos: [...bloco(5, 5, 6, 6), ...bloco(11, 5, 12, 6)],
-    piscada: [...linha(6, 5, 7), ...linha(6, 11, 13)],
-    boca: [...linha(11, 7, 11), ...bloco(10, 12, 11, 12)],
-    sono: [...OLHOS_FECHADOS, ...linha(11, 8, 11)],
-    zzz: { dx: -1, dy: 0 },
-  },
-  // Olhos de gema (losangos) e sorriso aberto de quem achou ouro.
-  garimpo: {
-    olhos: [
-      [6, 2],
-      ...linha(3, 5, 7),
-      ...linha(4, 4, 8),
-      ...linha(5, 5, 7),
-      [6, 6],
-      [13, 2],
-      ...linha(3, 12, 14),
-      ...linha(4, 11, 15),
-      ...linha(5, 12, 14),
-      [13, 6],
-    ],
-    piscada: [...linha(5, 4, 8), ...linha(5, 11, 15)],
-    boca: [...linha(10, 7, 12), ...linha(11, 8, 11)],
-    sono: [...OLHOS_FECHADOS, [7, 10], [12, 10], ...linha(11, 8, 11)],
-    zzz: { dx: -1, dy: 0 },
-  },
-  // Acolhedor: olhar aberto, sorriso e bochechas.
-  trato: {
-    olhos: [...bloco(6, 4, 7, 6), ...bloco(12, 4, 13, 6)],
-    piscada: [...linha(6, 5, 8), ...linha(6, 11, 14)],
-    boca: [[6, 10], [13, 10], ...linha(11, 7, 12)],
-    fraco: [...linha(8, 3, 4), ...linha(8, 15, 16)],
-    sono: [...OLHOS_FECHADOS, ...linha(11, 8, 11)],
-    zzz: { dx: -1, dy: 0 },
-  },
-  // Focado: um olho aberto, o outro apertado de quem mede a peça; meio sorriso.
-  forja: {
-    tracos: [...linha(2, 11, 14)],
-    olhos: [...bloco(6, 4, 7, 6), ...linha(5, 11, 14)],
-    piscada: [...linha(6, 5, 8), ...linha(5, 11, 14)],
-    boca: [...linha(11, 7, 11), [12, 10]],
-    sono: [...OLHOS_FECHADOS, ...linha(11, 7, 12)],
-    zzz: { dx: -1, dy: 0 },
-  },
-  // Cética e simpática: uma sobrancelha arqueada, "hmm" no canto da boca.
-  mira: {
-    tracos: [...linha(3, 5, 8), [11, 2], [12, 1], [13, 1], [14, 2]],
-    olhos: [...bloco(6, 5, 7, 6), ...bloco(12, 4, 13, 6)],
-    piscada: [...linha(6, 5, 8), ...linha(6, 11, 14)],
-    boca: [...linha(11, 8, 11), [12, 10]],
-    sono: [...OLHOS_FECHADOS, ...linha(11, 8, 11), [12, 10]],
-    zzz: { dx: -2, dy: 1 },
-  },
-};
-
-function Visor({
-  rosto,
-  piscando,
-  className,
-  style,
-}: {
-  rosto: RostoDoAgente;
-  piscando: boolean;
-  className?: string;
-  style?: CSSProperties;
-}) {
-  return (
-    <div className={`${a.visor} ${className ?? ""}`} style={style}>
-      <div className={c.tela}>
-        <svg viewBox="2 0 16 14" className={`${c.rosto} ${a.rosto}`} aria-hidden focusable="false">
-          <g className={a.acordado}>
-            {rosto.tracos ? <Pixels px={rosto.tracos} /> : null}
-            <Pixels px={piscando ? rosto.piscada : rosto.olhos} />
-            <Pixels px={rosto.boca} />
-            {rosto.fraco ? <Pixels px={rosto.fraco} className={c.fraco} /> : null}
-          </g>
-          <g className={a.sono}>
-            <Pixels px={rosto.sono} />
-            <Zzz dx={rosto.zzz.dx} dy={rosto.zzz.dy} />
-          </g>
-        </svg>
-      </div>
-    </div>
-  );
-}
 
 /** Retângulo em `--u` dentro de uma face (left, top, largura, altura). */
 function em(l: number, t: number, w: number, h: number): CSSProperties {
@@ -153,176 +40,363 @@ function em(l: number, t: number, w: number, h: number): CSSProperties {
   return { left: u(l), top: u(t), width: u(w), height: u(h) };
 }
 
-function Led({ l, t }: { l: number; t: number }) {
-  return <span className={a.led} style={{ left: `calc(var(--u) * ${l})`, top: `calc(var(--u) * ${t})` }} />;
+// ─── Rostos (SVG vetorial, um estilo por agente) ─────────────────────────────
+
+/** Os "z" de quem dorme, no traço de cada um. */
+function Zs({ x, y, s = 1, className }: { x: number; y: number; s?: number; className?: string }) {
+  const z = (dx: number, dy: number, k: number) => `M${x + dx} ${y + dy}h${3 * k}l${-3 * k} ${3 * k}h${3 * k}`;
+  return (
+    <g className={className} fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <path className={c.zzz} d={z(0, 3 * s, 0.8 * s)} />
+      <path className={`${c.zzz} ${c.zzz2}`} d={z(3.6 * s, -1 * s, 1.1 * s)} />
+    </g>
+  );
+}
+
+/** Acordado e dormindo no mesmo SVG: o CSS mostra um ou outro (e acorda no hover do nó). */
+function Rosto({
+  viewBox,
+  acordado,
+  sono,
+  className,
+}: {
+  viewBox: string;
+  acordado: ReactNode;
+  sono: ReactNode;
+  className?: string;
+}) {
+  return (
+    <svg viewBox={viewBox} className={`${a.rosto} ${className ?? ""}`} aria-hidden focusable="false">
+      <g className={a.acordado}>{acordado}</g>
+      <g className={a.sono}>{sono}</g>
+    </svg>
+  );
+}
+
+/** NIX: traço de tinta na folha; olhar baixo de quem escreve, pontinha da língua. */
+function RostoNix({ piscando }: { piscando: boolean }) {
+  return (
+    <Rosto
+      viewBox="0 0 90 60"
+      className={a.tinta}
+      acordado={
+        <>
+          <path d="M23 18 Q29 15 35 17.5 M67 18 Q61 15 55 17.5" />
+          {piscando ? (
+            <path d="M25 29 h10 M55 29 h10" />
+          ) : (
+            <>
+              <ellipse cx="30" cy="29" rx="3.6" ry="5" className={a.cheio} />
+              <ellipse cx="60" cy="29" rx="3.6" ry="5" className={a.cheio} />
+            </>
+          )}
+          <path d="M35 42 Q45 49 55 42" />
+          <path d="M50 45.5 q3 5 6 0" className={a.lingua} />
+        </>
+      }
+      sono={
+        <>
+          <path d="M24 29 Q30 34 36 29 M54 29 Q60 34 66 29" />
+          <path d="M40 43 Q45 46 50 43" />
+          <Zs x={70} y={6} s={1.6} />
+        </>
+      }
+    />
+  );
+}
+
+/** THAO: luz dentro do cristal; olhos de brilho, sorriso aberto. */
+function RostoThao({ piscando }: { piscando: boolean }) {
+  return (
+    <Rosto
+      viewBox="0 0 40 40"
+      className={a.luz}
+      acordado={
+        <>
+          {piscando ? (
+            <path d="M11 17 h5 M24 17 h5" />
+          ) : (
+            <>
+              <rect x="11.5" y="12.5" width="4" height="7" rx="2" className={a.cheio} />
+              <rect x="24.5" y="12.5" width="4" height="7" rx="2" className={a.cheio} />
+            </>
+          )}
+          <path d="M14 25 Q20 31 26 25" />
+        </>
+      }
+      sono={
+        <>
+          <path d="M11 18 Q13.5 20.5 16 18 M24 18 Q26.5 20.5 29 18" />
+          <path d="M18 26 h4" />
+          <Zs x={29} y={4} s={1.1} />
+        </>
+      }
+    />
+  );
+}
+
+/** TAY: olhos de botão esmaltados na porta vermelha, sorriso de quem atende. */
+function RostoTay({ piscando }: { piscando: boolean }) {
+  const botao = (cx: number) => (
+    <g key={cx}>
+      <circle cx={cx} cy="24" r="10" className={a.botaoAro} />
+      <circle cx={cx} cy="24" r="8.2" className={a.esmalte} />
+    </g>
+  );
+  return (
+    <Rosto
+      viewBox="0 0 64 56"
+      className={a.tayRosto}
+      acordado={
+        <>
+          {botao(20)}
+          {botao(44)}
+          {piscando ? (
+            <path d="M13 24 h14 M37 24 h14" className={a.tracoEscuro} />
+          ) : (
+            <>
+              <circle cx="21.5" cy="25.5" r="4" className={a.pupila} />
+              <circle cx="45.5" cy="25.5" r="4" className={a.pupila} />
+              <circle cx="23" cy="23.6" r="1.3" className={a.reflexo} />
+              <circle cx="47" cy="23.6" r="1.3" className={a.reflexo} />
+            </>
+          )}
+          <path d="M24 41 Q32 48 40 41" className={a.tracoEscuro} />
+        </>
+      }
+      sono={
+        <>
+          {botao(20)}
+          {botao(44)}
+          <path d="M13.5 24 Q20 29 26.5 24 M37.5 24 Q44 29 50.5 24" className={a.tracoEscuro} />
+          <path d="M28 43 h8" className={a.tracoEscuro} />
+          <Zs x={52} y={2} s={1.3} className={a.zClaro} />
+        </>
+      }
+    />
+  );
+}
+
+/** ZED: olhos de LED ciano no visor; dormindo, o LED baixa para traços. */
+function RostoZed({ piscando }: { piscando: boolean }) {
+  return (
+    <Rosto
+      viewBox="0 0 60 34"
+      className={a.led}
+      acordado={
+        <>
+          {piscando ? (
+            <path d="M15 14 h9 M36 14 h9" />
+          ) : (
+            <>
+              <rect x="15" y="7" width="9" height="12" rx="3" className={a.cheio} />
+              <rect x="36" y="7" width="9" height="12" rx="3" className={a.cheio} />
+            </>
+          )}
+          <path d="M23 25 Q30 29 37 25" />
+        </>
+      }
+      sono={
+        <>
+          <path d="M15 15 h9 M36 15 h9" />
+          <path d="M27 25 h6" />
+          <Zs x={48} y={1} s={1.1} />
+        </>
+      }
+    />
+  );
+}
+
+/** MIRA: um olho grande atrás da lente; pálpebra meio baixa, sobrancelha arqueada. */
+function RostoMira({ piscando }: { piscando: boolean }) {
+  return (
+    <Rosto
+      viewBox="0 0 60 60"
+      className={a.olhoMira}
+      acordado={
+        <>
+          <path d="M14 17 Q31 3 47 14" className={a.sobrancelha} />
+          {piscando ? (
+            <path d="M12 33 Q30 40 48 33" className={a.palpebra} />
+          ) : (
+            <>
+              <ellipse cx="30" cy="33" rx="18" ry="12" className={a.esclera} />
+              <circle cx="31" cy="34" r="8.5" className={a.iris} />
+              <circle cx="31" cy="34" r="4" className={a.pupila} />
+              <circle cx="34" cy="31" r="1.8" className={a.reflexo} />
+              {/* pálpebra de cima, meio baixa: o "hmm" cético */}
+              <path d="M11 30 Q30 18 49 30 L49 26 Q30 12 11 26 Z" className={a.palpebraCheia} />
+              <path d="M11 30 Q30 18 49 30" className={a.palpebra} />
+            </>
+          )}
+        </>
+      }
+      sono={
+        <>
+          <path d="M15 21 Q31 13 46 19" className={a.sobrancelha} />
+          <path d="M12 33 Q30 42 48 33" className={a.palpebra} />
+          <path d="M18 37 l-2 3 M26 39 l-1 3.4 M34 39 l1 3.4 M42 37 l2 3" className={a.palpebra} />
+          <Zs x={46} y={4} s={1.2} className={a.zEscuro} />
+        </>
+      }
+    />
+  );
 }
 
 // ─── Corpos ──────────────────────────────────────────────────────────────────
 
-type Corpo = (p: { rosto: ReactNode }) => ReactNode;
+type Corpo = (p: { piscando: boolean }) => ReactNode;
 
-/** NIX: máquina de escrever portátil; a folha no rolo leva o visor. */
-const MaquinaDeEscrever: Corpo = ({ rosto }) => (
+/** NIX: máquina de escrever portátil em esmalte verde-sálvia; o rosto está na folha. */
+const MaquinaDeEscrever: Corpo = ({ piscando }) => (
   <>
     <Caixa
       w={12.4}
       h={2.8}
       d={8}
       y={3.8}
-      className={a.maquina}
+      className={a.esmalteVerde}
       frente={
-        <>
-          <span className={a.marca} style={em(0.9, 0.95, 3, 1)}>
-            NIX
-          </span>
-          <Led l={11} t={1.15} />
-        </>
+        <span className={a.plaquinha} style={em(4.7, 0.85, 3, 1.05)}>
+          NIX
+        </span>
       }
     />
-    {/* Teclado em rampa sobre a metade da frente. */}
     <Caixa w={11} h={0.8} d={4} y={2.3} z={1.8} rx={-12} className={a.teclado} />
-    {/* Base do carro, atrás. */}
-    <Caixa w={12.4} h={1.8} d={3.2} y={1.6} z={-2.4} className={a.carroBase} />
+    <Caixa w={12.4} h={1.8} d={3.2} y={1.6} z={-2.4} className={a.esmalteVerde} />
     <div className={a.carro}>
       <Grupo y={0.1} z={-2.4} ry={90}>
-        <Tambor raio={0.85} comprimento={12.4} n={10} className={a.borracha} />
+        <Tambor raio={0.85} comprimento={12.4} n={10} className={a.rolo} />
       </Grupo>
-      <Caixa w={0.8} h={1.7} d={1.7} x={-6.6} y={0.1} z={-2.4} className={a.botaoRolo} />
-      <Caixa w={0.8} h={1.7} d={1.7} x={6.6} y={0.1} z={-2.4} className={a.botaoRolo} />
-      <Placa w={9.6} h={8} y={-3.6} z={-2.95} rx={6} className={a.folha}>
-        {rosto}
-        <span className={a.linhaTexto} style={em(0.8, 6.75, 6.4, 0.2)} />
-        <span className={a.linhaTexto} style={em(0.8, 7.25, 4.2, 0.2)} />
+      <Caixa w={0.8} h={1.8} d={1.8} x={-6.6} y={0.1} z={-2.4} className={a.botaoCromo} />
+      <Caixa w={0.8} h={1.8} d={1.8} x={6.6} y={0.1} z={-2.4} className={a.botaoCromo} />
+      <Placa w={9.4} h={7.8} y={-3.5} z={-2.95} rx={6} className={a.folha}>
+        <span className={a.areaRosto} style={em(0.6, 0.15, 8.2, 5.2)}>
+          <RostoNix piscando={piscando} />
+        </span>
+        <span className={a.linhaTexto} style={em(1.2, 6.3, 6.6, 0.18)} />
+        <span className={a.linhaTexto} style={em(1.2, 6.8, 4.4, 0.18)} />
       </Placa>
     </div>
   </>
 );
 
-/** Gema lapidada: placa virada para quem olha (desfaz a pose do palco), sempre nítida. */
-function Gema() {
-  return (
-    <Grupo y={-4.75} ry={22}>
-      <Placa w={3.4} h={3} rx={11} className={a.gema}>
-        <svg viewBox="0 0 34 30" aria-hidden focusable="false">
-          <polygon points="9,2 25,2 33,11 17,29 1,11" fill="#2fcf68" />
-          <polygon points="9,2 25,2 28,11 6,11" fill="#9dffbf" />
-          <polygon points="11,2 23,2 24,6 10,6" fill="#e9fff0" />
-          <polygon points="1,11 6,11 17,29" fill="#5ff093" />
-          <polygon points="6,11 17,11 17,29" fill="#46eb7e" />
-          <polygon points="17,11 28,11 17,29" fill="#2fcf68" />
-          <polygon points="28,11 33,11 17,29" fill="#17a54e" />
-          <polygon points="25,2 33,11 28,11" fill="#46eb7e" />
-          <polygon points="9,2 1,11 6,11" fill="#c8ffd9" />
-        </svg>
-      </Placa>
-    </Grupo>
-  );
-}
+/** Faces da bipirâmide do cristal: 4 de cima (topo alto) e 4 de baixo (ponta curta). */
+const S = 3.4; // meia aresta do "equador" quadrado
+const H_TOPO = 6;
+const H_BASE = 3.2;
+const L_TOPO = Math.hypot(H_TOPO, S);
+const L_BASE = Math.hypot(H_BASE, S);
+const INCL_TOPO = (Math.atan(S / H_TOPO) * 180) / Math.PI;
+const INCL_BASE = (Math.atan(S / H_BASE) * 180) / Math.PI;
 
-/** THAO: carrinho de mina nos trilhos, com minério e a gema verde por cima. */
-const CarrinhoDeMina: Corpo = ({ rosto }) => (
+/** THAO: cristal de esmeralda facetado sobre pedestal de nogueira, com luz por dentro. */
+const Cristal: Corpo = ({ piscando }) => (
   <>
-    {/* trilhos e dormentes */}
-    {[-5, 0, 5].map((x) => (
-      <Caixa key={x} w={1.1} h={0.35} d={6.8} x={x} y={6.75} className={a.dormente} />
-    ))}
-    <Caixa w={15} h={0.35} d={0.5} y={6.4} z={2.2} className={a.metal} />
-    <Caixa w={15} h={0.35} d={0.5} y={6.4} z={-2.2} className={a.metal} />
-    {/* chassi e rodas */}
-    <Caixa w={9.6} h={0.7} d={5.4} y={4.5} className={a.borracha} />
-    {[-3.5, 3.5].map((x) =>
-      [-2.25, 2.25].map((z) => (
-        <Caixa key={`${x}${z}`} w={0.6} h={3.1} d={3.1} x={x} y={4.7} z={z} className={a.roda} />
-      )),
-    )}
-    {/* caçamba */}
-    <Caixa
-      w={11.6}
-      h={7}
-      d={7.6}
-      y={0.6}
-      className={a.cacamba}
-      frente={
-        <>
-          {rosto}
-          <Led l={10.35} t={6.1} />
-        </>
-      }
-    />
-    <Caixa w={12.2} h={0.8} d={8.2} y={-2.9} className={a.aro} />
-    <Gema />
+    {/* pedestal: cilindro de madeira (tambor de eixo vertical) com tampo de anéis */}
+    <Grupo y={5} rx={90}>
+      <Tambor raio={2.9} comprimento={1.6} n={18} className={a.madeira} />
+    </Grupo>
+    <Placa w={5.8} h={5.8} y={4.2} rx={90} className={a.tampoMadeira} />
+    {/* o cristal, girado 45 graus: uma aresta aponta para quem olha */}
+    <div className={a.cristal}>
+      <Grupo y={0.9} ry={45}>
+        {[0, 1, 2, 3].map((i) => (
+          <Grupo key={`t${i}`} ry={i * 90}>
+            <Placa
+              w={2 * S}
+              h={L_TOPO}
+              y={-H_TOPO / 2}
+              z={S / 2}
+              rx={INCL_TOPO}
+              className={`${a.faceta} ${a.facetaTopo}`}
+              style={{ "--f": i } as CSSProperties}
+            />
+            <Placa
+              w={2 * S}
+              h={L_BASE}
+              y={H_BASE / 2}
+              z={S / 2}
+              rx={-INCL_BASE}
+              className={`${a.faceta} ${a.facetaBase}`}
+              style={{ "--f": i } as CSSProperties}
+            />
+          </Grupo>
+        ))}
+      </Grupo>
+      {/* a luz de dentro, virada para quem olha (desfaz a pose do palco) */}
+      <Grupo y={-0.4} ry={22}>
+        <Placa w={5.2} h={5.2} z={1.4} rx={11} className={a.miolo}>
+          <RostoThao piscando={piscando} />
+        </Placa>
+      </Grupo>
+    </div>
   </>
 );
 
-/** TAY: caixa de correio americana num poste curto, bandeirinha na lateral. */
-const CaixaDeCorreio: Corpo = ({ rosto }) => (
+/** TAY: caixa de correio americana de metal vermelho, poste grafite, bandeirinha amarela. */
+const CaixaDeCorreio: Corpo = ({ piscando }) => (
   <>
-    <Caixa w={3.8} h={0.45} d={3.8} y={7.3} className={a.base} />
-    <Caixa w={1.4} h={4.4} d={1.4} y={4.9} className={a.poste} />
-    <Caixa w={3.2} h={0.45} d={6.4} y={2.85} className={a.poste} />
+    <Caixa w={3.8} h={0.45} d={3.8} y={7.3} className={a.grafite} />
+    <Caixa w={1.3} h={4.4} d={1.3} y={4.9} className={a.grafite} />
+    <Caixa w={3.2} h={0.45} d={6.4} y={2.85} className={a.grafite} />
     <Caixa w={8.4} h={3.6} d={9.4} y={0.8} className={a.correio} />
-    <Tambor raio={4.2} comprimento={9.4} n={12} de={0} ate={180} espessura={0.35} y={-1} className={a.correioTeto} />
+    <Tambor raio={4.2} comprimento={9.4} n={14} de={0} ate={180} espessura={0.35} y={-1} className={a.vermelho} />
     <Placa w={8.5} h={7.8} y={-1.3} z={-4.72} ry={180} className={a.portaTras} />
     <Placa w={8.5} h={7.8} y={-1.3} z={4.75} className={a.porta}>
-      <span className={a.trinco} style={em(3.65, 0.5, 1.2, 0.5)} />
-      {rosto}
-      <Led l={7.3} t={7} />
+      <span className={a.trinco} style={em(3.65, 0.6, 1.2, 0.5)} />
+      <span className={a.areaRosto} style={em(0.9, 1.6, 6.7, 5.9)}>
+        <RostoTay piscando={piscando} />
+      </span>
     </Placa>
     <Grupo x={4.28} y={1} z={-2.4}>
       <div className={`${c.grupo} ${a.mastro}`}>
-        <Caixa w={0.3} h={3.8} d={0.3} y={-1.9} className={a.metal} />
-        <Caixa w={0.22} h={1.4} d={2.2} y={-3.2} z={1.2} className={a.bandeira} />
+        <Caixa w={0.3} h={3.8} d={0.3} y={-1.9} className={a.cromo} />
+        <Caixa w={0.24} h={1.5} d={2.3} y={-3.2} z={1.25} className={a.bandeira} />
       </div>
     </Grupo>
   </>
 );
 
-/** ZED: caixa de ferramentas com alça de metal; a chave inglesa encostada. */
-const CaixaDeFerramentas: Corpo = ({ rosto }) => (
+/** ZED: robozinho de caixa industrial laranja, visor ciano e chave cromada. */
+const Robo: Corpo = ({ piscando }) => (
   <>
+    <Caixa w={4.2} h={1.2} d={6.6} x={-3.1} y={5.4} className={a.esteira} />
+    <Caixa w={4.2} h={1.2} d={6.6} x={3.1} y={5.4} className={a.esteira} />
     <Caixa
-      w={12.4}
-      h={6.4}
-      d={6}
-      y={1.8}
-      className={a.ferramentas}
+      w={11}
+      h={8.2}
+      d={7}
+      y={0.7}
+      className={a.laranja}
       frente={
         <>
-          {rosto}
-          <Led l={11.1} t={5.6} />
+          <span className={a.visorZed} style={em(1.2, 1.2, 8.6, 4.9)}>
+            <RostoZed piscando={piscando} />
+          </span>
+          <span className={a.grelha} style={em(3.4, 6.65, 4.2, 0.9)} />
         </>
       }
+      dir={<span className={a.chapa} style={em(1.1, 1.3, 4.8, 5.6)} />}
     />
-    <Caixa
-      w={12.8}
-      h={1.5}
-      d={6.4}
-      y={-2.15}
-      className={a.tampa}
-      frente={
-        <>
-          <span className={a.trava} style={em(1.3, 0.75, 1.2, 1.15)} />
-          <span className={a.trava} style={em(10.3, 0.75, 1.2, 1.15)} />
-        </>
-      }
-    />
-    <Caixa w={0.55} h={1.6} d={0.55} x={-3.4} y={-3.7} className={a.metal} />
-    <Caixa w={0.55} h={1.6} d={0.55} x={3.4} y={-3.7} className={a.metal} />
-    <Caixa w={7.4} h={0.6} d={0.9} y={-4.6} className={a.metal} />
-    <Caixa w={4.2} h={0.8} d={1.1} y={-4.6} className={a.borracha} />
-    <Grupo x={6.5} y={1.7} z={0.8} ry={90}>
+    {/* antena com bolinha de LED */}
+    <Caixa w={0.3} h={1.9} d={0.3} x={2.8} y={-4.3} className={a.cromo} />
+    <Caixa w={1} h={1} d={1} x={2.8} y={-5.5} className={a.bolinha} />
+    <Caixa w={3.6} h={0.6} d={2.4} x={-2.2} y={-3.7} className={a.laranjaEscuro} />
+    <Grupo x={5.6} y={1.6} z={1} ry={90}>
       <Placa w={2.4} h={7.6} rz={-16} className={a.chave}>
         <svg viewBox="0 0 24 76" aria-hidden focusable="false">
           <defs>
-            <linearGradient id="aco" x1="0" x2="1" y1="0" y2="0">
-              <stop offset="0" stopColor="#f3f5f3" />
-              <stop offset="0.55" stopColor="#bcc2be" />
-              <stop offset="1" stopColor="#848c87" />
+            <linearGradient id="cromo-chave" x1="0" x2="1" y1="0" y2="0">
+              <stop offset="0" stopColor="#ffffff" />
+              <stop offset="0.35" stopColor="#d9dee1" />
+              <stop offset="0.6" stopColor="#8a949a" />
+              <stop offset="1" stopColor="#c9d0d4" />
             </linearGradient>
           </defs>
           <path
-            fill="url(#aco)"
-            stroke="#6f7772"
+            fill="url(#cromo-chave)"
+            stroke="#5d676d"
             strokeWidth="0.8"
             d="M8 2h8v9l4 3v9l-4 3v8l-1 34a3.5 3.5 0 0 1-7 0L9 34v-8l-4-3v-9l3-3V2zm2 14v7h4v-7z"
           />
@@ -332,34 +406,35 @@ const CaixaDeFerramentas: Corpo = ({ rosto }) => (
   </>
 );
 
-/** MIRA: lupa de cabo bege; a lente é a tela. */
-const Lupa: Corpo = ({ rosto }) => (
+/** MIRA: lupa de latão polido, cabo de madeira escura; atrás da lente, o olho. */
+const Lupa: Corpo = ({ piscando }) => (
   <Grupo x={-1.4} y={-1.3} rz={-10}>
     <Grupo rz={-45}>
-      <Caixa w={1.8} h={1.4} d={1.6} y={5.1} className={a.colar} frente={<Led l={0.69} t={0.45} />} />
-      <Caixa w={1.4} h={4.6} d={1.4} y={8.1} className={a.cabo} />
-      <Caixa w={1.6} h={0.6} d={1.6} y={10.6} className={a.colar} />
+      <Caixa w={1.8} h={1.4} d={1.6} y={5.1} className={a.latao} />
+      <Caixa w={1.5} h={4.6} d={1.5} y={8.1} className={a.caboMadeira} />
+      <Caixa w={1.7} h={0.6} d={1.7} y={10.6} className={a.latao} />
     </Grupo>
-    <Tambor raio={4.5} comprimento={1.3} n={28} espessura={0.5} className={a.aroLupa} />
-    <Placa w={9.1} h={9.1} z={-0.66} ry={180} className={a.anel} />
-    <Placa w={7.4} h={7.4} z={0.05} className={a.lente}>
-      {rosto}
+    <Tambor raio={4.5} comprimento={1.3} n={28} espessura={0.5} className={a.latao} />
+    <Placa w={9.1} h={9.1} z={-0.66} ry={180} className={a.anelLatao} />
+    <Placa w={7.4} h={7.4} z={-0.25} className={a.fundoLente}>
+      <RostoMira piscando={piscando} />
     </Placa>
-    <Placa w={9.1} h={9.1} z={0.67} className={a.anel} />
+    <Placa w={7.4} h={7.4} z={0.3} className={a.vidro} />
+    <Placa w={9.1} h={9.1} z={0.67} className={a.anelLatao} />
   </Grupo>
 );
 
-const CORPOS: Record<SlugDoAgente, { Corpo: Corpo; visor: CSSProperties; className: string }> = {
-  verbo: { Corpo: MaquinaDeEscrever, visor: em(0.6, 0.6, 8.4, 6), className: a.nix },
-  garimpo: { Corpo: CarrinhoDeMina, visor: em(1.5, 0.85, 8.6, 5.5), className: a.thao },
-  trato: { Corpo: CaixaDeCorreio, visor: em(1.05, 2.3, 6.4, 4.7), className: a.tay },
-  forja: { Corpo: CaixaDeFerramentas, visor: em(2, 0.6, 8.4, 5.2), className: a.zed },
-  mira: { Corpo: Lupa, visor: em(0, 0, 7.4, 7.4), className: `${a.mira} ${a.lenteNua}` },
+const CORPOS: Record<SlugDoAgente, { Corpo: Corpo; className: string }> = {
+  verbo: { Corpo: MaquinaDeEscrever, className: a.nix },
+  garimpo: { Corpo: Cristal, className: a.thao },
+  trato: { Corpo: CaixaDeCorreio, className: a.tay },
+  forja: { Corpo: Robo, className: a.zed },
+  mira: { Corpo: Lupa, className: a.mira },
 };
 
 /**
  * Avatar 3D de um agente do time. `px`: lado do palco (o objeto inteiro escala
- * junto). `fase`: desencontra respiração e piscada entre os nós do Aquário.
+ * junto). `fase`: desencontra respiração e brilhos entre os nós do Aquário.
  */
 export function AgenteCorpo({
   slug,
@@ -379,7 +454,7 @@ export function AgenteCorpo({
 }) {
   const reduzido = useMovimentoReduzido();
   const piscando = usePiscada(!reduzido);
-  const { Corpo, visor, className: corpoClasse } = CORPOS[slug];
+  const { Corpo, className: corpoClasse } = CORPOS[slug];
   const estilo = { "--u": `${px / 15}px`, "--fase": `${fase * -1.7}s` } as CSSProperties;
   return (
     <span
@@ -393,7 +468,7 @@ export function AgenteCorpo({
         <span className={c.sombra} />
         <span className={c.objeto}>
           <span className={c.corpo}>
-            <Corpo rosto={<Visor rosto={ROSTOS[slug]} piscando={piscando} style={visor} />} />
+            <Corpo piscando={piscando} />
           </span>
         </span>
       </span>

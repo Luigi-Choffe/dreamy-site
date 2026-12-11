@@ -1,14 +1,14 @@
 /*
- * Matéria dos agentes do time (agentes-corpo.tsx). A geometria, a tela e o
- * rosto vêm de corpo-3d.module.css; aqui só os materiais (variáveis --m-*),
- * os detalhes pintados nas faces e o que muda entre "ativo" e "dormindo".
- * Mesma família do MORK: plástico bege de 1987, fósforo P1, metal escovado.
+ * Matéria dos agentes do time (agentes-corpo.tsx), v2: cada um no próprio
+ * material e cor. A geometria (caixas, tambores, placas) vem de
+ * corpo-3d.module.css; aqui ficam os materiais (variáveis --m-*), os rostos e
+ * o que muda entre "ativo" e "dormindo". Linguagem comum: luz de cima com
+ * brilho especular suave na face da frente, laterais em degradê, cantos
+ * arredondados e sombra de contato no chão.
  */
 
 .raiz {
   --palco: 15;
-  /* no avatar, um brilho só: o duplo vira borrão em 50 px (igual ao MORK sm) */
-  --rosto-filtro: drop-shadow(0 0 0.6px var(--fosforo-glow));
   --sombra-w: 12;
   display: inline-flex;
   flex: none;
@@ -19,39 +19,32 @@
   --objeto-top: 50%;
 }
 .thao {
-  --objeto-top: 44%;
+  --objeto-top: 50%;
   --sombra-top: 80%;
-  --sombra-w: 13;
+  --sombra-w: 8;
 }
 .tay {
   --objeto-top: 42%;
 }
 .zed {
-  --objeto-top: 50%;
+  --objeto-top: 46%;
+  --sombra-top: 82%;
 }
 .mira {
   --objeto-top: 50%;
   --sombra-w: 10;
 }
 
-/* ─── Rosto: acordado x dormindo ────────────────────────────────────────── */
+/* ─── Rostos: acordado x dormindo ───────────────────────────────────────── */
 
-/* A moldura rebaixada da tela, a mesma do monitor do MORK. */
-.visor {
-  position: absolute;
-  padding: calc(var(--u) * 0.36);
-  border-radius: calc(var(--u) * 0.8);
-  background: linear-gradient(180deg, #cfc199, #e2d6b3);
-  box-shadow:
-    inset 0 calc(var(--u) * 0.2) calc(var(--u) * 0.3) rgb(80 64 30 / 0.45),
-    0 calc(var(--u) * 0.08) 0 rgb(255 255 255 / 0.6);
-}
-
-/* Na lupa, o próprio aro é a moldura. */
-.lenteNua .visor {
-  padding: 0;
-  background: none;
-  box-shadow: none;
+.rosto {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .raiz[data-estado="dormindo"] .acordado,
@@ -70,125 +63,112 @@
   display: none;
 }
 
-/* Dormindo, o fósforo baixa um pouco, como monitor em descanso. */
-.raiz[data-estado="dormindo"] .rosto {
-  opacity: 0.82;
-}
-
-.led {
+.areaRosto {
   position: absolute;
-  width: calc(var(--u) * 0.42);
-  height: calc(var(--u) * 0.42);
-  border-radius: 50%;
-  background: #46eb7e;
-  box-shadow:
-    0 0 calc(var(--u) * 0.35) rgb(70 235 126 / 0.9),
-    inset 0 -1px 1px rgb(0 0 0 / 0.25);
 }
 
-.raiz[data-estado="dormindo"] .led {
-  background: #f0b23a;
-  box-shadow: 0 0 calc(var(--u) * 0.3) rgb(240 178 58 / 0.9);
-  animation: led-sono 3.2s ease-in-out infinite;
-  animation-delay: var(--fase, 0s);
+.cheio {
+  fill: currentColor;
+  stroke: none;
 }
 
-@keyframes led-sono {
-  50% {
-    opacity: 0.35;
-  }
+/* ─── Materiais comuns ──────────────────────────────────────────────────── */
+
+/* Cromo: reflexo duro, quase espelho. */
+.cromo,
+.botaoCromo {
+  --m-claro: #ffffff;
+  --m-base: #c9d0d4;
+  --m-sombra: #aab3b8;
+  --m-escuro: #6f7a80;
+  --m-fundo: #5d676d;
+  --m-frente: linear-gradient(180deg, #ffffff, #c9d0d4 45%, #8a949a 55%, #d9dee1);
 }
 
-/* ─── Materiais de base ─────────────────────────────────────────────────── */
-
-.metal {
-  --m-claro: var(--metal-claro);
-  --m-base: var(--metal);
-  --m-sombra: var(--metal);
-  --m-escuro: var(--metal-escuro);
-  --m-fundo: var(--metal-escuro);
-}
-
-/* Borracha morna (rolo, pegador, chassi): grafite puxado para o bege, nunca preto. */
-.borracha {
-  --m-claro: #9b917d;
-  --m-base: #746b5a;
-  --m-sombra: #655d4e;
-  --m-escuro: #4f483c;
-  --m-fundo: #3f392f;
-}
-
-.carroBase {
-  --m-frente: linear-gradient(180deg, #e9dfc0, #d6c8a0);
-  --m-topo: linear-gradient(180deg, #e7dcbc, #f2ead2);
-  --m-tras-r: 0;
-}
-
-/* ─── NIX: máquina de escrever ──────────────────────────────────────────── */
-
-.maquina {
-  --m-frente-r: 0 0 calc(var(--u) * 0.5) calc(var(--u) * 0.5);
-  --m-frente:
-    radial-gradient(120% 90% at 30% 0%, rgb(255 255 255 / 0.5), transparent 60%),
-    linear-gradient(180deg, var(--bege-claro), var(--bege) 60%, #dccfa9);
-  --m-frente-sh:
-    inset 0 calc(var(--u) * 0.1) 0 rgb(255 255 255 / 0.7), inset 0 calc(var(--u) * -0.16) 0 rgb(120 100 50 / 0.2);
-  --m-topo: linear-gradient(180deg, #f2ead2, var(--bege-claro));
-  --m-tras-r: 0;
-}
-
-/* Teclas redondas em fileiras, como numa portátil dos anos 60. */
-.teclado {
-  --m-topo:
-    radial-gradient(circle at 50% 42%, #fbf7ea 0 30%, #cbbd93 34% 40%, rgb(92 81 54 / 0.55) 43% 48%, transparent 52%)
-      calc(var(--u) * 0.35) calc(var(--u) * 0.3) / calc(var(--u) * 1.02) calc(var(--u) * 1.02),
-    linear-gradient(180deg, #8f8264, #a79874);
-  --m-frente: linear-gradient(180deg, #d9cba4, #c5b68c);
-  --m-tras-r: 0;
-}
-
-.botaoRolo {
+.botaoCromo {
   --m-lado-r: 50%;
-  --m-dir: radial-gradient(circle at 42% 38%, #f7f1df 0 18%, #d3c49c 48%, #a8976b 100%);
-  --m-esq: radial-gradient(circle at 42% 38%, #f7f1df 0 18%, #d3c49c 48%, #a8976b 100%);
+  --m-dir: radial-gradient(circle at 40% 35%, #ffffff 0 16%, #cfd5d8 34%, #7d878d 78%, #5d676d 100%);
+  --m-esq: var(--m-dir);
   --m-topo: transparent;
   --m-baixo: transparent;
   --m-frente: transparent;
   --m-tras: transparent;
 }
 
+/* ─── NIX: esmalte verde-sálvia, teclas pretas com aro cromado ──────────── */
+
+.esmalteVerde {
+  --m-claro: #d4eedf;
+  --m-base: #9fcfb3;
+  --m-sombra: #82b598;
+  --m-escuro: #66977b;
+  --m-fundo: #557f67;
+  --m-frente-r: 0 0 calc(var(--u) * 0.6) calc(var(--u) * 0.6);
+  --m-frente:
+    radial-gradient(110% 80% at 30% 0%, rgb(255 255 255 / 0.55), transparent 55%),
+    linear-gradient(180deg, #c3e6d1, #9fcfb3 55%, #8cc0a2);
+  --m-frente-sh:
+    inset 0 calc(var(--u) * 0.12) 0 rgb(255 255 255 / 0.65), inset 0 calc(var(--u) * -0.2) 0 rgb(30 70 50 / 0.18);
+  --m-topo: linear-gradient(180deg, #b9e0c9, #d8f1e2);
+  --m-tras-r: 0;
+}
+
+.teclado {
+  --m-topo:
+    radial-gradient(circle at 50% 45%, #3a3d3c 0 26%, #1d1f1e 30%, #f4f6f6 34% 40%, #8a949a 44% 48%, transparent 52%)
+      calc(var(--u) * 0.3) calc(var(--u) * 0.25) / calc(var(--u) * 1.05) calc(var(--u) * 1.05),
+    linear-gradient(180deg, #6f9f84, #86b69a);
+  --m-frente: linear-gradient(180deg, #8cc0a2, #74a98a);
+  --m-dir: #6c9d81;
+  --m-esq: #6c9d81;
+  --m-tras-r: 0;
+}
+
+.rolo {
+  --m-claro: #5b5f5d;
+  --m-base: #2f3231;
+  --m-escuro: #141615;
+  --m-fundo: #0e0f0f;
+}
+
+.plaquinha {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: calc(var(--u) * 0.2);
+  font-family: var(--font-display), system-ui, sans-serif;
+  font-weight: 800;
+  font-size: calc(var(--u) * 0.55);
+  letter-spacing: 0.16em;
+  color: #46514c;
+  background: linear-gradient(180deg, #ffffff, #c9d0d4 50%, #9aa4a9);
+  box-shadow: 0 calc(var(--u) * 0.08) calc(var(--u) * 0.1) rgb(20 50 35 / 0.35);
+}
+
 .folha {
-  border-radius: calc(var(--u) * 0.12);
-  background: linear-gradient(180deg, #fffdf6, #f4efdf 85%, #e9e1c8);
+  border-radius: calc(var(--u) * 0.1);
+  background: linear-gradient(180deg, #ffffff, #fbfbf8 80%, #efefe8);
   box-shadow:
-    inset 0 0 0 1px rgb(120 100 50 / 0.12),
-    0 calc(var(--u) * 0.3) calc(var(--u) * 0.6) rgb(60 48 20 / 0.15);
+    inset 0 0 0 1px rgb(40 40 40 / 0.06),
+    0 calc(var(--u) * 0.3) calc(var(--u) * 0.6) rgb(20 40 30 / 0.12);
+}
+
+.tinta {
+  color: #24262e;
+  stroke: #24262e;
+  stroke-width: 3;
+}
+
+.lingua {
+  fill: #ef7f8c;
+  stroke: #24262e;
+  stroke-width: 2;
 }
 
 .linhaTexto {
   position: absolute;
   border-radius: 1px;
-  background: rgb(92 81 54 / 0.45);
-}
-
-.marca {
-  position: absolute;
-  font-family: var(--font-display), system-ui, sans-serif;
-  font-weight: 800;
-  font-size: calc(var(--u) * 0.62);
-  letter-spacing: 0.14em;
-  line-height: 1;
-  color: #9a8a5f;
-  text-shadow:
-    0 1px 0 rgb(255 255 255 / 0.75),
-    0 -1px 0 rgb(80 64 30 / 0.25);
-}
-
-.fenda {
-  position: absolute;
-  border-radius: 999px;
-  background: rgb(92 81 54 / 0.4);
-  box-shadow: 0 1px 0 rgb(255 255 255 / 0.6);
+  background: rgb(36 38 46 / 0.35);
 }
 
 /* Datilografando (só ativo): o carro anda um tique e volta no fim da linha. */
@@ -226,186 +206,175 @@
   }
 }
 
-/* ─── THAO: carrinho de mina ────────────────────────────────────────────── */
+/* ─── THAO: cristal de esmeralda sobre nogueira ─────────────────────────── */
 
-.cacamba {
-  --m-frente-r: calc(var(--u) * 0.45) calc(var(--u) * 0.45) calc(var(--u) * 1.4) calc(var(--u) * 1.4);
-  --m-frente:
-    /* rebites nos cantos */
-    radial-gradient(
-      circle at calc(var(--u) * 0.85) calc(var(--u) * 1.1),
-      #fbf6e6 0 calc(var(--u) * 0.16),
-      #b8a77a calc(var(--u) * 0.24),
-      transparent calc(var(--u) * 0.3)
-    ),
-    radial-gradient(
-      circle at calc(100% - var(--u) * 0.85) calc(var(--u) * 1.1),
-      #fbf6e6 0 calc(var(--u) * 0.16),
-      #b8a77a calc(var(--u) * 0.24),
-      transparent calc(var(--u) * 0.3)
-    ),
-    radial-gradient(
-      circle at calc(var(--u) * 0.85) calc(100% - var(--u) * 1.2),
-      #fbf6e6 0 calc(var(--u) * 0.16),
-      #b8a77a calc(var(--u) * 0.24),
-      transparent calc(var(--u) * 0.3)
-    ),
-    radial-gradient(
-      circle at calc(100% - var(--u) * 0.85) calc(100% - var(--u) * 1.2),
-      #fbf6e6 0 calc(var(--u) * 0.16),
-      #b8a77a calc(var(--u) * 0.24),
-      transparent calc(var(--u) * 0.3)
-    ),
-    radial-gradient(120% 90% at 30% 0%, rgb(255 255 255 / 0.5), transparent 60%),
-    linear-gradient(180deg, var(--bege-claro), var(--bege) 55%, #ddd0aa);
-  --m-frente-sh:
-    inset 0 calc(var(--u) * 0.12) 0 rgb(255 255 255 / 0.7), inset 0 calc(var(--u) * -0.4) 0 rgb(120 100 50 / 0.22);
-  --m-tras-r: 0;
-  /* o minério dentro da caçamba */
-  --m-topo:
-    radial-gradient(30% 40% at 30% 40%, #8a7a55, transparent 70%),
-    radial-gradient(35% 45% at 72% 60%, #7c6c49, transparent 70%),
-    radial-gradient(120% 120% at 50% 50%, #6d5f40, #4d4330);
-  --m-dir:
-    linear-gradient(180deg, transparent 0 82%, rgb(90 74 36 / 0.18) 82% 88%, transparent 88%),
-    linear-gradient(90deg, var(--bege-sombra), var(--bege-escuro));
+.madeira {
+  --m-claro: #b98257;
+  --m-base: #8f5d3a;
+  --m-escuro: #5a3620;
+  --m-fundo: #43281a;
 }
 
-.aro {
-  --m-claro: #e2d6b3;
-  --m-base: #d6c8a0;
-  --m-sombra: #c4b48a;
-  --m-escuro: #ac9b6e;
-  --m-frente-r: calc(var(--u) * 0.3);
-  --m-topo: transparent;
-  --m-baixo: transparent;
-  --m-tras: linear-gradient(180deg, #cfc199, #b9a87b);
+.tampoMadeira {
+  border-radius: 50%;
+  background:
+    repeating-radial-gradient(circle at 46% 52%, transparent 0 7%, rgb(70 40 20 / 0.18) 7.5% 8.5%),
+    radial-gradient(circle at 40% 35%, #c99268, #9a6541 70%, #7a4c2e);
+  box-shadow: inset 0 0 0 calc(var(--u) * 0.12) rgb(255 230 200 / 0.25);
 }
 
-/* O aro é uma moldura: a face de cima vira só a borda (o minério aparece por dentro). */
-.aro > :nth-child(5) {
-  box-shadow: inset 0 0 0 calc(var(--u) * 0.55) #e9dfc0;
-  border-radius: calc(var(--u) * 0.3);
+.cristal {
+  position: absolute;
+  transform-style: preserve-3d;
 }
 
-/* A gema: lapidação em SVG numa placa virada para quem olha, com brilho de fósforo. */
-.gema svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  filter: drop-shadow(0 0 calc(var(--u) * 0.35) rgb(70 235 126 / 0.75))
-    drop-shadow(0 calc(var(--u) * 0.15) calc(var(--u) * 0.1) rgb(15 90 40 / 0.35));
+/* Faceta translúcida: cada uma num tom (--f, de 0 a 3), com reflexo forte em cima. */
+.faceta {
+  backface-visibility: visible;
+  border: 0;
 }
 
-.raiz[data-estado="dormindo"] .gema svg {
-  filter: saturate(0.6) brightness(0.92) drop-shadow(0 calc(var(--u) * 0.15) calc(var(--u) * 0.1) rgb(15 90 40 / 0.3));
+.facetaTopo {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / 0.75) 0 14%, rgb(255 255 255 / 0) 30%),
+    linear-gradient(
+      180deg,
+      hsl(146 80% calc(76% - var(--f) * 8%) / 0.6),
+      hsl(150 78% calc(48% - var(--f) * 6%) / 0.5) 70%,
+      hsl(155 80% calc(32% - var(--f) * 4%) / 0.62)
+    );
+}
+
+.facetaBase {
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  background: linear-gradient(
+    180deg,
+    hsl(150 78% calc(42% - var(--f) * 5%) / 0.66),
+    hsl(158 85% calc(22% - var(--f) * 2%) / 0.8)
+  );
+}
+
+.miolo {
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(200 255 220 / 0.85) 0 18%, rgb(90 240 150 / 0.45) 45%, transparent 70%);
+}
+
+.luz {
+  color: #ffffff;
+  stroke: #ffffff;
+  stroke-width: 3.2;
+  filter: drop-shadow(0 0 calc(var(--u) * 0.15) rgb(220 255 235 / 1))
+    drop-shadow(0 0 calc(var(--u) * 0.4) rgb(120 255 180 / 0.9));
+}
+
+.raiz[data-estado="dormindo"] .miolo {
+  background: radial-gradient(circle, rgb(170 240 200 / 0.55) 0 18%, rgb(70 200 120 / 0.25) 45%, transparent 70%);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .raiz[data-estado="ativo"] .gema {
-    animation: gema-brilha 2.6s ease-in-out infinite;
+  .raiz[data-estado="ativo"] .miolo {
+    animation: miolo-pulsa 2.8s ease-in-out infinite;
+    animation-delay: var(--fase, 0s);
   }
 }
 
-@keyframes gema-brilha {
+@keyframes miolo-pulsa {
   50% {
-    filter: brightness(1.2);
-    translate: 0 calc(var(--u) * -0.2);
+    filter: brightness(1.25);
   }
 }
 
-.roda {
-  --m-lado-r: 50%;
-  --m-dir: radial-gradient(
-    circle at 45% 42%,
-    var(--metal-claro) 0 14%,
-    var(--metal) 16% 26%,
-    #e3d7b4 28% 58%,
-    #bcab7e 60% 72%,
-    var(--metal-escuro) 74% 100%
-  );
-  --m-esq: var(--m-dir);
-  --m-topo: transparent;
-  --m-baixo: transparent;
-  --m-frente: transparent;
-  --m-tras: transparent;
-}
+/* ─── TAY: metal vermelho-tomate, olhos de botão ────────────────────────── */
 
-.dormente {
-  --m-claro: #b29f74;
-  --m-base: #9c8a60;
-  --m-sombra: #8a7952;
-  --m-escuro: #77673f;
+.vermelho {
+  --m-claro: #ff8a78;
+  --m-base: #e3452f;
+  --m-escuro: #9c2414;
+  --m-fundo: #7c1a0e;
 }
-
-/* ─── TAY: caixa de correio ─────────────────────────────────────────────── */
 
 .correio {
   --m-topo: transparent;
   --m-frente: transparent;
   --m-tras: transparent;
-  --m-dir:
-    linear-gradient(
-      90deg,
-      transparent 0 8%,
-      rgb(90 74 36 / 0.14) 8% 9%,
-      transparent 9% 91%,
-      rgb(90 74 36 / 0.14) 91% 92%,
-      transparent 92%
-    ),
-    linear-gradient(180deg, var(--bege-sombra), var(--bege-escuro));
-}
-
-.correioTeto {
-  --m-claro: #f7f1df;
-  --m-escuro: #c3b386;
+  --m-dir: linear-gradient(180deg, #d63a25, #a82716);
+  --m-esq: linear-gradient(180deg, #d63a25, #a82716);
+  --m-baixo: #7c1a0e;
 }
 
 .porta {
-  border-radius: calc(var(--u) * 3.65) calc(var(--u) * 3.65) calc(var(--u) * 0.35) calc(var(--u) * 0.35);
+  border-radius: calc(var(--u) * 4.25) calc(var(--u) * 4.25) calc(var(--u) * 0.35) calc(var(--u) * 0.35);
   background:
-    radial-gradient(120% 70% at 30% 10%, rgb(255 255 255 / 0.55), transparent 60%),
-    linear-gradient(180deg, var(--bege-claro), var(--bege) 55%, #e0d3ae);
+    radial-gradient(90% 55% at 32% 12%, rgb(255 255 255 / 0.55), transparent 55%),
+    linear-gradient(180deg, #ff6f58, #e3452f 50%, #c8331f);
   box-shadow:
-    inset 0 calc(var(--u) * 0.12) 0 rgb(255 255 255 / 0.7),
-    inset 0 0 0 calc(var(--u) * 0.18) rgb(150 130 80 / 0.28),
-    inset 0 calc(var(--u) * -0.18) 0 rgb(120 100 50 / 0.2);
+    inset 0 calc(var(--u) * 0.12) 0 rgb(255 255 255 / 0.5),
+    inset 0 0 0 calc(var(--u) * 0.2) rgb(120 20 10 / 0.25),
+    inset 0 calc(var(--u) * -0.2) 0 rgb(90 10 0 / 0.25);
 }
 
 .portaTras {
-  border-radius: calc(var(--u) * 3.65) calc(var(--u) * 3.65) calc(var(--u) * 0.35) calc(var(--u) * 0.35);
-  background: var(--bege-fundo);
+  border-radius: calc(var(--u) * 4.25) calc(var(--u) * 4.25) calc(var(--u) * 0.35) calc(var(--u) * 0.35);
+  background: #8f1f10;
 }
 
 .trinco {
   position: absolute;
   border-radius: calc(var(--u) * 0.2);
-  background: linear-gradient(180deg, var(--metal-claro), var(--metal-escuro));
-  box-shadow: 0 calc(var(--u) * 0.08) 0 rgb(60 48 20 / 0.3);
+  background: linear-gradient(180deg, #ffffff, #c9d0d4 50%, #8a949a);
+  box-shadow: 0 calc(var(--u) * 0.08) 0 rgb(90 10 0 / 0.35);
 }
 
-.poste {
-  --m-claro: #d9cba4;
-  --m-base: #c8b88c;
-  --m-sombra: #b3a275;
-  --m-escuro: #9c8b60;
+.tayRosto {
+  stroke-width: 2.6;
 }
 
-.base {
-  --m-claro: #d3c49c;
-  --m-base: #bcab7e;
-  --m-topo-r: calc(var(--u) * 0.4);
+.botaoAro {
+  fill: #b32a18;
+  filter: drop-shadow(0 1px 0 rgb(255 255 255 / 0.35));
+}
+
+.esmalte {
+  fill: #fbfaf6;
+  stroke: #e2ddd2;
+  stroke-width: 1;
+}
+
+.pupila {
+  fill: #1f1d22;
+}
+
+.reflexo {
+  fill: #ffffff;
+}
+
+.tracoEscuro {
+  stroke: #5a120a;
+}
+
+.zClaro {
+  stroke: #ffe9e4;
+  stroke-width: 2;
+}
+
+.grafite {
+  --m-claro: #6b6f74;
+  --m-base: #4a4e53;
+  --m-sombra: #3c4044;
+  --m-escuro: #2c2f33;
+  --m-fundo: #222427;
+  --m-frente: linear-gradient(180deg, #5d6166, #3c4044);
 }
 
 .bandeira {
-  --m-claro: #8df5ae;
-  --m-base: #46eb7e;
-  --m-sombra: #2fcf68;
-  --m-escuro: #1fa653;
-  --m-fundo: #178a43;
-  --m-dir: linear-gradient(180deg, #6ff39a, #2fcf68);
-  --m-esq: linear-gradient(180deg, #5fe58c, #22b65b);
+  --m-claro: #ffe27a;
+  --m-base: #ffc83a;
+  --m-sombra: #f0b020;
+  --m-escuro: #d39612;
+  --m-fundo: #b67f0c;
+  --m-dir: linear-gradient(180deg, #ffe07a, #f2b11e);
+  --m-esq: linear-gradient(180deg, #ffd65a, #dc9d14);
 }
 
 /* A bandeirinha sobe com trabalho real (status.live) e deita quando o TAY dorme. */
@@ -418,46 +387,141 @@
   transform: rotateX(0deg);
 }
 
-.raiz[data-estado="dormindo"] .bandeira {
-  --m-dir: linear-gradient(180deg, #9fdcb4, #5fb37f);
-}
+/* ─── ZED: laranja industrial, visor ciano ──────────────────────────────── */
 
-/* ─── ZED: caixa de ferramentas ─────────────────────────────────────────── */
-
-.ferramentas {
-  --m-frente-r: 0 0 calc(var(--u) * 0.6) calc(var(--u) * 0.6);
+.laranja {
+  --m-claro: #ffc27a;
+  --m-base: #f2841f;
+  --m-sombra: #d86c12;
+  --m-escuro: #b0530a;
+  --m-fundo: #8f4208;
+  --m-frente-r: calc(var(--u) * 0.9);
   --m-frente:
-    radial-gradient(120% 90% at 30% 0%, rgb(255 255 255 / 0.5), transparent 60%),
-    linear-gradient(180deg, var(--bege-claro), var(--bege) 55%, #ddd0aa);
+    /* parafusos nos quatro cantos */
+    radial-gradient(
+      circle at calc(var(--u) * 0.6) calc(var(--u) * 0.6),
+      #fff3e0 0 calc(var(--u) * 0.1),
+      #c9d0d4 calc(var(--u) * 0.14),
+      #6f7a80 calc(var(--u) * 0.24),
+      transparent calc(var(--u) * 0.27)
+    ),
+    radial-gradient(
+      circle at calc(100% - var(--u) * 0.6) calc(var(--u) * 0.6),
+      #fff3e0 0 calc(var(--u) * 0.1),
+      #c9d0d4 calc(var(--u) * 0.14),
+      #6f7a80 calc(var(--u) * 0.24),
+      transparent calc(var(--u) * 0.27)
+    ),
+    radial-gradient(
+      circle at calc(var(--u) * 0.6) calc(100% - var(--u) * 0.6),
+      #fff3e0 0 calc(var(--u) * 0.1),
+      #c9d0d4 calc(var(--u) * 0.14),
+      #6f7a80 calc(var(--u) * 0.24),
+      transparent calc(var(--u) * 0.27)
+    ),
+    radial-gradient(
+      circle at calc(100% - var(--u) * 0.6) calc(100% - var(--u) * 0.6),
+      #fff3e0 0 calc(var(--u) * 0.1),
+      #c9d0d4 calc(var(--u) * 0.14),
+      #6f7a80 calc(var(--u) * 0.24),
+      transparent calc(var(--u) * 0.27)
+    ),
+    radial-gradient(110% 70% at 30% 0%, rgb(255 255 255 / 0.5), transparent 55%),
+    linear-gradient(180deg, #ffa548, #f2841f 55%, #e0731a);
   --m-frente-sh:
-    inset 0 calc(var(--u) * 0.1) 0 rgb(255 255 255 / 0.65), inset 0 calc(var(--u) * -0.2) 0 rgb(120 100 50 / 0.2);
+    inset 0 calc(var(--u) * 0.14) 0 rgb(255 255 255 / 0.55), inset 0 calc(var(--u) * -0.24) 0 rgb(120 50 0 / 0.25);
+  --m-topo-r: calc(var(--u) * 0.6);
+  --m-topo: linear-gradient(180deg, #f59a3e, #ffb562);
   --m-tras-r: 0;
-  --m-dir:
-    linear-gradient(180deg, transparent 0 40%, rgb(90 74 36 / 0.16) 40% 44%, transparent 44%),
-    linear-gradient(90deg, var(--bege-sombra), var(--bege-escuro));
 }
 
-.tampa {
-  --m-frente-r: calc(var(--u) * 0.6) calc(var(--u) * 0.6) calc(var(--u) * 0.15) calc(var(--u) * 0.15);
-  --m-frente: linear-gradient(180deg, #faf5e6, #e6dbbb);
-  --m-frente-sh:
-    inset 0 calc(var(--u) * 0.1) 0 rgb(255 255 255 / 0.7), 0 calc(var(--u) * 0.12) 0 rgb(120 100 50 / 0.25);
-  --m-topo-r: calc(var(--u) * 0.5);
-  --m-topo: linear-gradient(180deg, #efe6cb, var(--bege-claro));
-  --m-tras-r: 0;
+.laranjaEscuro {
+  --m-claro: #f59a3e;
+  --m-base: #d86c12;
+  --m-escuro: #a24c08;
+  --m-frente-r: calc(var(--u) * 0.2);
 }
 
-.trava {
+.visorZed {
   position: absolute;
-  border-radius: calc(var(--u) * 0.18);
-  background: linear-gradient(180deg, var(--metal-claro), var(--metal) 60%, var(--metal-escuro));
+  padding: calc(var(--u) * 0.5);
+  border-radius: calc(var(--u) * 0.9);
+  background:
+    linear-gradient(120deg, rgb(255 255 255 / 0.14) 0 28%, transparent 29%),
+    radial-gradient(120% 100% at 50% 40%, #12303a, #071419 75%);
   box-shadow:
-    0 calc(var(--u) * 0.1) calc(var(--u) * 0.1) rgb(60 48 20 / 0.3),
-    inset 0 0 0 1px rgb(80 86 82 / 0.35);
+    inset 0 calc(var(--u) * 0.2) calc(var(--u) * 0.35) rgb(0 0 0 / 0.75),
+    0 0 0 calc(var(--u) * 0.25) #6f7a80,
+    0 0 0 calc(var(--u) * 0.34) #d9dee1;
+}
+
+.led {
+  color: #6ff6ff;
+  stroke: #6ff6ff;
+  stroke-width: 3.2;
+  filter: drop-shadow(0 0 calc(var(--u) * 0.18) rgb(90 240 255 / 0.95));
+}
+
+.raiz[data-estado="dormindo"] .led {
+  opacity: 0.6;
+}
+
+.grelha {
+  position: absolute;
+  border-radius: calc(var(--u) * 0.3);
+  background: repeating-linear-gradient(
+    90deg,
+    rgb(110 45 0 / 0.5) 0 calc(var(--u) * 0.22),
+    transparent calc(var(--u) * 0.22) calc(var(--u) * 0.5)
+  );
+}
+
+.chapa {
+  position: absolute;
+  border-radius: calc(var(--u) * 0.4);
+  background:
+    radial-gradient(circle at 14% 12%, #e9ecee 0 4%, #6f7a80 7%, transparent 9%),
+    radial-gradient(circle at 86% 12%, #e9ecee 0 4%, #6f7a80 7%, transparent 9%),
+    radial-gradient(circle at 14% 88%, #e9ecee 0 4%, #6f7a80 7%, transparent 9%),
+    radial-gradient(circle at 86% 88%, #e9ecee 0 4%, #6f7a80 7%, transparent 9%),
+    linear-gradient(180deg, #e2761a, #c75f0f);
+  box-shadow: inset 0 0 0 1px rgb(255 220 180 / 0.35);
+}
+
+.esteira {
+  --m-claro: #5d6166;
+  --m-base: #3c4044;
+  --m-escuro: #232629;
+  --m-fundo: #1b1d20;
+  --m-frente-r: calc(var(--u) * 0.6);
+  --m-lado-r: calc(var(--u) * 0.6);
+  --m-dir: repeating-linear-gradient(
+    90deg,
+    #3c4044 0 calc(var(--u) * 0.45),
+    #2a2d31 calc(var(--u) * 0.45) calc(var(--u) * 0.7)
+  );
+  --m-frente: linear-gradient(180deg, #55595e, #2f3236);
+}
+
+.bolinha {
+  --m-lado-r: 50%;
+  --m-frente-r: 50%;
+  --m-tras-r: 50%;
+  --m-topo-r: 50%;
+  --m-frente: radial-gradient(circle at 38% 35%, #ffffff 0 14%, #8ff8ff 32%, #1fb8c9 100%);
+  --m-dir: radial-gradient(circle at 38% 35%, #d8fdff 0 14%, #5fe6f0 40%, #1592a2 100%);
+  --m-esq: var(--m-dir);
+  --m-topo: radial-gradient(circle, #d8fdff, #5fe6f0);
+  --m-frente-sh: 0 0 calc(var(--u) * 0.5) rgb(90 240 255 / 0.8);
+}
+
+.raiz[data-estado="dormindo"] .bolinha {
+  --m-frente: radial-gradient(circle at 38% 35%, #f1f4f5 0 14%, #9fb3b7 40%, #5d6f73 100%);
+  --m-frente-sh: none;
 }
 
 .chave {
-  filter: drop-shadow(calc(var(--u) * -0.12) calc(var(--u) * 0.12) 0 rgb(60 48 20 / 0.25));
+  filter: drop-shadow(calc(var(--u) * -0.12) calc(var(--u) * 0.12) 0 rgb(90 40 0 / 0.3));
 }
 
 .chave svg {
@@ -466,49 +530,93 @@
   height: 100%;
 }
 
-/* ─── MIRA: lupa ────────────────────────────────────────────────────────── */
+/* ─── MIRA: latão polido, cabo de madeira escura, vidro azulado ─────────── */
 
-.aroLupa {
-  --m-claro: #f7f1df;
-  --m-base: #e6dbbb;
-  --m-escuro: #b9a87b;
-  --m-fundo: #a8976b;
-}
-
-.anel {
-  border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    transparent 0 77%,
-    #cbbd93 77.5% 80%,
-    var(--bege-claro) 83%,
-    var(--bege) 92%,
-    #d6c8a0 100%
-  );
-  box-shadow: inset 0 0 0 1px rgb(120 100 50 / 0.25);
-}
-
-.lente {
-  --tela-r: 50%;
-}
-
-.colar {
-  --m-claro: #e2d6b3;
-  --m-base: #d3c49c;
-  --m-sombra: #bcab7e;
-  --m-escuro: #a8976b;
+.latao {
+  --m-claro: #fff0b8;
+  --m-base: #d9a93f;
+  --m-sombra: #c18f2c;
+  --m-escuro: #8a5f14;
+  --m-fundo: #6e4a0e;
+  --m-frente: linear-gradient(180deg, #ffe9a3, #d9a93f 50%, #b8862a);
   --m-frente-r: calc(var(--u) * 0.2);
 }
 
-.cabo {
+.anelLatao {
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, transparent 0 77%, #8a5f14 77.5% 79%, transparent 79.5%),
+    conic-gradient(from 200deg, #fff3c4, #d9a93f 18%, #a8791f 35%, #e9c463 55%, #fff3c4 70%, #c18f2c 85%, #fff3c4);
+  mask: radial-gradient(circle, transparent 0 77%, #000 77.5%);
+  box-shadow: inset 0 0 0 1px rgb(110 74 14 / 0.4);
+}
+
+.caboMadeira {
+  --m-claro: #7a4c2e;
+  --m-base: #4f2f1b;
+  --m-sombra: #42271a;
+  --m-escuro: #2e1a10;
+  --m-fundo: #24140c;
   --m-frente:
-    linear-gradient(180deg, transparent 0 78%, rgb(90 74 36 / 0.2) 78% 82%, transparent 82%),
-    linear-gradient(90deg, var(--bege-claro), var(--bege));
-  --m-dir:
-    linear-gradient(180deg, transparent 0 78%, rgb(90 74 36 / 0.2) 78% 82%, transparent 82%),
-    linear-gradient(90deg, var(--bege-sombra), var(--bege-escuro));
-  --m-frente-r: calc(var(--u) * 0.35);
-  --m-lado-r: calc(var(--u) * 0.35);
+    linear-gradient(90deg, rgb(255 255 255 / 0.18) 0 18%, transparent 30%),
+    repeating-linear-gradient(
+      176deg,
+      transparent 0 calc(var(--u) * 0.5),
+      rgb(0 0 0 / 0.12) calc(var(--u) * 0.5) calc(var(--u) * 0.6)
+    ),
+    linear-gradient(90deg, #6a4128, #4a2c1a);
+  --m-frente-r: calc(var(--u) * 0.45);
+  --m-lado-r: calc(var(--u) * 0.45);
+}
+
+.fundoLente {
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 55%, #f6fbff, #d8e8f6 70%, #b9cfe3);
+}
+
+.vidro {
+  border-radius: 50%;
+  background:
+    radial-gradient(45% 30% at 32% 24%, rgb(255 255 255 / 0.75), transparent 70%),
+    linear-gradient(135deg, transparent 0 58%, rgb(255 255 255 / 0.35) 60% 64%, transparent 66%),
+    radial-gradient(circle, rgb(150 200 240 / 0.12), rgb(90 150 210 / 0.32));
+  box-shadow: inset 0 0 calc(var(--u) * 0.5) rgb(60 110 170 / 0.35);
+}
+
+.olhoMira {
+  stroke-width: 2.4;
+}
+
+.esclera {
+  fill: #ffffff;
+  stroke: #3c2a1c;
+  stroke-width: 1.4;
+}
+
+.iris {
+  fill: #3f86c4;
+  stroke: #24527d;
+  stroke-width: 1;
+}
+
+.palpebra {
+  stroke: #3c2a1c;
+  stroke-width: 2.4;
+}
+
+.palpebraCheia {
+  fill: #e9c9b0;
+  stroke: none;
+}
+
+.sobrancelha {
+  stroke: #5a3a22;
+  stroke-width: 4;
+}
+
+.zEscuro {
+  stroke: #3c2a1c;
+  stroke-width: 1.8;
 }
 
 /* ─── Movimento reduzido ────────────────────────────────────────────────── */
@@ -516,8 +624,5 @@
 @media (prefers-reduced-motion: reduce) {
   .raiz .mastro {
     transition: none;
-  }
-  .raiz[data-estado="dormindo"] .led {
-    animation: none;
   }
 }
