@@ -122,21 +122,21 @@ export function seatStatus(
     if (last && nowMs - Date.parse(last.at) <= TWO_DAYS_MS) return { label: last.summary, live: true };
     return { label: "Estou coordenando a operação e o disparo diário das 09:05.", live: true };
   }
+  // A demanda é desta cadeira quando foi atribuída a ela no Aquário (`cadeira`)
+  // ou, sem atribuição, quando o kind é da especialidade dela.
+  const daCadeira = (d: Demand) => (d.cadeira ? d.cadeira === seat.slug : seat.kinds.includes(d.kind));
+  const doing = input.demands
+    .filter((d) => d.status === "em_andamento" && daCadeira(d))
+    .sort((a, b) => (b.claimedAt ?? b.createdAt).localeCompare(a.claimedAt ?? a.createdAt))[0];
+  if (doing) return { label: `Estou na demanda: ${doing.title}`, live: true };
   if (seat.kinds.length === 0) {
     // Etapa do lote, não fila: o status é o posto, nunca "abra uma demanda".
     return { label: POSTO_SEM_FILA[seat.slug] ?? "Trabalho numa etapa do lote, sem fila própria.", live: false };
   }
-  const doing = input.demands
-    .filter((d) => d.status === "em_andamento" && seat.kinds.includes(d.kind))
-    .sort((a, b) => (b.claimedAt ?? b.createdAt).localeCompare(a.claimedAt ?? a.createdAt))[0];
-  if (doing) return { label: `Estou na demanda: ${doing.title}`, live: true };
   const delivered = input.demands
     .filter(
       (d) =>
-        d.status === "concluida" &&
-        seat.kinds.includes(d.kind) &&
-        d.doneAt !== undefined &&
-        nowMs - Date.parse(d.doneAt) <= WEEK_MS,
+        d.status === "concluida" && daCadeira(d) && d.doneAt !== undefined && nowMs - Date.parse(d.doneAt) <= WEEK_MS,
     )
     .sort((a, b) => (b.doneAt as string).localeCompare(a.doneAt as string))[0];
   if (delivered) return { label: `Acabei de entregar: ${delivered.title}`, live: false };
@@ -270,7 +270,8 @@ export function teamGraph(input: { demands: Demand[]; activities: AgentActivity[
     const ref = demand.doneAt ?? demand.claimedAt ?? demand.createdAt;
     if (nowMs - Date.parse(ref) > COLLAB_RECENT_MS) continue;
     for (const seat of TEAM) {
-      if (seat.slug === "mork" || !seat.hired || !seat.kinds.includes(demand.kind)) continue;
+      const daCadeira = demand.cadeira ? demand.cadeira === seat.slug : seat.kinds.includes(demand.kind);
+      if (seat.slug === "mork" || !seat.hired || !daCadeira) continue;
       const set = seatsByCampaign.get(demand.campaignSlug) ?? new Set<SeatSlug>();
       set.add(seat.slug);
       seatsByCampaign.set(demand.campaignSlug, set);

@@ -213,6 +213,11 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
     const rubrica = { gente: g, especifico: g + (n % 2), fato: 9, pedido: 7 + (n % 3), apagaria: g - 1, corrido: 8 };
     const media = Math.round((Object.values(rubrica).reduce((a, b) => a + b, 0) / 6) * 10) / 10;
     const apagaria = APAGARIA[n % APAGARIA.length] as string;
+    // Cinco rascunhos ainda sem a nota da MIRA: o lote aparece na bandeja do Aquário.
+    if (n >= 108 && n <= 112) {
+      letters.push(base);
+      continue;
+    }
     letters.push({
       ...base,
       critica: {

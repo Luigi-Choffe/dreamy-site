@@ -2,7 +2,7 @@ import { empresaDoContato } from "./cartas-core";
 import type { PausaDasCartas } from "./cartas-envio";
 import { localParts } from "./config";
 import { mapaDePesquisa, noticiaRecente } from "./pesquisa";
-import { cadeiraDoKind } from "./team-bi";
+import { cadeiraDaDemanda } from "./team-bi";
 import type { SeatSlug } from "./team";
 import type {
   AgentActivity,
@@ -54,12 +54,12 @@ export interface ItemDaFila {
 }
 
 /**
- * Demandas ABERTAS que caem nesta cadeira pela especialidade (o mesmo mapa do BI:
- * `cadeiraDoKind`). Ordem: alta primeiro, depois em andamento, depois a mais antiga.
+ * Demandas ABERTAS desta cadeira: a escolhida na atribuição do Aquário ou, sem
+ * ela, a especialidade do kind (o mesmo mapa do BI, `cadeiraDaDemanda`). Ordem: alta primeiro, depois em andamento, depois a mais antiga.
  */
 export function filaDaCadeira(slug: SeatSlug, demands: readonly Demand[], now: Date): ItemDaFila[] {
   return demands
-    .filter((d) => (d.status === "pendente" || d.status === "em_andamento") && cadeiraDoKind(d.kind) === slug)
+    .filter((d) => (d.status === "pendente" || d.status === "em_andamento") && cadeiraDaDemanda(d) === slug)
     .map((d) => ({
       id: d.id,
       title: d.title,
@@ -349,7 +349,7 @@ export function numerosDaMira(input: { letters: readonly Letter[]; contacts: rea
 /* ─── ZED: plataforma ─────────────────────────────────────────────────────── */
 
 export function numerosDoZed(demands: readonly Demand[], now: Date): NumeroDaFicha[] {
-  const daCadeira = demands.filter((d) => cadeiraDoKind(d.kind) === "forja");
+  const daCadeira = demands.filter((d) => cadeiraDaDemanda(d) === "forja");
   const abertas = daCadeira.filter((d) => d.status === "pendente" || d.status === "em_andamento").length;
   const concluidas = daCadeira.filter(
     (d) => d.status === "concluida" && d.doneAt && now.getTime() - Date.parse(d.doneAt) <= SEMANA_MS,
@@ -443,7 +443,7 @@ const PISTAS: Array<[RegExp, SeatSlug]> = [
 export function cadeiraDaAtividade(a: AgentActivity, demands: readonly Demand[]): SeatSlug {
   if (a.refs?.demandId) {
     const d = demands.find((x) => x.id === a.refs!.demandId);
-    if (d) return cadeiraDoKind(d.kind);
+    if (d) return cadeiraDaDemanda(d);
   }
   if (a.refs?.replyId) return "trato";
   for (const [re, slug] of PISTAS) if (re.test(a.summary)) return slug;

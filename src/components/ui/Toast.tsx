@@ -12,6 +12,8 @@ export interface ToastOptions {
   variant?: ToastVariant;
   /** ms; 0 = persistente até fechar */
   duration?: number;
+  /** Ação de um clique dentro do aviso (ex.: "ver na fila"). Fecha o aviso ao usar. */
+  action?: { label: string; onClick: () => void };
 }
 
 interface ToastItem extends ToastOptions {
@@ -101,6 +103,18 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: () => void
       <div className="flex-1 text-small">
         <p className="font-semibold text-foreground">{item.title}</p>
         {item.description ? <p className="mt-0.5 text-foreground-muted">{item.description}</p> : null}
+        {item.action ? (
+          <button
+            type="button"
+            onClick={() => {
+              item.action?.onClick();
+              onDismiss();
+            }}
+            className="mt-1.5 text-small font-semibold text-brand-strong underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            {item.action.label}
+          </button>
+        ) : null}
       </div>
       <button
         type="button"

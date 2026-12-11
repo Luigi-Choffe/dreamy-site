@@ -1,6 +1,16 @@
-import { seatFalas, seatStatus, TEAM, teamGraph, type SeatStatus, type TeamSeat } from "@/lib/outbound/team";
+import { itensDaBandeja } from "@/lib/outbound/bandeja-core";
+import {
+  seatFalas,
+  seatStatus,
+  TEAM,
+  teamGraph,
+  type SeatSlug,
+  type SeatStatus,
+  type TeamSeat,
+} from "@/lib/outbound/team";
 import { AgenteCorpo } from "./agentes-corpo";
 import { AquarioRede } from "./aquario-rede";
+import { BandejaDeTrabalho } from "./bandeja";
 import { AbrirFicha } from "./ficha-viva";
 import { MorkCrt } from "./mork-crt";
 import type { DashboardData } from "./data";
@@ -53,6 +63,16 @@ const GLASS_CSS = `
     70% { box-shadow: 0 0 0 6px rgb(70 235 126 / 0); }
   }
   .aqua-viva { animation: aqua-pulsa 2.6s ease-in-out infinite; }
+  /* Bandeja (etapa 2): quem aceita o item acende com um anel; ao receber, o corpo quica. */
+  @keyframes aqua-alvo { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+  li[data-alvo="sim"] [data-corpo]::after { animation: aqua-alvo 1.4s ease-in-out infinite; }
+  @keyframes aqua-recebe {
+    0% { transform: scale(1); }
+    35% { transform: scale(1.16) translateY(-3px); }
+    70% { transform: scale(0.96); }
+    100% { transform: scale(1); }
+  }
+  li[data-recebeu] [data-corpo] { animation: aqua-recebe 700ms cubic-bezier(0.34, 1.56, 0.64, 1); }
   /* Corpo vivo (v4): deriva orgânica do nó e piscada do dot, fase própria por
      cadeira via animation-delay inline (a respiração mora no corpo 3D). */
   @keyframes aqua-deriva {
@@ -69,6 +89,20 @@ const GLASS_CSS = `
   .aqua-dot { animation: aqua-pisca 7.3s linear infinite; }
   .aqua-viva.aqua-dot { animation: aqua-pulsa 2.6s ease-in-out infinite, aqua-pisca 7.3s linear infinite; }
 }
+html[data-arrastando] { cursor: grabbing; user-select: none; }
+li[data-seat] { transition: opacity 200ms ease, filter 200ms ease; }
+li[data-alvo="nao"] { opacity: 0.3; filter: saturate(0.25); }
+li[data-alvo="sim"] [data-corpo]::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 9999px;
+  border: 1.5px solid rgb(70 235 126 / 0.7);
+  box-shadow: 0 0 22px rgb(70 235 126 / 0.35), inset 0 0 12px rgb(70 235 126 / 0.18);
+  pointer-events: none;
+}
+li[data-sobre] [data-corpo] { transform: scale(1.12); transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+li[data-sobre] [data-corpo]::after { border-width: 2px; box-shadow: 0 0 30px rgb(70 235 126 / 0.6); }
 [data-ficha] {
   opacity: 0;
   visibility: hidden;
@@ -237,6 +271,16 @@ export function Aquario({
   const nomes = new Map(TEAM.map((seat) => [seat.slug, seat.nome] as const));
   const redeNodes = graph.nodes.map((n) => ({ ...n, big: n.slug === "mork", nome: nomes.get(n.slug) ?? n.slug }));
   const falas = seatFalas(statusInput);
+  // Bandeja "Esperando alguém" (etapa 2): trabalho real sem dono, pronto para arrastar.
+  const bandeja = itensDaBandeja({
+    contacts: data.contacts,
+    companies: data.companies,
+    pesquisas: data.pesquisas,
+    letters: data.letters,
+    inbox: data.inbox,
+    demands: data.demands,
+  });
+  const nomesDoTime = Object.fromEntries(TEAM.map((seat) => [seat.slug, seat.nome])) as Record<SeatSlug, string>;
 
   const ultimas = [...data.agentActivities].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3);
   const tarefasAbertas = data.tasks.filter((t) => t.status === "aberta").length;
@@ -250,7 +294,7 @@ export function Aquario({
       className={
         variante === "sala"
           ? "relative h-full w-full select-none"
-          : "relative aspect-[9/18] w-[22rem] max-w-full select-none"
+          : "relative aspect-[9/19] w-[22rem] max-w-full select-none"
       }
     >
       <style>{GLASS_CSS + FICHA_CSS}</style>
@@ -361,6 +405,16 @@ export function Aquario({
               </div>
             );
           })}
+        </div>
+
+        {/* Bandeja "Esperando alguém": recolhida numa barra; abre por cima do palco. */}
+        <div className="mt-3">
+          <BandejaDeTrabalho
+            bandeja={bandeja}
+            nomes={nomesDoTime}
+            isDemo={data.isDemo}
+            compacta={variante === "sala"}
+          />
         </div>
 
         {/* Base em vidro fosco: o "pé" da projeção (só na lente completa; na sala, o chat assume). */}

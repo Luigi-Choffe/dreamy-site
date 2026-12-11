@@ -4,7 +4,17 @@ import { revalidatePath } from "next/cache";
 import { logger } from "@/lib/observability/logger";
 import { logAgentActivity } from "@/lib/outbound/agent-log";
 import { requireSession } from "@/lib/outbound/auth";
+import {
+  aceita,
+  demandaAbertaDaRef,
+  demandaDaAtribuicao,
+  fraseDaAtribuicao,
+  itemDaRef,
+  itensDaBandeja,
+  nomeDaSessao,
+} from "@/lib/outbound/bandeja-core";
 import { applyDemandTransition, buildDemand, DEMAND_KINDS } from "@/lib/outbound/demands-core";
+import { TEAM } from "@/lib/outbound/team";
 import { openStore, runExclusive, type OutboundStore } from "@/lib/outbound/store";
 import type { DemandKind, DemandStatus } from "@/lib/outbound/types";
 import { demoDir } from "../data";
@@ -131,5 +141,56 @@ export async function cancelDemandAction(formData: FormData): Promise<void> {
       refs: { demandId: demand.id },
     });
     logger.info("outbound.demand.cancel", { demandId, isDemo });
+  });
+}
+
+/**
+ * Atribuição pela bandeja "Esperando alguém" do Aquário (etapa 2): o item solto
+ * num agente vira UMA demanda para a cadeira dele. O servidor recalcula a bandeja
+ * DENTRO do lock (não confia no rótulo vindo do cliente), confere se o agente
+ * aceita o tipo e recusa uma segunda atribuição da mesma referência. Registra no
+ * diário quem atribuiu a quem. Devolve o nome do agente para o aviso.
+ */
+export async function atribuirItemAction(formData: FormData): Promise<{ nome: string; demandId: string }> {
+  const ref = requiredString(formData, "ref");
+  const slug = requiredString(formData, "seat");
+  const priority = formData.get("priority") === "alta" ? ("alta" as const) : ("normal" as const);
+  const seat = TEAM.find((s) => s.slug === slug && s.hired);
+  if (!seat) throw new Error("Agente não encontrado.");
+  return withDemandContext(formData, "demand-atribuir", async ({ store, isDemo, email }) => {
+    const [contacts, companies, pesquisas, letters, inbox, demands] = await Promise.all([
+      store.contacts(),
+      store.companies(),
+      store.pesquisas(),
+      store.letters(),
+      store.inbox(),
+      store.demands(),
+    ]);
+    const ja = demandaAbertaDaRef(ref, demands);
+    if (ja) {
+      const dono = TEAM.find((s) => s.slug === ja.cadeira)?.nome ?? "outro agente";
+      throw new Error(`Este item já está na fila do ${dono}. Uma atribuição por item.`);
+    }
+    const item = itemDaRef(itensDaBandeja({ contacts, companies, pesquisas, letters, inbox, demands }), ref);
+    if (!item) throw new Error("Este item não está mais esperando ninguém (a bandeja mudou). Recarregue a página.");
+    if (!aceita(item.tipo, seat.slug)) throw new Error(`O ${seat.nome} não aceita este tipo de item.`);
+    const pedido = demandaDaAtribuicao(item, seat.slug, priority);
+    const demand = buildDemand({ ...pedido, createdBy: email });
+    demands.push(demand);
+    await store.saveDemands(demands);
+    await logAgentActivity(store, {
+      actor: "console",
+      kind: "demanda",
+      summary: fraseDaAtribuicao(nomeDaSessao(email), seat.nome, item, priority),
+      refs: { demandId: demand.id, ...(item.contactId ? { contactId: item.contactId } : {}) },
+    });
+    logger.info("outbound.demand.atribuir", {
+      demandId: demand.id,
+      tipo: item.tipo,
+      seat: seat.slug,
+      priority,
+      isDemo,
+    });
+    return { nome: seat.nome, demandId: demand.id };
   });
 }

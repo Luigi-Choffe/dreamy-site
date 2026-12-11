@@ -2,7 +2,7 @@
 
 import { pausarEnvioDeCartasAction, registerReplyAction } from "./actions";
 import { saveSettingsAction } from "./crm-actions";
-import { createDemandAction } from "./demandas/actions";
+import { atribuirItemAction, createDemandAction } from "./demandas/actions";
 
 /**
  * Wrappers com ESTADO das actions de formulário (P1 #5/#7 do plano de
@@ -114,4 +114,20 @@ export async function abrirDemandaParaAgenteComEstado(
     if (formData.get("demo") === "1") composto.set("demo", "1");
     await createDemandAction(composto);
   }, "Demanda aberta. Ela entrou na fila do agente e aparece na ficha.");
+}
+
+/** Resultado da atribuição pela bandeja do Aquário: o aviso e o agente que recebeu. */
+export interface EstadoAtribuicao extends EstadoForm {
+  nome?: string;
+}
+
+/** Bandeja do Aquário: solta um item num agente (arrastando ou pelo menu "Atribuir a…"). */
+export async function atribuirItemComEstado(formData: FormData): Promise<EstadoAtribuicao> {
+  try {
+    const { nome } = await atribuirItemAction(formData);
+    return { ok: `Demanda criada para ${nome}`, nome, ts: Date.now() };
+  } catch (err) {
+    if (isNextControlFlow(err)) throw err;
+    return { error: err instanceof Error ? err.message : "Não deu certo agora. Tente de novo.", ts: Date.now() };
+  }
 }

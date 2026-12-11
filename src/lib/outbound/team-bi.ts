@@ -31,6 +31,12 @@ export interface CargaCadeira {
   horasMediaConclusao?: number;
 }
 
+/** Cadeira de uma demanda: a escolhida à mão (atribuição no Aquário) ou a especialista do kind. */
+export function cadeiraDaDemanda(demand: Pick<Demand, "kind" | "cadeira">): SeatSlug {
+  const escolhida = TEAM.find((seat) => seat.slug === demand.cadeira);
+  return escolhida ? escolhida.slug : cadeiraDoKind(demand.kind);
+}
+
 /** Cadeira especialista de um tipo de demanda (primeiro contratado não-MORK; senão MORK). */
 export function cadeiraDoKind(kind: DemandKind): SeatSlug {
   const especialista = TEAM.find((seat) => seat.slug !== "mork" && seat.hired && seat.kinds.includes(kind));
@@ -59,7 +65,7 @@ export function cargaPorCadeira(demands: Demand[], now: Date = new Date()): Carg
 
   const duracoes = new Map<SeatSlug, number[]>();
   for (const demand of demands) {
-    const carga = porSeat.get(cadeiraDoKind(demand.kind));
+    const carga = porSeat.get(cadeiraDaDemanda(demand));
     if (!carga) continue;
     if (demand.status === "pendente") carga.pendentes += 1;
     else if (demand.status === "em_andamento") carga.emAndamento += 1;

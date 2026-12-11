@@ -63,6 +63,10 @@ export interface BuildDemandInput {
   createdBy: string;
   campaignSlug?: string;
   contactId?: string;
+  /** Cadeira escolhida à mão (atribuição no Aquário). */
+  cadeira?: string;
+  /** Referência do item da bandeja (idempotência). */
+  ref?: string;
   now?: Date;
 }
 
@@ -81,5 +85,7 @@ export function buildDemand(input: BuildDemandInput): Demand {
     createdAt: (input.now ?? new Date()).toISOString(),
     campaignSlug: input.campaignSlug,
     contactId: input.contactId,
+    ...(input.cadeira ? { cadeira: input.cadeira } : {}),
+    ...(input.ref ? { ref: input.ref } : {}),
   };
 }

@@ -390,6 +390,18 @@ export interface Demand {
   campaignSlug?: string;
   /** Vínculo por id, nunca por e-mail. */
   contactId?: string;
+  /**
+   * Cadeira escolhida à mão (slug do time, ex.: "garimpo", "mork"), quando a
+   * demanda nasce de uma atribuição no Aquário. Ausente = vale a especialidade
+   * do `kind` (cadeiraDoKind).
+   */
+  cadeira?: string;
+  /**
+   * Item da bandeja "Esperando alguém" que originou a demanda: "empresa:<domínio>",
+   * "carta:<id>", "lote:<nome>" ou "resposta:<id>". Idempotência: no máximo UMA
+   * demanda aberta por referência.
+   */
+  ref?: string;
 }
 
 export type AgentActivityKind = "demanda" | "briefing" | "sugestao" | "crm" | "observacao";
