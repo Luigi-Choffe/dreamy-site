@@ -1,3 +1,4 @@
+import type { Ensinamento } from "./ensinar-core";
 import fs from "node:fs/promises";
 import { unlinkSync } from "node:fs";
 import { hostname } from "node:os";
@@ -65,6 +66,7 @@ const COLLECTIONS = {
   inbox: "inbox.json",
   caixa: "caixa.json",
   pesquisas: "pesquisas.json",
+  ensinamentos: "ensinamentos.json",
 } as const;
 
 type CollectionName = keyof typeof COLLECTIONS;
@@ -169,6 +171,9 @@ export interface OutboundStore {
   /* Pesquisa da empresa, um documento por domínio (PRD-PROSPECT §14.3; aditivo: o motor de envio nunca lê) */
   pesquisas(): Promise<Pesquisa[]>;
   savePesquisas(rows: Pesquisa[]): Promise<void>;
+  /* Ensinamentos do console aos agentes (etapa 5 do Aquário; aditivo: o motor de envio nunca lê) */
+  ensinamentos(): Promise<Ensinamento[]>;
+  saveEnsinamentos(rows: Ensinamento[]): Promise<void>;
 
   events(): Promise<OutboundEvent[]>;
   /** Append-only com dedupe por sourceKey. Retorna true se registrou. */
@@ -272,6 +277,8 @@ export function openFileStore(dir = outboundDir()): OutboundStore {
     saveCaixaEstado: (rows) => saveCollection("caixa", rows),
     pesquisas: () => collection<Pesquisa>("pesquisas"),
     savePesquisas: (rows) => saveCollection("pesquisas", rows),
+    ensinamentos: () => collection<Ensinamento>("ensinamentos"),
+    saveEnsinamentos: (rows) => saveCollection("ensinamentos", rows),
 
     events: readEvents,
     async appendEvent(event) {

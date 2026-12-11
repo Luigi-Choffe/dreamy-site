@@ -76,18 +76,20 @@ function nomeOuFalha(raw: string | undefined): string {
 }
 
 async function entrada(store: OutboundStore, lote: string): Promise<EntradaDoLote> {
-  const [imports, contacts, companies, pesquisas, letters, enrollments, replies, inbox, regras] = await Promise.all([
-    store.imports(),
-    store.contacts(),
-    store.companies(),
-    store.pesquisas(),
-    store.letters(),
-    store.enrollments(),
-    store.replies(),
-    store.inbox(),
-    regrasDoStore(store),
-  ]);
-  return { lote, imports, contacts, companies, pesquisas, letters, enrollments, replies, inbox, regras };
+  const [imports, contacts, companies, pesquisas, letters, enrollments, replies, inbox, regras, ensinamentos] =
+    await Promise.all([
+      store.imports(),
+      store.contacts(),
+      store.companies(),
+      store.pesquisas(),
+      store.letters(),
+      store.enrollments(),
+      store.replies(),
+      store.inbox(),
+      regrasDoStore(store),
+      store.ensinamentos(),
+    ]);
+  return { lote, imports, contacts, companies, pesquisas, letters, enrollments, replies, inbox, regras, ensinamentos };
 }
 
 /* ─── status ──────────────────────────────────────────────────────────────── */

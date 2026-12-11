@@ -7,6 +7,7 @@ import { TEAM, type SeatSlug } from "@/lib/outbound/team";
 import { AgenteCorpo } from "./agentes-corpo";
 import { abrirFicha } from "./ficha-viva";
 import { MorkCrt } from "./mork-crt";
+import { EnsinarDaSelecao } from "./ensinar-ficha";
 import { criarDemandaDaConversaComEstado } from "./stateful-actions";
 import { ICONE_DO_AGENTE } from "./team-icones";
 
@@ -278,6 +279,15 @@ export function ChatDoTime({
                   {m.texto}
                 </p>
                 {m.demanda ? <CartaoDeProposta proposta={m.demanda} origem={agente} isDemo={isDemo} /> : null}
+                {agente === "verbo" || agente === "mira" ? (
+                  <EnsinarDaSelecao
+                    agente={agente}
+                    origem={{ tipo: "chat" }}
+                    isDemo={isDemo}
+                    rotulo="Ensinar isto"
+                    textoSugerido={/["“]([^"”]{5,280})["”]/.exec(m.texto)?.[1] ?? ""}
+                  />
+                ) : null}
               </div>
             </div>
           ),

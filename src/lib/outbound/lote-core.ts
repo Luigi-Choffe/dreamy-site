@@ -1,6 +1,7 @@
 import { dossieDoContato, empresaDoContato } from "./cartas-core";
 import { REGRAS_PADRAO, linhasDosAjustes, type RegrasEfetivas } from "./ajustes-core";
 import { criticaEmDia, NOTA_MINIMA_CRITICA } from "./critica";
+import { exemplosParaPrompt, type Ensinamento } from "./ensinar-core";
 import { dossieFraco, type Dossie } from "./dossie";
 import { INSTRUCAO_LINKEDIN } from "./linkedin-carta";
 import { dominioDoContato, pesquisaDoContato } from "./pesquisa";
@@ -84,6 +85,8 @@ export interface EntradaDoLote {
   inbox?: readonly InboxItem[];
   /** Regras efetivas (ajustes do console). Ausente = REGRAS_V3 e corte 7, como antes. */
   regras?: RegrasEfetivas;
+  /** Ensinamentos do console (etapa 5): exemplos na fila de redação (NIX) e na crítica (MIRA). */
+  ensinamentos?: readonly Ensinamento[];
 }
 
 export interface LeadDoLote {
@@ -505,6 +508,7 @@ export function pacotesDeRedacao(estado: EstadoDoLote, input: EntradaDoLote): Pa
         `Em "linkedin": ${INSTRUCAO_LINKEDIN} O Luigi envia à mão pelo Hoje, depois que o t1 sai.`,
         'Formato de cada item em "cartas": { "contactId", "estrategia", "motivo", "fatosUsados": [ids], "toques": [{ "id": "t1", "offsetDays": 0, "assunto", "corpo" }, ... até o t4], "linkedin": "...", "atributos": {...} }.',
         ...linhasDosAjustes(input.regras ?? REGRAS_PADRAO),
+        ...exemplosParaPrompt(input.ensinamentos ?? [], ["verbo"]),
         "Depois: pnpm outbound:cartas importar --file <pasta da fila> --dry-run e sem --dry-run.",
       ],
       leads,
@@ -566,6 +570,7 @@ export function pacoteDeCritica(estado: EstadoDoLote, input: EntradaDoLote): Pac
       'Formato de cada item em "notas": { "letterId", "rubrica": { "gente", "especifico", "fato", "pedido", "apagaria", "corrido" }, "apagaria": "o que a faria apagar", "comentario": "...", "reescrita": [{ "id": "t1", "assunto", "corpo" }] }.',
       "Fato fora do dossiê derruba a nota de fato. Você não aprova nada: só dá nota.",
       'Em "corrido": nota baixa para texto telegráfico, sem conectivo, ou t1 que conta o caso antes de dizer quem escreve.',
+      ...exemplosParaPrompt(input.ensinamentos ?? [], ["mira", "verbo"]),
       `Depois: pnpm outbound:cartas criticar --lote ${estado.lote} --file <este arquivo> --dry-run e sem --dry-run.`,
     ],
     cartas,

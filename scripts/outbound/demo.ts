@@ -190,6 +190,7 @@ async function main(): Promise<void> {
     "inbox.json",
     "caixa.json",
     "pesquisas.json",
+    "ensinamentos.json",
   ];
   for (const file of STORE_FILES) {
     await fs.rm(path.join(DEMO_DIR, file), { force: true });

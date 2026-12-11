@@ -34,6 +34,7 @@ import {
   type LetterVeredito,
 } from "@/lib/outbound/types";
 import { cn } from "@/lib/utils/cn";
+import { EnsinarDaSelecao } from "../ensinar-ficha";
 import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
 import { fluxoInicial, passo, type Acao, type Fluxo } from "./fluxo";
 import { LeituraCalibragem, PlacarDaCalibragem } from "./leitura";
@@ -1090,14 +1091,25 @@ export function Calibrador({
                 aoCancelar={() => despachar({ tipo: "fecharEditor" })}
               />
             ) : (
-              <CartaComoEmail
-                key={atual.id}
-                carta={atual}
-                assinatura={assinatura}
-                veredito={rascunho.veredito}
-                aoDecidir={decidir}
-                tituloRef={tituloRef}
-              />
+              <>
+                <CartaComoEmail
+                  key={atual.id}
+                  carta={atual}
+                  assinatura={assinatura}
+                  veredito={rascunho.veredito}
+                  aoDecidir={decidir}
+                  tituloRef={tituloRef}
+                />
+                {/* Etapa 5 do Aquário: selecione uma frase da carta e ensine ao NIX (boa, ruim ou regra). */}
+                <EnsinarDaSelecao
+                  key={`${atual.id}-ensinar`}
+                  agente="verbo"
+                  porInicial={avaliador}
+                  origem={{ tipo: "carta", letterId: atual.id, toque: "t1" }}
+                  isDemo={isDemo}
+                  rotulo="Ensinar uma frase desta carta ao NIX (selecione e clique)"
+                />
+              </>
             )}
 
             {/* Toques seguintes: veredito rápido, só depois do veredito do primeiro e-mail. */}

@@ -33,7 +33,9 @@ import {
   type ParDoJogo,
 } from "@/lib/outbound/calibragem-jogo";
 import type { LetterMarcaFrase } from "@/lib/outbound/types";
+import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/utils/cn";
+import { ensinarComEstado } from "../ensinar-actions";
 import { gravarParesAction, type ResultadoDosPares } from "./actions";
 import { fluxoDeParesInicial, passoDePar, type AcaoDePar } from "./fluxo-pares";
 import { CarimbosQueBatem, Colofao, Confete, MesaDoJogo, RecadoDoMork, useSom, type OutroAvaliador } from "./jogo";
@@ -273,6 +275,71 @@ function TextoTocavel({
   );
 }
 
+/**
+ * Atalho da etapa 5 do Aquário: cada frase já marcada nesta carta pode virar
+ * exemplo do NIX com um toque. A marca continua gravada pela calibragem (a
+ * fonte); isto só manda a mesma frase para os prompts, sem duplicar.
+ */
+function EnsinarMarcadas({
+  carta,
+  marcas,
+  avaliador,
+  isDemo,
+}: {
+  carta: LadoNaTela;
+  marcas: Record<string, LetterMarcaFrase>;
+  avaliador: string;
+  isDemo: boolean;
+}) {
+  const [ensinadas, setEnsinadas] = useState<Record<string, boolean>>({});
+  const [, iniciar] = useTransition();
+  const { toast } = useToast();
+  const lista = Object.entries(marcas);
+  if (lista.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-baseline gap-1.5 border-t border-border pt-3">
+      <span className={ROTULO}>Ensinar ao NIX</span>
+      {lista.map(([frase, marca]) => (
+        <button
+          key={frase}
+          type="button"
+          disabled={ensinadas[frase]}
+          onClick={() => {
+            const fd = new FormData();
+            fd.set("agente", "verbo");
+            fd.set("tipo", marca);
+            fd.set("texto", frase);
+            fd.set("por", avaliador);
+            fd.set("origem", "carta");
+            fd.set("letterId", carta.id);
+            fd.set("toque", "t1");
+            if (isDemo) fd.set("demo", "1");
+            iniciar(async () => {
+              const r = await ensinarComEstado(fd);
+              if (r.error) {
+                toast({ variant: "error", title: "Não foi ensinado", description: r.error });
+                return;
+              }
+              setEnsinadas((e) => ({ ...e, [frase]: true }));
+              toast({ variant: r.duplicado ? "info" : "success", title: r.ok ?? "Ensinado ao NIX." });
+            });
+          }}
+          className={cn(
+            "max-w-full truncate rounded-full border px-2 py-0.5 text-left text-xs",
+            FOCO,
+            marca === "boa" ? "border-brand-strong/40 text-brand-strong" : "border-error/40 text-error",
+            ensinadas[frase] && "opacity-50",
+          )}
+          title={frase}
+        >
+          {ensinadas[frase] ? "ensinada: " : marca === "boa" ? "boa: " : "ruim: "}
+          {frase.length > 48 ? `${frase.slice(0, 47)}…` : frase}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function CartaDoPar({
   lado,
   carta,
@@ -282,6 +349,8 @@ function CartaDoPar({
   aoMarcar,
   assinatura,
   mostrarAtributos,
+  avaliador,
+  isDemo,
 }: {
   lado: LadoDoPar;
   carta: LadoNaTela;
@@ -291,6 +360,8 @@ function CartaDoPar({
   aoMarcar: (frase: string) => void;
   assinatura: string;
   mostrarAtributos: boolean;
+  avaliador: string;
+  isDemo: boolean;
 }) {
   const palavras = contarPalavras(carta.corpo);
   return (
@@ -335,6 +406,7 @@ function CartaDoPar({
           <span className="sr-only">Assinatura oficial, anexada no envio: </span>
           {assinatura}
         </p>
+        <EnsinarMarcadas carta={carta} marcas={marcas} avaliador={avaliador} isDemo={isDemo} />
         {mostrarAtributos ? (
           <div className="mt-3 rounded-lg border border-dashed border-border-strong px-3 py-2 motion-safe:animate-fade-in">
             <p className={ROTULO}>Escrita com</p>
@@ -906,6 +978,8 @@ export function CalibradorDePares({
                 aoMarcar={(frase) => despachar({ tipo: "marcar", lado, frase })}
                 assinatura={assinatura}
                 mostrarAtributos={rascunho.vencedora !== null}
+                avaliador={avaliador}
+                isDemo={isDemo}
               />
             ))}
           </div>

@@ -1,5 +1,6 @@
 import { problemasDosAjustes, REGRAS_PADRAO, type RegrasEfetivas } from "./ajustes-core";
 import { contarPalavras, dossieFraco, resolverFato, type Dossie } from "./dossie";
+import { avisosDasRegras, type RegraEnsinada } from "./ensinar-core";
 import { normalizeEmpresa } from "./ops-core";
 import { REGRAS_V3, type PalavrasDoToque } from "./regras-carta";
 import { lintLinkedin } from "./linkedin-carta";
@@ -480,6 +481,8 @@ export interface OpcoesDeRevisao {
    * padrão de REGRAS_V3, idêntico ao comportamento de antes dos ajustes.
    */
   regras?: RegrasEfetivas;
+  /** Regras ensinadas no console ("nunca diga X"): viram aviso leve, nunca reprovam (provisório). */
+  regrasEnsinadas?: readonly RegraEnsinada[];
 }
 
 /**
@@ -942,6 +945,8 @@ export function revisar(
   }
 
   for (const aviso of humanidade.avisos) lint.push(aviso.replace(/^(t\d): /, "$1 aviso humanidade: "));
+  // Etapa 5 do Aquário: o que o Luigi ou a Alicia ensinaram a evitar só avisa.
+  lint.push(...avisosDasRegras(letter.toques, opts.regrasEnsinadas ?? []));
 
   // Mensagem do LinkedIn (2026-12-11): fora do texto do e-mail, mas com a mesma régua.
   // Erro (acima de 200 caracteres, link, travessão, emoji, carimbo) reprova; ausente só avisa.

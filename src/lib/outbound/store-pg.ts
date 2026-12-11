@@ -1,3 +1,4 @@
+import type { Ensinamento } from "./ensinar-core";
 import { randomUUID } from "node:crypto";
 import type { SqlClient, SqlStatement } from "./sql";
 import { DEFAULT_STATE, normalizeEmail } from "./store-common";
@@ -52,7 +53,8 @@ type CollectionName =
   | "letters"
   | "inbox"
   | "caixa"
-  | "pesquisas";
+  | "pesquisas"
+  | "ensinamentos";
 
 const INSERT_CHUNK = 200;
 
@@ -173,6 +175,8 @@ export function createPgStore(client: SqlClient, dir: string): OutboundStore {
     saveCaixaEstado: (rows) => saveCollection("caixa", rows),
     pesquisas: () => collection<Pesquisa>("pesquisas"),
     savePesquisas: (rows) => saveCollection("pesquisas", rows),
+    ensinamentos: () => collection<Ensinamento>("ensinamentos"),
+    saveEnsinamentos: (rows) => saveCollection("ensinamentos", rows),
 
     async events() {
       const rows = await client.query<{ data: OutboundEvent }>("SELECT data FROM outbound_events ORDER BY seq");

@@ -256,6 +256,22 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
   const em = (dias: number) => new Date(agora.getTime() - dias * DIA).toISOString();
   rodada("calibragem-01", 50, 44, (i) => ({ luigi: nota(i % 50 < 11 ? "enviaria" : "nao_enviaria", "luigi", em(43)) }));
   rodada("calibragem-02", 50, 41, (i) => ({ luigi: nota(i < 29 ? "enviaria" : "nao_enviaria", "luigi", em(40)) }));
+  // A MIRA também deu nota a 18 cartas da rodada 1 (já avaliadas pelo Luigi): o
+  // "Onde eu discordo" da ficha dela compara as duas leituras (etapa 5 do Aquário).
+  for (const l of letters) {
+    const m = /^demo-letter-calibragem-01-(\d+)$/.exec(l.id);
+    if (!m || Number(m[1]) >= 18) continue;
+    const i = Number(m[1]);
+    const n = [8.4, 6.2, 7.4][i % 3] as number;
+    l.critica = {
+      nota: n,
+      rubrica: { gente: n, especifico: n, fato: 9, pedido: n, apagaria: n - 0.5, corrido: n },
+      ...(n < 7 ? { apagaria: "pede reunião antes de mostrar por que vale a pena" } : {}),
+      textoHash: `demo-critica-calib-${i}`,
+      por: "critico",
+      em: em(30),
+    };
+  }
   rodada("calibragem-03", 25, 3, (i) => {
     const notas: Record<string, LetterAvaliacao> = {};
     if (i < 9) notas.alicia = nota(i < 6 ? "enviaria" : "nao_enviaria", "alicia", em(1));

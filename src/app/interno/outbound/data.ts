@@ -1,5 +1,6 @@
 import path from "node:path";
 import { campaigns } from "@/content/outbound";
+import type { Ensinamento } from "@/lib/outbound/ensinar-core";
 import { openStore } from "@/lib/outbound/store";
 import type {
   AgentActivity,
@@ -112,6 +113,8 @@ export interface DashboardData {
   companies: Company[];
   /** Pesquisa por empresa (THAO). Só leitura: ficha do THAO no Aquário. */
   pesquisas: Pesquisa[];
+  /** Ensinamentos do console ao NIX e à MIRA (etapa 5). */
+  ensinamentos: Ensinamento[];
 }
 
 export async function loadDashboardData(isDemo: boolean): Promise<DashboardData> {
@@ -138,6 +141,7 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     caixa,
     companies,
     pesquisas,
+    ensinamentos,
   ] = await Promise.all([
     store.contacts(),
     store.enrollments(),
@@ -160,6 +164,7 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     store.caixaEstado(),
     store.companies(),
     store.pesquisas(),
+    store.ensinamentos(),
   ]);
   return {
     isDemo,
@@ -185,5 +190,6 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     caixa,
     companies,
     pesquisas,
+    ensinamentos,
   };
 }

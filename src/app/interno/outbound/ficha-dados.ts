@@ -12,7 +12,18 @@ import {
   type AgenteAjustavel,
   type EntradaDoHistorico,
 } from "@/lib/outbound/ajustes-core";
+import { avaliadoresDe } from "@/lib/outbound/calibragem";
 import { getOutboundEnv } from "@/lib/outbound/config";
+import { regrasEfetivas } from "@/lib/outbound/ajustes-core";
+import {
+  concordanciaDaMira,
+  loteParaCriticar,
+  marcasDoCalibrador,
+  novosDesdeUltimoLote,
+  type AgenteEnsinavel,
+  type ConcordanciaDaMira,
+  type Ensinamento,
+} from "@/lib/outbound/ensinar-core";
 import {
   entregasDaCadeira,
   filaDaCadeira,
@@ -64,6 +75,16 @@ export interface FichaDoAgente {
   notas?: NotaDoLote[];
   /** MORK: trava das cartas. */
   pausa?: { em: string; por: string; motivo: string; comando: string };
+  /** Ensinar (etapa 5, só NIX e MIRA): últimos ensinamentos, novos desde o último lote e as marcas do Calibrador. */
+  ensinar?: {
+    agente: AgenteEnsinavel;
+    itens: Ensinamento[];
+    novos: number;
+    avaliadores: string[];
+    doCalibrador?: { boas: number; ruins: number };
+  };
+  /** MIRA x avaliadores (etapa 5): concordância e as maiores discordâncias; lote sugerido sem interseção. */
+  discordancia?: ConcordanciaDaMira & { corte: number; loteSugerido?: string };
   /** Ajustes da cadeira (etapa 3): valor gravado (ausente = padrão), o padrão e o histórico curto. */
   ajustes?: {
     agente: AgenteAjustavel;
@@ -162,6 +183,8 @@ export function montarFichas(data: DashboardData, now: Date = new Date()): Recor
       ...(seat.slug === "mira" ? { notas: mira.notas.slice(0, 6) } : {}),
       ...(seat.slug === "mork" && pausa ? { pausa: { ...pausa, comando: COMANDO_RETOMAR } } : {}),
       ...(seat.slug in CAMPOS ? { ajustes: ajustesDa(seat.slug as AgenteAjustavel, data) } : {}),
+      ...(seat.slug === "verbo" || seat.slug === "mira" ? { ensinar: ensinarDa(seat.slug, data) } : {}),
+      ...(seat.slug === "mira" ? { discordancia: discordanciaDa(data) } : {}),
     };
   }
   return out;
@@ -188,4 +211,25 @@ function ajustesDa(agente: AgenteAjustavel, data: DashboardData): NonNullable<Fi
       .slice(-5)
       .reverse(),
   };
+}
+
+function ensinarDa(agente: AgenteEnsinavel, data: DashboardData): NonNullable<FichaDoAgente["ensinar"]> {
+  const avaliadores = [...new Set(["luigi", "alicia", ...avaliadoresDe(data.letters)])];
+  return {
+    agente,
+    itens: data.ensinamentos
+      .filter((x) => x.agente === agente)
+      .sort((a, b) => b.em.localeCompare(a.em))
+      .slice(0, 6),
+    novos: novosDesdeUltimoLote(data.ensinamentos, data.letters, agente),
+    avaliadores,
+    ...(agente === "verbo" ? { doCalibrador: marcasDoCalibrador(data.letters) } : {}),
+  };
+}
+
+function discordanciaDa(data: DashboardData): NonNullable<FichaDoAgente["discordancia"]> {
+  const corte = regrasEfetivas(data.state.ajustes).corteCritica;
+  const c = concordanciaDaMira(data.letters, corte);
+  const loteSugerido = c.n === 0 ? loteParaCriticar(data.letters) : undefined;
+  return { ...c, corte, ...(loteSugerido ? { loteSugerido } : {}) };
 }

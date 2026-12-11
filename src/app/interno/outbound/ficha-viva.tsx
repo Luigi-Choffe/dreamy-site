@@ -8,6 +8,7 @@ import { TEAM, type SeatSlug } from "@/lib/outbound/team";
 import { AgenteCorpo } from "./agentes-corpo";
 import { AjustesDaFicha } from "./ajustes-ficha";
 import { ChatDoTime } from "./chat-do-time";
+import { DiscordanciaDaMira, EnsinarDaFicha } from "./ensinar-ficha";
 import type { FichaDoAgente } from "./ficha-dados";
 import { FormComEstado } from "./form-com-estado";
 import { MorkCrt } from "./mork-crt";
@@ -508,6 +509,9 @@ function Painel({
               </Secao>
             ) : null}
 
+            {/* MIRA x Luigi e Alicia (etapa 5). */}
+            <DiscordanciaDaMira ficha={ficha} isDemo={isDemo} />
+
             <Secao
               titulo="Fila"
               extra={
@@ -527,6 +531,9 @@ function Painel({
 
             {/* Ajustes da cadeira (etapa 3): recolhidos por padrão; mudam as regras reais. */}
             <AjustesDaFicha ficha={ficha} isDemo={isDemo} />
+
+            {/* Ensinar (etapa 5, NIX e MIRA): exemplos e regras que entram no próximo lote. */}
+            <EnsinarDaFicha ficha={ficha} isDemo={isDemo} />
           </div>
         )}
 

@@ -65,6 +65,12 @@ import { anthropicKey } from "../../src/lib/outbound/ai";
 import { regrasDoStore } from "../../src/lib/outbound/ajustes";
 import type { RegrasEfetivas } from "../../src/lib/outbound/ajustes-core";
 import {
+  exemplosParaPrompt,
+  regrasParaRevisor,
+  secaoEnsinadoPeloConsole,
+  type Ensinamento,
+} from "../../src/lib/outbound/ensinar-core";
+import {
   avaliadoresDe,
   comoAvaliador,
   compararAvaliadores,
@@ -180,16 +186,19 @@ interface Base {
   pesquisas: Pesquisa[];
   /** Regras efetivas (padrão + ajustes do console): revisor, prompt e notícia recente. */
   regras: RegrasEfetivas;
+  /** Ensinamentos do console (etapa 5): exemplos no prompt e regras como aviso no revisor. */
+  ensinamentos: Ensinamento[];
 }
 
 async function carregarBase(store: OutboundStore): Promise<Base> {
-  const [contacts, companies, pesquisas, regras] = await Promise.all([
+  const [contacts, companies, pesquisas, regras, ensinamentos] = await Promise.all([
     store.contacts(),
     store.companies(),
     store.pesquisas(),
     regrasDoStore(store),
+    store.ensinamentos(),
   ]);
-  return { contacts, companies, porId: new Map(contacts.map((c) => [c.id, c])), pesquisas, regras };
+  return { contacts, companies, porId: new Map(contacts.map((c) => [c.id, c])), pesquisas, regras, ensinamentos };
 }
 
 function dossiesDe(base: Base, contactIds: Iterable<string>): Map<string, Dossie> {
@@ -277,6 +286,7 @@ async function gravarNoLote(
     const resultados = revisarCartas(doLote, doLote, dossiesDe(base, new Set(doLote.map((l) => l.contactId))), {
       empresasConhecidas: empresasConhecidas(base),
       regras: base.regras,
+      regrasEnsinadas: regrasParaRevisor(base.ensinamentos),
       ...(teto === undefined ? {} : { teto }),
     });
     const revisadas = new Map(resultados.map((r) => [r.letter.id, r.letter]));
@@ -435,6 +445,7 @@ async function cmdGerar(values: {
         evitar,
         fallback: values.fallback,
         regras: base.regras,
+        exemplos: exemplosParaPrompt(base.ensinamentos, ["verbo"]),
       };
       // PRD §6.4: reprovou, reescreve uma vez; reprovou de novo, vai para o Luigi.
       const { letter: carta, revisao } = await escreverComUmaReescrita(
@@ -578,6 +589,7 @@ async function cmdImportar(values: {
     const resultados = revisarCartas(doLote, doLote, dossiesDe(base, new Set(doLote.map((l) => l.contactId))), {
       empresasConhecidas: empresasConhecidas(base),
       regras: base.regras,
+      regrasEnsinadas: regrasParaRevisor(base.ensinamentos),
       ...(teto === undefined ? {} : { teto }),
     });
     imprimirTabela(
@@ -729,6 +741,10 @@ async function cmdAprender(values: { lote?: string; avaliador?: string; comparar
   // Lote de pares sem nota carta a carta: só a leitura dos pares interessa.
   if (!lp || p.avaliadas > 0) console.log(relatorioDePreferencias(p));
   if (lp) console.log(relatorioDePares(lp));
+  // Etapa 5 do Aquário: o que este avaliador ensinou pelo console, ao lado da calibragem.
+  const ensinados = await openStore().ensinamentos();
+  const secaoEnsinado = secaoEnsinadoPeloConsole(ensinados, avaliador);
+  if (secaoEnsinado) console.log(secaoEnsinado);
   if (p.avaliadas === 0 && (lp?.escolhidos ?? 0) === 0) {
     console.log(`  Quem avaliou este lote até aqui: ${avaliadoresDe(doLote).join(", ") || "ninguém"}.`);
     if (avaliador !== "luigi") {
@@ -749,6 +765,15 @@ async function cmdAprender(values: { lote?: string; avaliador?: string; comparar
     metodo: METODO_DA_LEITURA,
     ...p,
     ...(lp ? { escolhasPorPares: lp } : {}),
+    ensinadoPeloConsole: ensinados
+      .filter((x) => x.ativo && x.por === avaliador)
+      .map((x) => ({
+        agente: x.agente,
+        tipo: x.tipo,
+        texto: x.texto,
+        ...(x.motivo ? { motivo: x.motivo } : {}),
+        em: x.em,
+      })),
   };
   await fs.writeFile(arquivo, JSON.stringify(saida, null, 2) + "\n", "utf8");
   console.log(`\n✓ Gravado em ${path.relative(process.cwd(), arquivo)} (sem nome, empresa nem contato de lead).`);

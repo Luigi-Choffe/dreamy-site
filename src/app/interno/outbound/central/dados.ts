@@ -120,6 +120,8 @@ function montar(p: {
     tasks: [],
     demands: [],
     briefings: [],
+    // Nem os ensinamentos (etapa 5 do Aquário): a ficha do NIX e da MIRA mostra o resto.
+    ensinamentos: [],
     agentActivities: p.agentActivities,
     settings: p.settings[0] ?? defaultWorkspaceSettings(),
     letters: p.letters,
