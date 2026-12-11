@@ -1,4 +1,7 @@
 import { AVALIADOR_PADRAO } from "../types";
+import type { OrigemDoPresente } from "./paraquedas";
+import { lerPosicoes, type PosicaoNoQuadro } from "./quadro";
+import { lerSelos, type SeloDesenhado } from "./traco";
 import { preencher, type FigurinhaDoTema, type MarcoDoTema, type ReacaoDoTema, type Tema } from "./tema";
 
 /**
@@ -33,6 +36,12 @@ export interface EstadoDaTemporada {
   som: boolean;
   /** A ONG escolhida para a doação (só texto). */
   ong?: string;
+  /** Fase 2: onde ela deixou cada ficha no quadro (fração do quadro). */
+  quadro: Record<string, PosicaoNoQuadro>;
+  /** Fase 2: os selos desenhados (um por carta reescrita), páginas do álbum de selos. */
+  selos: SeloDesenhado[];
+  /** Fase 2: presentes de paraquedas já abertos. */
+  presentesAbertos: number;
 }
 
 export const TEMPORADA_VAZIA: EstadoDaTemporada = Object.freeze({
@@ -43,6 +52,9 @@ export const TEMPORADA_VAZIA: EstadoDaTemporada = Object.freeze({
   servidas: 0,
   pausaOferecida: false,
   som: false,
+  quadro: {},
+  selos: [],
+  presentesAbertos: 0,
 }) as EstadoDaTemporada;
 
 const ID_RE = /^[a-z0-9-]{1,40}$/;
@@ -59,7 +71,7 @@ const contagem = (n: unknown, max = 999) =>
 
 /** Lê o que veio do store ou da tela com defesa: campo estranho cai, número fora do limite é cortado. */
 export function lerEstado(raw: unknown): EstadoDaTemporada {
-  const vazio: EstadoDaTemporada = { ...TEMPORADA_VAZIA, figurinhas: {}, marcos: [] };
+  const vazio: EstadoDaTemporada = { ...TEMPORADA_VAZIA, figurinhas: {}, marcos: [], quadro: {}, selos: [] };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return vazio;
   const r = raw as Record<string, unknown>;
   const figurinhas: Record<string, number> = {};
@@ -87,6 +99,9 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     pausaOferecida: r.pausaOferecida === true,
     som: r.som === true,
     ...(ong ? { ong } : {}),
+    quadro: lerPosicoes(r.quadro),
+    selos: lerSelos(r.selos),
+    presentesAbertos: contagem(r.presentesAbertos),
   };
 }
 
@@ -207,6 +222,8 @@ export interface Resultado {
   /** Para o leitor de tela (aria-live). */
   anuncio: string;
   oferecerPausa?: boolean;
+  /** Fase 2: este evento é um momento forte que merece paraquedas. */
+  presente?: OrigemDoPresente;
 }
 
 /** Fala em rodízio: a 1ª na 1ª vez, depois as outras (determinístico, sem sorteio). */
@@ -257,7 +274,13 @@ export function aplicarEvento(
     case "abriu": {
       const casa = tema.casas?.find((c) => c.id === evento.casa);
       atual = { ...atual, aberturaVista: true, ...(casa ? { casa: casa.id } : {}) };
-      return { estado: atual, ...vazio, novas, anuncio: casa ? `${tema.nome}: ${casa.nome}.` : `${tema.nome} aberta.` };
+      return {
+        estado: atual,
+        ...vazio,
+        novas,
+        anuncio: casa ? `${tema.nome}: ${casa.nome}.` : `${tema.nome} aberta.`,
+        presente: "abertura",
+      };
     }
     case "som":
       return { estado: { ...atual, som: evento.ligado }, ...vazio, novas };
@@ -301,8 +324,15 @@ export function aplicarEvento(
     case "avancou": {
       const marco = tema.marcos.find((m) => m.cartas === ctx.avaliadas);
       const pausa = horaDaPausa(atual, ctx, tema);
+      const fim = temporadaFechada(ctx.avaliadas, ctx.total);
       if (!marco || atual.marcos.includes(marco.cartas)) {
-        return { estado: atual, ...vazio, novas, ...(pausa ? { oferecerPausa: true } : {}) };
+        return {
+          estado: atual,
+          ...vazio,
+          novas,
+          ...(pausa ? { oferecerPausa: true } : {}),
+          ...(fim ? { presente: "fim" as const } : {}),
+        };
       }
       atual = { ...atual, marcos: [...atual.marcos, marco.cartas] };
       ganhar(marco.reacao.figurinha);
@@ -314,6 +344,7 @@ export function aplicarEvento(
         marco,
         anuncio: anunciar(preencher(marco.titulo, valores)),
         ...(pausa ? { oferecerPausa: true } : {}),
+        presente: fim ? "fim" : "marco",
       };
     }
     default: {
@@ -325,6 +356,8 @@ export function aplicarEvento(
         fala: falaDaVez(r.falas, n, valores),
         novas,
         anuncio: anunciar(""),
+        // Momento forte: a figurinha RARA chegando agora (na reescrita, só a primeira vez).
+        ...(novas.some((f) => f.rara) ? { presente: "rara" as const } : {}),
       };
     }
   }

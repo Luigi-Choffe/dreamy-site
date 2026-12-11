@@ -184,6 +184,76 @@ export const temaSchema = z.object({
       campoOng: z.object({ rotulo: texto(30), placeholder: texto(60) }),
     })
     .optional(),
+  /**
+   * Fase 2. MAPA das cartas (efeito `mapa`): o lote como um pergaminho que se
+   * desenha, pegadas até a carta atual. Frases de abrir e fechar do tema.
+   */
+  mapa: z
+    .object({
+      rotuloBotao: texto(24),
+      titulo: texto(60),
+      abrir: texto(120),
+      fechar: texto(120),
+      /** Rótulo do botão de rever uma carta já avaliada. */
+      rever: texto(30).default("Rever esta carta"),
+    })
+    .optional(),
+  /**
+   * Fase 2. QUADRO de investigação (efeito `quadro`): uma ficha por carta
+   * avaliada, pistas ligadas por fio, carimbo final. Marcadores do episódio:
+   * {n} (ordem), {empresa}, {assunto}.
+   */
+  quadro: z
+    .object({
+      rotuloBotao: texto(24),
+      titulo: texto(60),
+      episodio: texto(80),
+      pistas: z.object({ gatilho: texto(24), ideia: texto(24), assunto: texto(24) }),
+      carimboFinal: texto(30),
+      vazio: texto(140),
+    })
+    .optional(),
+  /**
+   * Fase 2. SELO desenhado (efeito `traco-livre`): depois de salvar uma
+   * reescrita, um traço livre sela a edição e vira página do álbum de selos.
+   */
+  selo: z
+    .object({
+      titulo: texto(60),
+      instrucao: texto(160),
+      selar: texto(30),
+      selarSemDesenhar: texto(40),
+      pular: texto(30),
+      nomeDoAlbum: texto(30),
+      /** Arte usada quando ela sela sem desenhar. */
+      arte: nomeDeArte.optional(),
+      falas: z.array(texto(180)).max(8).default([]),
+    })
+    .optional(),
+  /**
+   * Fase 2. PARAQUEDAS (efeito `paraquedas`): nos momentos fortes, um presente
+   * desce devagar e ela abre com um toque. O kg mostrado é o que JÁ conta pela
+   * regra da doação, nunca bônus inventado.
+   */
+  paraquedas: z
+    .object({
+      rotulo: texto(40),
+      abrir: texto(24),
+      /** Bilhete da abertura da temporada (o primeiro paraquedas). */
+      abertura: texto(160).optional(),
+      /** Bilhetes do MORK, em rodízio. Marcadores: {nome}, {n}. */
+      bilhetes: z.array(texto(180)).min(1).max(12),
+      /** Bilhete do fim do lote. */
+      fim: texto(180).optional(),
+      /** Figurinha extra que o paraquedas pode trazer (id de `figurinhas`). */
+      figurinha: idSimples.optional(),
+      /** Texto do presente de kg, quando a origem é uma reescrita. Marcador: {kg}. */
+      kg: texto(140).optional(),
+      quando: z
+        .object({ marco: z.boolean(), rara: z.boolean(), fim: z.boolean(), abertura: z.boolean() })
+        .default({ marco: true, rara: true, fim: true, abertura: true }),
+    })
+    .optional(),
   final: z.object({
     eyebrow: texto(60),
     tituloFechou: texto(100),
@@ -274,6 +344,21 @@ export const TEMA_NEUTRO: Tema = temaSchema.parse({
     { id: "versao", nome: "Sua versão", como: "Reescrever uma carta", arte: "lapis", rara: true },
     { id: "metade", nome: "Metade", como: "Chegar à metade do lote", arte: "estrela" },
   ],
+  mapa: {
+    rotuloBotao: "Mapa",
+    titulo: "O caminho do lote",
+    abrir: "Aqui está o caminho das cartas deste lote.",
+    fechar: "Até a próxima rodada.",
+    rever: "Rever esta carta",
+  },
+  quadro: {
+    rotuloBotao: "Quadro",
+    titulo: "O quadro do lote",
+    episodio: "Carta {n}: {empresa}",
+    pistas: { gatilho: "gatilho", ideia: "ideia", assunto: "assunto" },
+    carimboFinal: "LOTE CONCLUÍDO",
+    vazio: "Cada carta avaliada vira uma ficha aqui.",
+  },
   marcos: [
     {
       cartas: 8,

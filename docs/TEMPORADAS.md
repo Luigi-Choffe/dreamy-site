@@ -119,6 +119,45 @@ As artes citadas por nome vêm de `arte/` ou, sem arquivo, das neutras embutidas
     "fraseFinal": "Vão {kg} para a ONG que você escolher.",
     "campoOng": { "rotulo": "ONG escolhida", "placeholder": "nome da ONG" },
   },
+  // Opcional (fase 2): o mapa das cartas. Abre por um botão do cantinho e da tela final.
+  "mapa": {
+    "rotuloBotao": "Mapa",
+    "titulo": "...",
+    "abrir": "frase ao abrir",
+    "fechar": "frase ao fechar",
+    "rever": "Rever esta carta",
+  },
+  // Opcional (fase 2): o quadro de investigação. Marcadores do episódio: {n}, {empresa}, {assunto}.
+  "quadro": {
+    "rotuloBotao": "Quadro",
+    "titulo": "...",
+    "episodio": "Carta {n}: {empresa}",
+    "pistas": { "gatilho": "gatilho", "ideia": "ideia", "assunto": "assunto" },
+    "carimboFinal": "LOTE CONCLUÍDO",
+    "vazio": "...",
+  },
+  // Opcional (fase 2): o selo desenhado depois de cada reescrita salva. Marcador nas falas: {n} (página).
+  "selo": {
+    "titulo": "...",
+    "instrucao": "...",
+    "selar": "Selar",
+    "selarSemDesenhar": "Selar sem desenhar",
+    "pular": "Pular",
+    "nomeDoAlbum": "Álbum de selos",
+    "arte": "selo",
+    "falas": ["Página {n}."],
+  },
+  // Opcional (fase 2): o paraquedas dos momentos fortes. `figurinha` precisa existir em `figurinhas`.
+  "paraquedas": {
+    "rotulo": "Chegou um presente!",
+    "abrir": "Abrir",
+    "abertura": "bilhete da abertura, {nome}",
+    "bilhetes": ["bilhete {n}", "..."],
+    "fim": "bilhete do fim",
+    "figurinha": "id-da-figurinha",
+    "kg": "+{kg}: é o que esta reescrita já soma na doação.",
+    "quando": { "marco": true, "rara": true, "fim": true, "abertura": true },
+  },
   "final": { "eyebrow": "...", "tituloFechou": "...", "tituloAberto": "...", "recadoTitulo": "...", "recado": ["..."] },
   // Opcional: o modo por pares (temporada 1).
   "temporada1": {
@@ -183,6 +222,19 @@ Todos aceitam:
 - `falas` (em rodízio);
 - `figurinha` (id de `figurinhas`);
 - `som` (notas em Hz). O som só toca com o botão de som ligado, que vem desligado por padrão.
+
+## Peças interativas (fase 2)
+
+Cada peça só existe se o tema tiver o bloco dela. Nenhuma cobre a carta: o mapa, o quadro e o selo abrem numa janela modal (foco preso, Esc fecha, as teclas não disparam os atalhos do Calibrador por baixo) e o paraquedas pousa num encaixe próprio. Tudo é decoração: nada disso lê ou grava veredito, assunto, ideia ou edição. O que fica salvo vai no documento da temporada (`quadro`, `selos`, `presentesAbertos`).
+
+| Efeito        | Bloco        | O que faz                                                                                                                                                                                                                                        | Teclado                                                                                        |
+| ------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `mapa`        | `mapa`       | o lote vira um caminho num pergaminho que se desenha; pegadas andam até a carta atual e o nome da empresa aparece nela; arrastar olha em volta; tocar numa carta avaliada oferece "rever"; ao fechar, o pergaminho dobra com a frase de `fechar` | setas no mapa olham em volta (Home e End vão às pontas); setas num ponto pulam entre as cartas |
+| `quadro`      | `quadro`     | uma ficha por carta avaliada, com o título do episódio e as três pistas; um fio liga as fichas na ordem da avaliação e acompanha o arrasto; posições salvas; no fim do lote, o `carimboFinal` cai                                                | foque uma ficha e use as setas (Shift anda mais)                                               |
+| `traco-livre` | `selo`       | depois que a reescrita JÁ foi salva, um traço livre (mouse ou dedo) brilha e queima no papel e vira página do álbum de selos; qualquer traço com comprimento mínimo vale                                                                         | "selar sem desenhar" usa a `arte`; "pular" sempre visível                                      |
+| `paraquedas`  | `paraquedas` | na abertura, nos marcos, na figurinha rara e no fim, um paraquedas desce devagar com um presente que ela abre com um toque: bilhete, a figurinha extra (uma vez) ou o kg que a reescrita JÁ soma pela regra da doação                            | botão "abrir"; o texto do presente vai para o leitor de tela                                   |
+
+Ordem na tela: uma coisa por vez. Primeiro a reação do clique; depois o selo; por fim o paraquedas (no máximo 3 esperando). No desktop o paraquedas pousa no topo da coluna lateral; no celular, na faixa da barra fixa; na tela final, num cartão no canto de baixo.
 
 ## Arte SVG: o que passa no saneamento
 

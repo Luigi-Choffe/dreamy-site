@@ -47,6 +47,7 @@ export function artesUsadas(tema: Tema): string[] {
   for (const m of tema.marcos) if (m.acessorio) nomes.add(m.acessorio);
   for (const f of tema.figurinhas) nomes.add(f.arte);
   if (tema.pausa?.arte) nomes.add(tema.pausa.arte);
+  if (tema.selo?.arte) nomes.add(tema.selo.arte);
   for (const b of tema.bichinhos?.artes ?? []) {
     nomes.add(b.arte);
     if (b.feliz) nomes.add(b.feliz);
@@ -95,6 +96,7 @@ export async function validarTemaLocal(avaliador: string, baseDir: string = proc
     ...tema.marcos.map((m) => m.reacao.figurinha),
     tema.pausa?.reacao?.figurinha,
     ...(tema.bichinhos?.figurinhas.map((f) => f.figurinha) ?? []),
+    tema.paraquedas?.figurinha,
   ].filter((x): x is string => Boolean(x));
   for (const id of citadas) if (!ids.has(id)) erros.push(`figurinha "${id}" citada mas não definida em "figurinhas"`);
 

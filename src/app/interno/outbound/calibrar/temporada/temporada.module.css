@@ -613,3 +613,263 @@
     transform: none;
   }
 }
+
+/* ─── Fase 2: mapa, quadro, selo e paraquedas (efeitos genéricos) ──────── */
+
+/* Pergaminho: papel envelhecido com bordas queimadas (só gradientes, sem imagem). */
+.pergaminho {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px 22px 16px 24px;
+  background:
+    radial-gradient(120% 90% at 50% 50%, transparent 62%, rgb(122 84 32 / 0.28) 100%),
+    radial-gradient(40% 30% at 18% 22%, rgb(255 250 235 / 0.7), transparent 70%),
+    linear-gradient(170deg, #f6e9c8, #eed9a6 55%, #e8cf96);
+  box-shadow:
+    0 24px 60px rgb(0 0 0 / 0.45),
+    inset 0 0 0 1px rgb(122 84 32 / 0.25);
+  color: #3b2a12;
+}
+
+/* Cortiça do quadro: pontinhos em duas escalas sobre o marrom. */
+.cortica {
+  background-color: #b88a55;
+  background-image:
+    radial-gradient(circle at 20% 30%, rgb(90 55 20 / 0.35) 0 1.2px, transparent 1.6px),
+    radial-gradient(circle at 70% 60%, rgb(255 230 190 / 0.3) 0 1px, transparent 1.4px),
+    radial-gradient(circle at 40% 80%, rgb(70 40 10 / 0.3) 0 1.6px, transparent 2px);
+  background-size:
+    13px 11px,
+    17px 19px,
+    23px 21px;
+  box-shadow: inset 0 0 40px rgb(60 35 10 / 0.45);
+}
+
+.faixaParaquedas {
+  margin-bottom: 0.6rem;
+  border-radius: 14px;
+  background: rgb(250 250 248);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Mapa: desenrola ao abrir; ao fechar, dobra ao meio e some. */
+  .mapaAbre {
+    transform-origin: 50% 0;
+    animation: mapaAbre 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .mapaDobra {
+    transform-origin: 50% 50%;
+    animation: mapaDobra 1100ms cubic-bezier(0.55, 0, 0.45, 1) 150ms both;
+  }
+  .tinta {
+    animation: tinta 1.1s ease-out 0.25s both;
+  }
+  .trilhaDesenha {
+    stroke-dashoffset: 1;
+    animation: trilha 1.3s ease-in-out 0.45s forwards;
+  }
+  .pegada {
+    opacity: 0;
+    animation: pegada 0.35s ease-out forwards;
+  }
+  .aquiPulsa {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: aquiPulsa 1.6s ease-in-out 2.2s infinite;
+  }
+
+  /* Quadro: fichas chegam pregadas, o fio estica, o carimbo cai. */
+  .fichaEntra {
+    animation: fichaEntra 420ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+  }
+  .fio {
+    stroke-dasharray: 2000;
+    stroke-dashoffset: 2000;
+    animation: fio 900ms ease-out forwards;
+  }
+  .carimboCai {
+    animation: carimbo 620ms cubic-bezier(0.5, 0, 0.75, 0) both;
+  }
+
+  /* Selo: o traço brilha e queima; o papel chamusca em volta. */
+  .tracoQueima {
+    animation: queima 1.2s ease-in-out both;
+  }
+  .queimaArte {
+    animation: queimaArte 1.2s ease-in-out both;
+  }
+  .chamusca {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: chamusca 1.2s ease-out both;
+  }
+
+  /* Paraquedas: desce devagar balançando; parado, balança de leve; o presente abre com mola. */
+  .paraquedasDesce {
+    display: inline-block;
+    transform-origin: 50% 0;
+    animation: chuteDesce 2.6s cubic-bezier(0.25, 0.6, 0.35, 1) both;
+  }
+  .paraquedasBalanca {
+    display: inline-block;
+    transform-origin: 50% 0;
+    animation: chuteBalanca 3.2s ease-in-out infinite;
+  }
+  .presenteAbre {
+    animation: presente 480ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+}
+
+@keyframes mapaAbre {
+  from {
+    opacity: 0;
+    transform: perspective(900px) rotateX(-70deg) scaleY(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes mapaDobra {
+  0% {
+    transform: none;
+    opacity: 1;
+  }
+  45% {
+    transform: perspective(900px) rotateY(-60deg) scaleX(0.5);
+  }
+  100% {
+    transform: perspective(900px) rotateY(-90deg) scale(0.4, 0.05);
+    opacity: 0;
+  }
+}
+@keyframes tinta {
+  from {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.2;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+@keyframes trilha {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes pegada {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes aquiPulsa {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.35);
+    opacity: 0.25;
+  }
+}
+@keyframes fichaEntra {
+  from {
+    opacity: 0;
+    transform: translateY(-18px) scale(1.06);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fio {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes carimbo {
+  0% {
+    opacity: 0;
+    transform: rotate(-12deg) scale(3);
+  }
+  80% {
+    opacity: 1;
+    transform: rotate(-12deg) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(-12deg) scale(1);
+  }
+}
+@keyframes queima {
+  0% {
+    stroke: #fff3b0;
+    filter: drop-shadow(0 0 6px #ffd76a) drop-shadow(0 0 14px #ffb347);
+  }
+  45% {
+    stroke: #ffd76a;
+    filter: drop-shadow(0 0 10px #ffb347) drop-shadow(0 0 22px #ff7b1c);
+  }
+  100% {
+    stroke: #5a2a0c;
+    filter: none;
+  }
+}
+@keyframes queimaArte {
+  0% {
+    filter: brightness(1.8) drop-shadow(0 0 12px #ffd76a);
+  }
+  100% {
+    filter: sepia(0.6) brightness(0.8);
+  }
+}
+@keyframes chamusca {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes chuteDesce {
+  0% {
+    opacity: 0;
+    transform: translateY(-180px) rotate(-8deg);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(-90px) rotate(6deg);
+  }
+  70% {
+    transform: translateY(-25px) rotate(-4deg);
+  }
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+}
+@keyframes chuteBalanca {
+  0%,
+  100% {
+    transform: rotate(-3deg);
+  }
+  50% {
+    transform: rotate(3deg);
+  }
+}
+@keyframes presente {
+  from {
+    opacity: 0;
+    transform: scale(0.6) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

@@ -45,6 +45,7 @@ import {
   TEMA_NEUTRO,
   TEMPORADA_VAZIA,
   type EstadoDaTemporada,
+  type CartaParaQuadro,
   type TemaCarregado,
 } from "@/lib/outbound/temporada";
 import {
@@ -53,6 +54,7 @@ import {
   CantinhoDaTemporada,
   FinalDaTemporada,
   useTemporada,
+  type LoteDaTemporada,
   type Temporada,
 } from "./temporada/motor-cliente";
 import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
@@ -610,7 +612,7 @@ function Resumo({
   outro?: RespostasDoOutro;
   rotuloDoAvaliador: string;
   /** Temporada (camada de experiência): o fechamento entra no topo da tela final. */
-  temporada?: { api: Temporada; avaliadas: number; kg: number };
+  temporada?: { api: Temporada; avaliadas: number; kg: number; lote?: LoteDaTemporada };
   aoRever: (id: string) => void;
   aoVoltar: () => void;
 }) {
@@ -667,6 +669,7 @@ function Resumo({
           avaliadas={temporada.avaliadas}
           total={cartas.length}
           kg={temporada.kg}
+          {...(temporada.lote ? { lote: temporada.lote } : {})}
         />
       ) : null}
       <PlacarDaCalibragem p={leitura} />
@@ -817,6 +820,22 @@ function VoceEOutro({
       )}
     </section>
   );
+}
+
+/** A carta vista pelo quadro da temporada: o assunto e a ideia que ELA escolheu (ou os do NIX). */
+function cartaParaQuadro(c: CartaNaTela, escolha: EscolhaNaTela | undefined, i: number): CartaParaQuadro {
+  const assunto =
+    typeof escolha?.assunto === "number" ? (c.assuntosAlternativos?.[escolha.assunto] ?? c.assunto) : c.assunto;
+  const ideia =
+    (typeof escolha?.ideia === "number" ? c.ideias?.[escolha.ideia]?.oQue : undefined) ??
+    c.ideias?.find((x) => x.escolhida)?.oQue;
+  return {
+    id: c.id,
+    empresa: c.empresa || `Carta ${i + 1}`,
+    assunto,
+    gatilho: c.motivo,
+    ...(ideia ? { ideia } : {}),
+  };
 }
 
 /** Tema usado só para os hooks rodarem quando não há temporada (nada aparece). */
@@ -975,6 +994,20 @@ export function Calibrador({
     atual ? { id: atual.id, veredito: rascunho.veredito, versao: rascunho.versao } : null,
   );
   const kg = kgDoados(doacao, temporada.carregado.tema);
+  // Fase 2 da temporada: o lote para o mapa e o quadro (só leitura do que já está na tela).
+  const loteDaTemporada: LoteDaTemporada | undefined = temporadaAtiva
+    ? {
+        itens: cartas.map((c, i) => ({
+          id: c.id,
+          rotulo: c.empresa || `Carta ${i + 1}`,
+          avaliada: Boolean(fluxo.avaliacoes[c.id]),
+        })),
+        ...(!fluxo.resumo && atual ? { atualId: atual.id } : {}),
+        cartas: cartas.map((c, i) => cartaParaQuadro(c, escolhas[c.id], i)),
+        ordem: cartas.filter((c) => fluxo.avaliacoes[c.id]).map((c) => c.id),
+        aoRever: (cartaId) => despachar({ tipo: "rever", id: cartaId }),
+      }
+    : undefined;
 
   const tituloRef = useRef<HTMLHeadingElement>(null);
   const proximaRef = useRef<HTMLButtonElement>(null);
@@ -1281,7 +1314,16 @@ export function Calibrador({
           escolhas={escolhas}
           outro={outro}
           rotuloDoAvaliador={rotuloDoAvaliador}
-          {...(temporadaAtiva ? { temporada: { api: temporada, avaliadas: doacao.avaliadas, kg } } : {})}
+          {...(temporadaAtiva
+            ? {
+                temporada: {
+                  api: temporada,
+                  avaliadas: doacao.avaliadas,
+                  kg,
+                  ...(loteDaTemporada ? { lote: loteDaTemporada } : {}),
+                },
+              }
+            : {})}
           aoRever={(cartaId) => despachar({ tipo: "rever", id: cartaId })}
           aoVoltar={() => despachar({ tipo: "resumo", aberto: false })}
         />
@@ -1298,7 +1340,11 @@ export function Calibrador({
                   const depois = passo(fluxo, { tipo: "salvarVersao", versao }).fluxo;
                   despachar({ tipo: "salvarVersao", versao });
                   setAviso("Sua versão foi salva.");
-                  if (temporadaAtiva) temporada.reagir({ tipo: "reescreveu" }, ancora, avaliadasDepois(depois));
+                  if (temporadaAtiva) {
+                    temporada.reagir({ tipo: "reescreveu" }, ancora, avaliadasDepois(depois));
+                    // Fase 2: a versão JÁ foi para a fila de gravação; o selo desenhado vem depois e é só álbum.
+                    temporada.pedirSelo(atual.id);
+                  }
                 }}
                 aoCancelar={() => despachar({ tipo: "fecharEditor" })}
               />
@@ -1331,7 +1377,13 @@ export function Calibrador({
                 />
                 {/* Temporada: progresso, doação (se o tema tiver) e álbum, junto da carta. */}
                 {temporadaAtiva ? (
-                  <CantinhoDaTemporada temporada={temporada} avaliadas={doacao.avaliadas} total={total} kg={kg} />
+                  <CantinhoDaTemporada
+                    temporada={temporada}
+                    avaliadas={doacao.avaliadas}
+                    total={total}
+                    kg={kg}
+                    {...(loteDaTemporada ? { lote: loteDaTemporada } : {})}
+                  />
                 ) : null}
                 {/* Etapa 5 do Aquário: selecione uma frase da carta e ensine ao NIX (boa, ruim ou regra). */}
                 <EnsinarDaSelecao
@@ -1505,6 +1557,8 @@ export function Calibrador({
           </main>
 
           <aside aria-label="Sobre esta carta" className="flex min-w-0 flex-col gap-3">
+            {/* Temporada (fase 2): o paraquedas pousa aqui no desktop, no fluxo, sem cobrir nada. */}
+            {temporadaAtiva ? <div data-paraquedas-lateral="" className="empty:hidden" /> : null}
             {fluxo.editando ? null : rascunho.versao ? (
               <div className="rounded-xl border border-foreground/25 bg-surface px-4 py-3">
                 <p className="text-small font-semibold text-foreground">Sua versão está salva</p>

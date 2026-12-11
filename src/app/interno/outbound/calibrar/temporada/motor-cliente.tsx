@@ -4,29 +4,42 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 import { createPortal } from "react-dom";
 import {
   acessorioDoMork,
+  abrirPresente,
   aplicarEvento,
   duracaoDe,
   entrarNaFila,
   formatarKg,
+  guardarSelo,
   nivelDoPote,
   ONG_MAX,
   porcoesNaBolsa,
   preencher,
+  presenteDe,
   prioridadeDe,
   progressoDoAlbum,
   restanteAoChegar,
   temporadaFechada,
+  type CartaParaQuadro,
   type EstadoDaTemporada,
   type EventoDaAvaliacao,
   type FigurinhaDoTema,
+  type OrigemDoPresente,
+  type Presente,
   type ReacaoDoTema,
   type TemaCarregado,
 } from "@/lib/outbound/temporada";
 import { cn } from "@/lib/utils/cn";
 import { MorkCrt } from "../../mork-crt";
 import { gravarTemporadaAction } from "../actions";
+import { FOCO, lugarSeguro, useMovimentoReduzido, type LugarDaReacao } from "./comum";
 import { Arte, DesenhoDoEfeito } from "./efeitos";
+import { MapaDasCartas, type ItemDoMapa } from "./mapa";
+import { ParaquedasNaTela } from "./paraquedas";
+import { QuadroDeInvestigacao } from "./quadro";
+import { AlbumDeSelos, SeloDesenhadoNaTela } from "./selo";
 import s from "./temporada.module.css";
+
+const nadaParaOuvir = () => () => {};
 
 /**
  * O MOTOR de temporadas na tela (docs/TEMPORADAS.md). Regra nº 1: toda reação
@@ -35,21 +48,6 @@ import s from "./temporada.module.css";
  * segundo plano (coleção `temporadas`, só experiência). O conteúdo (textos,
  * artes, paleta) vem inteiro do tema; aqui não há referência a ninguém.
  */
-
-const FOCO = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
-const nadaParaOuvir = () => () => {};
-
-function useMovimentoReduzido(): boolean {
-  return useSyncExternalStore(
-    (cb) => {
-      const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-      mq.addEventListener("change", cb);
-      return () => mq.removeEventListener("change", cb);
-    },
-    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-    () => false,
-  );
-}
 
 /* ─── Som (opcional, desligado por padrão) ────────────────────────────────── */
 
@@ -93,20 +91,15 @@ export function coresDe(carregado: TemaCarregado, estado: Pick<EstadoDaTemporada
 
 /* ─── O estado e as reações ───────────────────────────────────────────────── */
 
-/**
- * Onde o cartão da reação aparece: NUNCA sobre o corpo da carta.
- * - "lateral": na margem livre à direita da coluna da carta (desktop), na
- *   altura do botão tocado;
- * - "base": logo acima da barra de botões (celular e telas estreitas).
- */
-export interface LugarDaReacao {
-  modo: "lateral" | "base";
-  left: number;
-  largura: number;
-  /** Lateral: topo do cartão. */
-  top?: number;
-  /** Base: distância do pé da janela até o pé do cartão. */
-  bottom?: number;
+/** Fase 2: o lote visto pela temporada (mapa e quadro). Só nomes de empresa; nunca e-mail. */
+export interface LoteDaTemporada {
+  itens: ItemDoMapa[];
+  /** A carta da tela (ausente na tela final). */
+  atualId?: string;
+  cartas: CartaParaQuadro[];
+  /** Ids avaliados, na ordem em que ela avaliou. */
+  ordem: string[];
+  aoRever: (id: string) => void;
 }
 
 export interface ReacaoNaTela {
@@ -120,24 +113,6 @@ export interface ReacaoNaTela {
   novas: FigurinhaDoTema[];
 }
 
-const LARGURA_LATERAL = 300;
-
-/** A zona segura, lida NA HORA do clique (antes de a tela trocar de fase). */
-function lugarSeguro(ancora: Element | null): LugarDaReacao {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const coluna = document.querySelector("[data-calibrador-main]") ?? document.querySelector("main");
-  const c = coluna?.getBoundingClientRect();
-  if (c && vw - c.right >= LARGURA_LATERAL + 40) {
-    const a = ancora?.getBoundingClientRect();
-    const centro = a ? a.top + a.height / 2 : vh / 2;
-    const top = Math.min(Math.max(centro - 120, 16), vh - 280);
-    return { modo: "lateral", left: c.right + 28, largura: LARGURA_LATERAL, top };
-  }
-  // Estreito: a faixa mora dentro da barra fixa (data-faixa-temporada), acima dos botões.
-  return { modo: "base", left: 0, largura: vw };
-}
-
 export interface Temporada {
   carregado: TemaCarregado;
   estado: EstadoDaTemporada;
@@ -148,6 +123,21 @@ export interface Temporada {
   pausa: boolean;
   fecharPausa: () => void;
   felizAte: number;
+  /** Fase 2: muda o estado por fora dos eventos (quadro, selos, presentes) e grava em segundo plano. */
+  mudar: (fn: (e: EstadoDaTemporada) => EstadoDaTemporada, anuncio?: string) => void;
+  /** Fase 2: os paraquedas esperando um toque (o primeiro é o da tela). */
+  presentes: OrigemDoPresente[];
+  /** Muda a cada paraquedas novo na tela (chave de animação). */
+  presenteChave: number;
+  /** Abre o primeiro paraquedas: o presente é decidido AGORA, com o estado de agora. */
+  abrirPresente: () => Presente | null;
+  dispensarPresente: () => void;
+  /** Fase 2: a carta reescrita que espera o selo desenhado (null = nenhuma). */
+  seloPara: string | null;
+  pedirSelo: (letterId: string) => void;
+  /** `d` vazio = selou sem desenhar (vale a arte do tema). */
+  selar: (d: string) => void;
+  fecharSelo: () => void;
 }
 
 export function useTemporada({
@@ -178,6 +168,8 @@ export function useTemporada({
   const chave = useRef(0);
   const relogio = useRef<number | null>(null);
   const reduzido = useMovimentoReduzido();
+  const [presentes, setPresentes] = useState<Array<{ chave: number; origem: OrigemDoPresente }>>([]);
+  const [seloPara, setSeloPara] = useState<string | null>(null);
 
   // Grava em segundo plano, agrupando cliques seguidos (nada recarrega).
   const salvar = useCallback(
@@ -245,6 +237,12 @@ export function useTemporada({
       if (r.anuncio) setAnuncio(r.anuncio);
       if (r.oferecerPausa) setPausa(true);
       if (evento.tipo === "alimentou" && r.reacao) setFelizAte(Date.now() + 1500);
+      // Momento forte: um paraquedas entra na espera (no máximo 3; o presente só é decidido ao abrir).
+      if (r.presente && presenteDe(r.presente, r.estado, carregado.tema)) {
+        const origem = r.presente;
+        const n = (chave.current += 1);
+        setPresentes((l) => (l.length >= 3 ? l : [...l, { chave: n, origem }]));
+      }
       if (!r.reacao && !r.fala) return;
       if (r.estado.som && r.reacao?.som) tocar(r.reacao.som);
       mostrar({
@@ -261,6 +259,41 @@ export function useTemporada({
     [salvar, total, nome, carregado.tema, mostrar],
   );
 
+  const mudar = useCallback(
+    (fn: (e: EstadoDaTemporada) => EstadoDaTemporada, aviso?: string) => {
+      const novo = fn(estadoRef.current);
+      if (novo === estadoRef.current) return;
+      estadoRef.current = novo;
+      setEstado(novo);
+      salvar(novo);
+      if (aviso) setAnuncio(aviso);
+    },
+    [salvar],
+  );
+
+  const abrirOPresente = useCallback((): Presente | null => {
+    const origem = presentes[0]?.origem;
+    if (!origem) return null;
+    const p = presenteDe(origem, estadoRef.current, carregado.tema, { nome, total });
+    if (!p) return null;
+    mudar((e) => abrirPresente(e, p), `Presente aberto. ${p.texto}`);
+    if (estadoRef.current.som) tocar([784, 988, 1175], 0.1);
+    return p;
+  }, [presentes, carregado.tema, nome, total, mudar]);
+
+  const selar = useCallback(
+    (d: string) => {
+      const letterId = seloPara;
+      if (!letterId) return;
+      const selo = carregado.tema.selo;
+      mudar(
+        (e) => ({ ...e, selos: guardarSelo(e.selos, { letterId, d, em: new Date().toISOString() }) }),
+        `Selo guardado${selo ? ` no ${selo.nomeDoAlbum}` : ""}.`,
+      );
+    },
+    [seloPara, carregado.tema.selo, mudar],
+  );
+
   const temporada: Temporada = {
     carregado,
     estado,
@@ -270,6 +303,17 @@ export function useTemporada({
     pausa,
     fecharPausa: () => setPausa(false),
     felizAte,
+    mudar,
+    presentes: presentes.map((p) => p.origem),
+    presenteChave: presentes[0]?.chave ?? 0,
+    abrirPresente: abrirOPresente,
+    dispensarPresente: () => setPresentes((l) => l.slice(1)),
+    seloPara,
+    pedirSelo: (letterId) => {
+      if (carregado.tema.selo) setSeloPara(letterId);
+    },
+    selar,
+    fecharSelo: () => setSeloPara(null),
   };
   return { temporada, atual, anuncio, reduzido };
 }
@@ -329,6 +373,11 @@ export function CamadaDaTemporada({
             (atual.lugar.modo === "base" ? document.querySelector("[data-faixa-temporada]") : null) ?? document.body,
           )
         : null}
+      {/* Fase 2: uma coisa por vez. Primeiro a reação; depois o selo; por fim o paraquedas. */}
+      {montado && !atual && temporada.seloPara ? <SeloDesenhadoNaTela temporada={temporada} /> : null}
+      {montado && !atual && !temporada.seloPara && temporada.presentes.length > 0 ? (
+        <ParaquedasNaTela key={temporada.presenteChave} temporada={temporada} reduzido={reduzido} />
+      ) : null}
     </>
   );
 }
@@ -410,6 +459,85 @@ function CartaoDaReacao({
   );
 }
 
+/* ─── Fase 2: os botões do mapa e do quadro, e as janelas deles ─────────── */
+
+function BotoesDoLote({ temporada, lote, fechou }: { temporada: Temporada; lote: LoteDaTemporada; fechou: boolean }) {
+  const [aberta, setAberta] = useState<"mapa" | "quadro" | null>(null);
+  const { tema } = temporada.carregado;
+  const { cores } = temporada;
+  if (!tema.mapa && !tema.quadro) return null;
+  const classe = cn(
+    "inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold hover:bg-surface-hover",
+    FOCO,
+  );
+  return (
+    <>
+      {tema.mapa ? (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setAberta("mapa")}
+          className={classe}
+          style={{ borderColor: `${cores.acento}55`, color: cores.acento }}
+        >
+          <svg viewBox="0 0 20 20" className="size-4" aria-hidden focusable="false">
+            <path
+              d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z M7 3v12 M13 5v12"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {tema.mapa.rotuloBotao}
+        </button>
+      ) : null}
+      {tema.quadro ? (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setAberta("quadro")}
+          className={classe}
+          style={{ borderColor: `${cores.acento}55`, color: cores.acento }}
+        >
+          <svg viewBox="0 0 20 20" className="size-4" aria-hidden focusable="false">
+            <rect x="2" y="3" width="16" height="14" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M5 7l5 4 5-3" fill="none" stroke="#b3122a" strokeWidth="1.5" />
+            <circle cx="5" cy="7" r="1.4" fill="currentColor" />
+            <circle cx="10" cy="11" r="1.4" fill="currentColor" />
+            <circle cx="15" cy="8" r="1.4" fill="currentColor" />
+          </svg>
+          {tema.quadro.rotuloBotao}
+          <span className="text-foreground-muted tabular-nums">{lote.ordem.length}</span>
+        </button>
+      ) : null}
+      {aberta === "mapa" ? (
+        <MapaDasCartas
+          temporada={temporada}
+          itens={lote.itens}
+          {...(lote.atualId ? { atualId: lote.atualId } : {})}
+          aoRever={lote.aoRever}
+          aoFechar={() => setAberta(null)}
+        />
+      ) : null}
+      {aberta === "quadro" ? (
+        <QuadroDeInvestigacao
+          temporada={temporada}
+          cartas={lote.cartas}
+          ordem={lote.ordem}
+          fechou={fechou}
+          aoFechar={() => setAberta(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Nome da empresa por carta (legenda das páginas do álbum de selos). */
+function rotulosDo(lote: LoteDaTemporada | undefined): Record<string, string> | undefined {
+  return lote ? Object.fromEntries(lote.itens.map((c) => [c.id, c.rotulo])) : undefined;
+}
+
 /* ─── O cantinho junto da carta (bichinhos, pote, doação, álbum, som) ─────── */
 
 function Pote({ nivel, cor }: { nivel: number; cor: string }) {
@@ -441,12 +569,15 @@ export function CantinhoDaTemporada({
   avaliadas,
   total,
   kg,
+  lote,
 }: {
   temporada: Temporada;
   avaliadas: number;
   total: number;
   /** Quilos da doação, a partir das notas reais (motor `kgDoados`). */
   kg: number;
+  /** Fase 2: o lote para o mapa e o quadro. */
+  lote?: LoteDaTemporada;
 }) {
   const id = useId();
   const [albumAberto, setAlbumAberto] = useState(false);
@@ -554,6 +685,7 @@ export function CantinhoDaTemporada({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {lote ? <BotoesDoLote temporada={temporada} lote={lote} fechou={temporadaFechada(avaliadas, total)} /> : null}
           {b ? (
             <button
               type="button"
@@ -618,6 +750,11 @@ export function CantinhoDaTemporada({
       {albumAberto ? (
         <div id={`${id}-album`} className="border-t px-4 py-3 sm:px-5" style={{ borderColor: `${cores.acento}22` }}>
           <Album temporada={temporada} />
+          {tema.selo ? (
+            <div className="mt-3 border-t pt-3" style={{ borderColor: `${cores.acento}22` }}>
+              <AlbumDeSelos temporada={temporada} {...(lote ? { rotulos: rotulosDo(lote) } : {})} />
+            </div>
+          ) : null}
         </div>
       ) : null}
     </section>
@@ -834,11 +971,14 @@ export function FinalDaTemporada({
   avaliadas,
   total,
   kg,
+  lote,
 }: {
   temporada: Temporada;
   avaliadas: number;
   total: number;
   kg: number;
+  /** Fase 2: o lote para o mapa e o quadro. */
+  lote?: LoteDaTemporada;
 }) {
   const { estado, cores, carregado, nome } = temporada;
   const { tema, artes } = carregado;
@@ -876,6 +1016,11 @@ export function FinalDaTemporada({
         >
           {preencher(fechou ? tema.final.tituloFechou : tema.final.tituloAberto, valores)}
         </h2>
+        {lote && (tema.mapa || tema.quadro) ? (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <BotoesDoLote temporada={temporada} lote={lote} fechou={fechou} />
+          </div>
+        ) : null}
         {b || d ? (
           <div className="mt-4 flex flex-wrap items-end gap-5">
             {b ? (
@@ -981,6 +1126,11 @@ export function FinalDaTemporada({
           {verAlbum ? (
             <div className="mt-3">
               <Album temporada={temporada} grande />
+              {tema.selo ? (
+                <div className="mt-4">
+                  <AlbumDeSelos temporada={temporada} {...(lote ? { rotulos: rotulosDo(lote) } : {})} />
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>

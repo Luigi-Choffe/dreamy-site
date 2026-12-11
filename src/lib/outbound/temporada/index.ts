@@ -8,3 +8,7 @@ export * from "./tema";
 export { ARTES_NEUTRAS, artesNeutras } from "./arte-neutra";
 export { sanearSvg, type SvgSaneado } from "./svg";
 export * from "./fila";
+export * from "./mapa";
+export * from "./quadro";
+export * from "./traco";
+export * from "./paraquedas";
