@@ -22,7 +22,7 @@ function activity(over: Partial<AgentActivity>): AgentActivity {
 }
 
 describe("cadeiraDoKind (atribuição por especialidade)", () => {
-  it("mapeia cada tipo para a cadeira especialista; analise cai no MORK (MIRA vaga)", () => {
+  it("mapeia cada tipo para a cadeira especialista; analise cai no MORK (a MIRA não tem fila própria)", () => {
     expect(cadeiraDoKind("copy")).toBe("verbo");
     expect(cadeiraDoKind("leads")).toBe("garimpo");
     expect(cadeiraDoKind("resposta")).toBe("trato");

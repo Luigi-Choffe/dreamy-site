@@ -1,0 +1,348 @@
+/*
+ * Geometria e matéria comuns dos corpos retrô do time (MORK e agentes).
+ * Caixas em CSS 3D de verdade: 6 faces posicionadas com translateZ/rotate
+ * sobre `preserve-3d`, medidas em `--u` (o "tijolinho" do corpo). Os materiais
+ * entram por variáveis `--m-*` definidas na classe de cada peça, no módulo do
+ * próprio corpo (mork-crt.module.css, agentes-corpo.module.css).
+ */
+
+/* ─── Palco 3D ──────────────────────────────────────────────────────────── */
+
+.palco {
+  /* plástico bege, de computador de 1987 */
+  --bege: #ece2c4;
+  --bege-claro: #f7f1df;
+  --bege-sombra: #d3c49c;
+  --bege-escuro: #bcab7e;
+  --bege-fundo: #a8976b;
+  --tinta: #5c5136;
+  /* fósforo P1 */
+  --fosforo: #86ffa8;
+  --fosforo-glow: rgb(110 255 150 / 0.55);
+  --vidro-centro: #11331d;
+  --vidro-borda: #03100a;
+  /* metal escovado (alças, trilhos, chave) */
+  --metal-claro: #eef0ee;
+  --metal: #b9bfbb;
+  --metal-escuro: #7d8580;
+
+  position: relative;
+  flex: none;
+  width: calc(var(--u) * var(--palco, 17));
+  height: calc(var(--u) * var(--palco, 17));
+  perspective: calc(var(--u) * 70);
+  perspective-origin: 50% 30%;
+}
+
+/* Pose de repouso (--rx/--ry) e inclinação vinda do mouse (--mx/--my, só o MORK grande). */
+.objeto {
+  position: absolute;
+  left: 50%;
+  top: var(--objeto-top, 42%);
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(calc(var(--rx, -11deg) + var(--mx, 0deg))) rotateY(calc(var(--ry, -22deg) + var(--my, 0deg)))
+    rotateZ(var(--rz, 0deg));
+  transition: transform var(--giro-dur, 900ms) var(--giro-curva, cubic-bezier(0.22, 1.2, 0.36, 1));
+}
+
+/* O corpo respira: um quiquezinho a cada poucos segundos, bem de leve. */
+.corpo {
+  position: absolute;
+  transform-style: preserve-3d;
+  animation: respira var(--respira-dur, 5.2s) ease-in-out infinite;
+  animation-delay: var(--fase, 0s);
+}
+
+@keyframes respira {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(calc(var(--u) * -0.18));
+  }
+}
+
+.sombra {
+  position: absolute;
+  left: 50%;
+  top: var(--sombra-top, 84%);
+  width: calc(var(--u) * var(--sombra-w, 13));
+  height: calc(var(--u) * 2.4);
+  translate: -50% 0;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(60 48 20 / 0.28), rgb(60 48 20 / 0) 100%);
+  filter: blur(calc(var(--u) * 0.2));
+}
+
+/* ─── Caixa, grupo, placa ───────────────────────────────────────────────── */
+
+.caixa,
+.placa,
+.grupo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-style: preserve-3d;
+}
+
+.caixa,
+.placa {
+  width: calc(var(--w) * var(--u));
+  height: calc(var(--h) * var(--u));
+  transform: translate3d(
+      calc(var(--w) * var(--u) / -2 + var(--x, 0) * var(--u)),
+      calc(var(--h) * var(--u) / -2 + var(--y, 0) * var(--u)),
+      calc(var(--z, 0) * var(--u))
+    )
+    rotateX(var(--grx, 0deg)) rotateY(var(--gry, 0deg)) rotateZ(var(--grz, 0deg));
+}
+
+/* A placa é uma face só: a matéria e o conteúdo vão numa face plana interna,
+   como nas caixas (a tela direto no nó 3D racha em faixas no Chrome). */
+.placaFace {
+  position: absolute;
+  inset: 0;
+}
+
+.grupo {
+  width: 0;
+  height: 0;
+  transform: translate3d(calc(var(--x, 0) * var(--u)), calc(var(--y, 0) * var(--u)), calc(var(--z, 0) * var(--u)))
+    rotateX(var(--grx, 0deg)) rotateY(var(--gry, 0deg)) rotateZ(var(--grz, 0deg));
+}
+
+.face {
+  position: absolute;
+  backface-visibility: hidden;
+}
+
+.frente,
+.tras {
+  inset: 0;
+}
+
+.frente {
+  transform: translateZ(calc(var(--d) * var(--u) / 2));
+  border-radius: var(--m-frente-r, 0);
+  background: var(--m-frente, linear-gradient(180deg, var(--m-claro, var(--bege-claro)), var(--m-base, var(--bege))));
+  box-shadow: var(--m-frente-sh, none);
+}
+
+.tras {
+  transform: rotateY(180deg) translateZ(calc(var(--d) * var(--u) / 2));
+  border-radius: var(--m-tras-r, var(--m-frente-r, 0));
+  background: var(--m-tras, var(--m-fundo, var(--bege-fundo)));
+}
+
+.dir,
+.esq {
+  top: 0;
+  height: 100%;
+  width: calc(var(--d) * var(--u));
+  left: calc((var(--w) - var(--d)) * var(--u) / 2);
+  border-radius: var(--m-lado-r, 0);
+}
+
+.dir {
+  transform: rotateY(90deg) translateZ(calc(var(--w) * var(--u) / 2));
+  background: var(
+    --m-dir,
+    linear-gradient(90deg, var(--m-sombra, var(--bege-sombra)), var(--m-escuro, var(--bege-escuro)))
+  );
+}
+
+.esq {
+  transform: rotateY(-90deg) translateZ(calc(var(--w) * var(--u) / 2));
+  background: var(
+    --m-esq,
+    linear-gradient(90deg, var(--m-escuro, var(--bege-escuro)), var(--m-sombra, var(--bege-sombra)))
+  );
+}
+
+.topo,
+.baixo {
+  left: 0;
+  width: 100%;
+  height: calc(var(--d) * var(--u));
+  top: calc((var(--h) - var(--d)) * var(--u) / 2);
+}
+
+.topo {
+  transform: rotateX(90deg) translateZ(calc(var(--h) * var(--u) / 2));
+  border-radius: var(--m-topo-r, 0);
+  background: var(--m-topo, var(--m-claro, var(--bege-claro)));
+}
+
+.baixo {
+  transform: rotateX(-90deg) translateZ(calc(var(--h) * var(--u) / 2));
+  background: var(--m-baixo, var(--m-fundo, var(--bege-fundo)));
+}
+
+/* Gomo de tambor: a face de fora acende conforme o ângulo (--luz, 0 a 1). */
+.gomo {
+  --m-topo: color-mix(
+    in oklab,
+    var(--m-claro, var(--bege-claro)) calc(var(--luz, 0.5) * 100%),
+    var(--m-escuro, var(--bege-escuro))
+  );
+  --m-frente: color-mix(
+    in oklab,
+    var(--m-base, var(--bege)) calc(var(--luz, 0.5) * 100%),
+    var(--m-fundo, var(--bege-fundo))
+  );
+  --m-tras: var(--m-frente);
+  --m-baixo: var(--m-fundo, var(--bege-fundo));
+  --m-dir: var(--m-frente);
+  --m-esq: var(--m-frente);
+}
+
+/* ─── Tela de fósforo e rosto ───────────────────────────────────────────── */
+
+.tela {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  /* curvatura do tubo: cantos bem arredondados e vinheta forte nas bordas */
+  border-radius: var(--tela-r, 22% / 26%);
+  background: radial-gradient(110% 100% at 50% 45%, var(--vidro-centro) 0%, #082214 55%, var(--vidro-borda) 100%);
+  box-shadow:
+    inset 0 0 calc(var(--u) * 0.9) rgb(0 0 0 / 0.85),
+    inset 0 0 calc(var(--u) * 0.25) rgb(0 0 0 / 0.9);
+}
+
+/* linhas de varredura */
+.tela::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    180deg,
+    rgb(0 0 0 / 0) 0 calc(var(--u) * 0.11),
+    rgb(0 0 0 / 0.32) calc(var(--u) * 0.11) calc(var(--u) * 0.2)
+  );
+  animation: varre 7s linear infinite;
+}
+
+/* reflexo do vidro */
+.tela::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    radial-gradient(60% 40% at 28% 14%, rgb(255 255 255 / 0.16), transparent 70%),
+    linear-gradient(115deg, rgb(255 255 255 / 0.07) 0 30%, transparent 31%);
+}
+
+@keyframes varre {
+  to {
+    background-position: 0 calc(var(--u) * 2);
+  }
+}
+
+.rosto {
+  position: absolute;
+  inset: 6% 8% 8%;
+  z-index: 1;
+  width: 84%;
+  height: 86%;
+  shape-rendering: crispEdges;
+  fill: var(--fosforo);
+  filter: var(
+    --rosto-filtro,
+    drop-shadow(0 0 calc(var(--u) * 0.18) var(--fosforo-glow))
+      drop-shadow(0 0 calc(var(--u) * 0.55) rgb(90 255 140 / 0.28))
+  );
+  animation: tremula 3.3s steps(1) infinite;
+}
+
+@keyframes tremula {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  47% {
+    opacity: 0.93;
+  }
+  48% {
+    opacity: 1;
+  }
+}
+
+.fraco {
+  opacity: 0.4;
+}
+
+.ponto {
+  animation: ponto 1.2s steps(1) infinite;
+}
+
+.ponto:nth-of-type(2) {
+  animation-delay: 0.2s;
+}
+
+.ponto:nth-of-type(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes ponto {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  30%,
+  70% {
+    opacity: 1;
+  }
+}
+
+.zzz {
+  animation: zzz 3.4s ease-in-out infinite;
+  transform-box: fill-box;
+}
+
+.zzz2 {
+  animation-delay: 1.7s;
+}
+
+@keyframes zzz {
+  0% {
+    opacity: 0;
+    transform: translate(0, 1.5px);
+  }
+  25%,
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(0.6px, -1.5px);
+  }
+}
+
+/* ─── Movimento reduzido: nada mexe ─────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .objeto {
+    transition: none;
+  }
+  .corpo,
+  .rosto,
+  .tela::before,
+  .ponto,
+  .zzz {
+    animation: none !important;
+  }
+  .ponto,
+  .zzz {
+    opacity: 1;
+  }
+}

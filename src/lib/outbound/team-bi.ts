@@ -6,8 +6,9 @@ import { TEAM, type SeatSlug } from "./team";
  * Derivações PURAS e testáveis sobre demandas e atividades — nada inventado:
  * a atribuição de uma demanda segue a ESPECIALIDADE da fila (o mesmo mapa de
  * kinds do Aquário): copy=NIX, leads=THAO, resposta=TAY,
- * operacao/outra=ZED, analise=MIRA (vaga; cai no MORK enquanto não há
- * contratação). Sem PII: só títulos de demanda e contagens.
+ * operacao/outra=ZED, analise=MORK (a MIRA, leitora cética, trabalha na
+ * etapa crítica do lote e não tem fila própria). Sem PII: só títulos de
+ * demanda e contagens.
  */
 
 const JANELA_DIAS = 14;

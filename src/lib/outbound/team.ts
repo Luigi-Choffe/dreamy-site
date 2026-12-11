@@ -6,8 +6,9 @@ import type { AgentActivity, Demand, DemandKind } from "./types";
  * aqui fica a ficha de apresentação e a derivação PURA do "o que está fazendo
  * agora" a partir das demandas e da prestação de contas (sem PII).
  *
- * Teto de 5 cadeiras abaixo do MORK; cadeira vazia aparece como vaga. Contratar
- * é decisão do MORK; demitir exige permissão do Luigi.
+ * Teto de 5 cadeiras abaixo do MORK (todas ocupadas desde 2026-12-09, com a
+ * MIRA); cadeira vazia aparece como vaga. Contratar é decisão do MORK; demitir
+ * exige permissão do Luigi.
  */
 
 export type SeatSlug = "mork" | "verbo" | "garimpo" | "trato" | "forja" | "mira";
@@ -23,7 +24,7 @@ export interface TeamSeat {
   /** Por que a cadeira foi criada (ou por que segue vazia). */
   motivo: string;
   hired: boolean;
-  /** Tipos de demanda que caem no colo desta cadeira. */
+  /** Tipos de demanda que caem no colo desta cadeira (vazio: trabalha numa etapa do lote, sem fila própria). */
   kinds: DemandKind[];
 }
 
@@ -81,12 +82,14 @@ export const TEAM: TeamSeat[] = [
   {
     slug: "mira",
     nome: "MIRA",
-    cargo: "Analista de estratégia",
+    cargo: "Leitora cética",
     monogram: "MI",
-    funcao: "Vai ler funil, rampa e segmentos para recomendar o próximo movimento de vendas.",
-    motivo: "Vaga reservada: análise séria pede massa de dados, e o primeiro mês ainda está gerando a dela.",
-    hired: false,
-    kinds: ["analise"],
+    funcao: "Lê cada carta como o lead leria e dá nota com rubrica fixa; reescreve só o que fica abaixo de 7.",
+    motivo:
+      "Contratada em 2026-12-09: quem escreve não enxerga a própria carta com os olhos de quem apaga e-mail; a nota absoluta pega isso antes do aprovo do Luigi.",
+    hired: true,
+    // Sem fila própria de demandas: ela lê o lote na etapa "critica" (outbound:lote), depois do NIX.
+    kinds: [],
   },
 ];
 
@@ -98,6 +101,11 @@ export interface SeatStatus {
 }
 
 const TWO_DAYS_MS = 2 * 86_400_000;
+
+/** Posto de quem trabalha numa etapa da linha de montagem do lote, sem fila de demandas. */
+const POSTO_SEM_FILA: Partial<Record<SeatSlug, string>> = {
+  mira: "Leio cada lote na etapa crítica, depois do NIX e antes do aprovo do Luigi.",
+};
 const WEEK_MS = 7 * 86_400_000;
 
 /** Deriva "o que está fazendo agora" das demandas e atividades. Pura e testável. */
@@ -113,6 +121,10 @@ export function seatStatus(
     const last = [...input.activities].filter((a) => a.actor === "mork").sort((a, b) => b.at.localeCompare(a.at))[0];
     if (last && nowMs - Date.parse(last.at) <= TWO_DAYS_MS) return { label: last.summary, live: true };
     return { label: "Estou coordenando a operação e o disparo diário das 09:05.", live: true };
+  }
+  if (seat.kinds.length === 0) {
+    // Etapa do lote, não fila: o status é o posto, nunca "abra uma demanda".
+    return { label: POSTO_SEM_FILA[seat.slug] ?? "Trabalho numa etapa do lote, sem fila própria.", live: false };
   }
   const doing = input.demands
     .filter((d) => d.status === "em_andamento" && seat.kinds.includes(d.kind))
@@ -140,7 +152,7 @@ const IDLE_FALAS: Record<SeatSlug, string> = {
   garimpo: "De olho na qualidade da lista e no ICP.",
   trato: "De olho na caixa de respostas.",
   forja: "De olho no console e nos testes.",
-  mira: "",
+  mira: "De olho nas cartas antes do aprovo: nota com rubrica, nunca comparação.",
 };
 
 const FALA_MAX = 72;
@@ -166,8 +178,8 @@ export function seatFalas(input: {
     const status = seatStatus(seat, input);
     const falas: string[] = [];
     // O status vira fala quando carrega fato (demanda, entrega, registro); o
-    // texto padrão de disponibilidade não entra — a vigília idle cobre o caso.
-    if (!status.label.startsWith("Estou disponível")) falas.push(trunca(status.label));
+    // texto padrão de disponibilidade e o posto fixo não entram (a vigília cobre o caso).
+    if (!status.label.startsWith("Estou disponível") && seat.kinds.length > 0) falas.push(trunca(status.label));
     if (IDLE_FALAS[seat.slug]) falas.push(IDLE_FALAS[seat.slug]);
     out[seat.slug] = falas;
   }
@@ -204,9 +216,13 @@ const NODE_POS: Record<SeatSlug, { x: number; y: number }> = {
   mira: { x: 47, y: 80 },
 };
 
-/** Relações de trabalho reais: copy depende de leads, leads alimentam respostas, CRM pede plataforma. */
+/**
+ * Relações de trabalho reais: copy depende de leads, leads alimentam respostas,
+ * CRM pede plataforma, e a MIRA lê as cartas do NIX.
+ */
 const COLLAB_PAIRS: Array<[SeatSlug, SeatSlug]> = [
   ["verbo", "garimpo"],
+  ["verbo", "mira"],
   ["garimpo", "trato"],
   ["trato", "forja"],
 ];

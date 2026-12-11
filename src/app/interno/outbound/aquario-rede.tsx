@@ -149,7 +149,7 @@ export function AquarioRede({
     const plankton = PLANKTON.map((p) => ({ ...p }));
 
     /* ── Motor de conversas ────────────────────────────────────────────── */
-    // Só pares contratados conversam; a vaga (MIRA) fica em silêncio.
+    // Só pares contratados conversam; uma cadeira vaga fica em silêncio.
     const conversaveis = links
       .map((link, i) => ({ link, i }))
       .filter(({ link }) => link.kind !== "vaga" && byId.get(link.from)?.hired && byId.get(link.to)?.hired);
@@ -387,9 +387,10 @@ export function AquarioRede({
             {bolhas.map((b) => (
               <span key={b.key} className="absolute" style={{ left: `${b.x}%`, top: `${b.y}%` }}>
                 {/* Nós do topo (MORK) falam para baixo-direita, no espaço vazio do
-                    palco, sem cobrir o VERBO; os demais falam acima de si. */}
+                    palco, abaixo do crachá "no comando" e sem cobrir o NIX; os
+                    demais falam acima do corpo 3D. */}
                 <span
-                  className={`absolute left-0 ${b.abaixo ? "top-9 -translate-x-[10%]" : "bottom-8 -translate-x-1/2"}`}
+                  className={`absolute left-0 ${b.abaixo ? "top-15 -translate-x-[10%]" : "bottom-9 -translate-x-1/2"}`}
                 >
                   <m.span
                     initial={{ opacity: 0, scale: 0.82, y: b.abaixo ? -6 : 6 }}

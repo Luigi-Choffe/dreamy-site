@@ -1,7 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { linhasDoTerminal, type EstadoDoRosto } from "@/lib/outbound/mork-fala";
+import {
+  anel,
+  bloco,
+  Caixa,
+  corpo3d as c,
+  linha,
+  OLHOS_FECHADOS,
+  Pixels,
+  usePiscada,
+  useMovimentoReduzido,
+  Zzz,
+  type Px,
+} from "./corpo-3d";
 import s from "./mork-crt.module.css";
 import { ALTURA_CELULA, glifo, LARGURA_GLIFO } from "./mork-fonte";
 
@@ -24,25 +37,8 @@ export type TamanhoDoMork = "sm" | "md" | "lg";
 
 // ─── Rosto em pixel art (grade 20 x 15) ──────────────────────────────────────
 
-type Px = readonly [number, number];
 type Olhos = "abertos" | "piscando" | "de-lado" | "arregalados" | "arcos" | "fechados" | "coracoes";
 type Boca = "sorriso" | "aberta" | "meia" | "reta" | "risada" | "o" | "hmm";
-
-function linha(y: number, x0: number, x1: number): Px[] {
-  const px: Px[] = [];
-  for (let x = x0; x <= x1; x += 1) px.push([x, y]);
-  return px;
-}
-
-function bloco(x0: number, y0: number, x1: number, y1: number): Px[] {
-  const px: Px[] = [];
-  for (let y = y0; y <= y1; y += 1) px.push(...linha(y, x0, x1));
-  return px;
-}
-
-function anel(x0: number, y0: number, x1: number, y1: number): Px[] {
-  return bloco(x0, y0, x1, y1).filter(([x, y]) => x === x0 || x === x1 || y === y0 || y === y1);
-}
 
 const OLHOS: Record<Olhos, Px[]> = {
   abertos: [...bloco(6, 4, 7, 6), ...bloco(12, 4, 13, 6)],
@@ -64,7 +60,7 @@ const OLHOS: Record<Olhos, Px[]> = {
     [13, 6],
   ],
   // sono tranquilo: arquinhos para baixo
-  fechados: [[5, 5], [8, 5], ...linha(6, 6, 7), [11, 5], [14, 5], ...linha(6, 12, 13)],
+  fechados: OLHOS_FECHADOS,
 };
 
 const BOCAS: Record<Boca, Px[]> = {
@@ -86,120 +82,25 @@ const DESCANSO: Record<EstadoDoRosto, { olhos: Olhos; boca: Boca }> = {
   apaixonado: { olhos: "coracoes", boca: "sorriso" },
 };
 
-const Z_GRANDE: Px[] = [...linha(0, 15, 18), [17, 1], [16, 2], ...linha(3, 15, 18)];
-const Z_PEQUENO: Px[] = [...linha(3, 12, 14), [13, 4], ...linha(5, 12, 14)];
-
-function Pixels({ px, className }: { px: readonly Px[]; className?: string }) {
-  return (
-    <g className={className}>
-      {px.map(([x, y]) => (
-        <rect key={`${x}-${y}`} x={x + 0.07} y={y + 0.07} width={0.86} height={0.86} rx={0.12} />
-      ))}
-    </g>
-  );
-}
-
 function Rosto({ estado, piscando, boca }: { estado: EstadoDoRosto; piscando: boolean; boca: Boca | null }) {
   const descanso = DESCANSO[estado];
   const olhos =
     piscando && (estado === "ok" || estado === "pensando" || estado === "alerta") ? "piscando" : descanso.olhos;
   return (
-    <svg viewBox="0 0 20 15" className={s.rosto} aria-hidden focusable="false">
+    <svg viewBox="0 0 20 15" className={`${c.rosto} ${s.rosto}`} aria-hidden focusable="false">
       <Pixels px={OLHOS[olhos]} />
       <Pixels px={BOCAS[boca ?? descanso.boca]} />
-      {estado === "feliz" ? <Pixels px={[...linha(8, 3, 4), ...linha(8, 15, 16)]} className={s.fraco} /> : null}
+      {estado === "feliz" ? <Pixels px={[...linha(8, 3, 4), ...linha(8, 15, 16)]} className={c.fraco} /> : null}
       {estado === "pensando" ? (
         <g>
           {[15, 17, 19].map((x) => (
-            <rect key={x} className={s.ponto} x={x - 0.93} y={0.6} width={0.86} height={0.86} rx={0.12} />
+            <rect key={x} className={c.ponto} x={x - 0.93} y={0.6} width={0.86} height={0.86} rx={0.12} />
           ))}
         </g>
       ) : null}
-      {estado === "dormindo" ? (
-        <>
-          <Pixels px={Z_PEQUENO} className={s.zzz} />
-          <Pixels px={Z_GRANDE} className={`${s.zzz} ${s.zzz2}`} />
-        </>
-      ) : null}
+      {estado === "dormindo" ? <Zzz /> : null}
     </svg>
   );
-}
-
-// ─── Gabinete 3D ─────────────────────────────────────────────────────────────
-
-function Caixa({
-  w,
-  h,
-  d,
-  x = 0,
-  y = 0,
-  z = 0,
-  className,
-  frente,
-}: {
-  w: number;
-  h: number;
-  d: number;
-  x?: number;
-  y?: number;
-  z?: number;
-  className?: string;
-  frente?: ReactNode;
-}) {
-  const vars = { "--w": w, "--h": h, "--d": d, "--x": x, "--y": y, "--z": z } as CSSProperties;
-  return (
-    <div className={`${s.caixa} ${className ?? ""}`} style={vars}>
-      <div className={`${s.face} ${s.tras}`} />
-      <div className={`${s.face} ${s.baixo}`} />
-      <div className={`${s.face} ${s.esq}`} />
-      <div className={`${s.face} ${s.dir}`} />
-      <div className={`${s.face} ${s.topo}`} />
-      <div className={`${s.face} ${s.frente}`}>{frente}</div>
-    </div>
-  );
-}
-
-// ─── Hooks ───────────────────────────────────────────────────────────────────
-
-const CONSULTA_MOVIMENTO = "(prefers-reduced-motion: reduce)";
-
-function assinarMovimento(aviso: () => void): () => void {
-  const mq = window.matchMedia(CONSULTA_MOVIMENTO);
-  mq.addEventListener("change", aviso);
-  return () => mq.removeEventListener("change", aviso);
-}
-
-/** true no servidor: a primeira pintura é a estática, e a animação só entra no navegador. */
-function useMovimentoReduzido(): boolean {
-  return useSyncExternalStore(
-    assinarMovimento,
-    () => window.matchMedia(CONSULTA_MOVIMENTO).matches,
-    () => true,
-  );
-}
-
-/** Pisca de vez em quando (2,4 s a 5,6 s), por 140 ms. */
-function usePiscada(ativo: boolean): boolean {
-  const [piscando, setPiscando] = useState(false);
-  useEffect(() => {
-    if (!ativo) return;
-    let timer: number;
-    const agenda = () => {
-      timer = window.setTimeout(
-        () => {
-          setPiscando(true);
-          timer = window.setTimeout(() => {
-            setPiscando(false);
-            agenda();
-          }, 140);
-        },
-        2400 + Math.random() * 3200,
-      );
-    };
-    agenda();
-    return () => window.clearTimeout(timer);
-  }, [ativo]);
-  return ativo && piscando;
 }
 
 // ─── Terminal de fósforo (canvas pixelado) ───────────────────────────────────
@@ -438,10 +339,10 @@ export function MorkCrt({
   }, [reduzido, tamanho]);
 
   const monitor = (
-    <div className={s.palco} aria-hidden>
-      <div className={s.sombra} />
-      <div className={s.objeto}>
-        <div className={s.corpo}>
+    <div className={`${c.palco} ${s.palco}`} aria-hidden>
+      <div className={c.sombra} />
+      <div className={c.objeto}>
+        <div className={c.corpo}>
           <Caixa w={9} h={7.6} d={5} y={-0.4} z={-6.6} className={s.tubo} />
           <Caixa w={4} h={1.3} d={4} y={5.8} z={-1.2} className={s.pescoco} />
           <Caixa w={10} h={0.9} d={8.5} y={6.85} z={-1.2} className={s.pe} />
@@ -453,7 +354,7 @@ export function MorkCrt({
             frente={
               <>
                 <div className={s.moldura}>
-                  <div className={s.tela}>
+                  <div className={`${c.tela} ${s.tela}`}>
                     <Rosto estado={estado} piscando={piscando} boca={temFala ? boca : null} />
                   </div>
                 </div>

@@ -65,7 +65,8 @@ export async function solicitarAjusteComEstado(_prev: EstadoForm | null, formDat
       "title",
       `Ajuste no ${seat.nome}: ${resumo.length > 64 ? `${resumo.slice(0, 63).trimEnd()}…` : resumo}`,
     );
-    composto.set("kind", seat.kinds[0] as string);
+    // Cadeira sem fila própria (MIRA, etapa crítica do lote): o ajuste é de rubrica de copy.
+    composto.set("kind", seat.kinds[0] ?? "copy");
     composto.set("details", `${resumo}\n\n(Solicitação de ajuste do agente, feita na tela de gestão do time.)`);
     if (formData.get("demo") === "1") composto.set("demo", "1");
     await createDemandAction(composto);

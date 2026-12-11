@@ -35,10 +35,13 @@ function activity(over: Partial<AgentActivity>): AgentActivity {
 }
 
 describe("registro do time", () => {
-  it("tem o MORK no topo e 5 cadeiras abaixo, com a MIRA vaga", () => {
+  it("tem o MORK no topo e 5 cadeiras abaixo, todas ocupadas (MIRA contratada em 2026-12-09)", () => {
     expect(TEAM).toHaveLength(6);
     expect(TEAM[0]?.slug).toBe("mork");
-    expect(TEAM.filter((s) => !s.hired).map((s) => s.slug)).toEqual(["mira"]);
+    expect(TEAM.filter((s) => !s.hired)).toEqual([]);
+    const mira = seat("mira");
+    expect(mira.cargo).toBe("Leitora cética");
+    expect(mira.kinds).toEqual([]);
   });
 });
 
@@ -92,14 +95,27 @@ describe("seatStatus", () => {
     expect(s.label).not.toContain("Lista nova");
   });
 
-  it("cadeira vaga (MIRA) fala em cadeira vazia e nunca acende", () => {
-    const s = seatStatus(seat("mira"), { demands: [], activities: [], now: NOW });
+  it("cadeira vaga fala em cadeira vazia e nunca acende", () => {
+    const s = seatStatus({ ...seat("mira"), hired: false }, { demands: [], activities: [], now: NOW });
     expect(s.label).toContain("cadeira vazia");
+    expect(s.live).toBe(false);
+  });
+
+  it("MIRA (sem fila própria) mostra o posto na etapa crítica, nunca 'abra uma demanda', e não acende com copy", () => {
+    const s = seatStatus(seat("mira"), {
+      demands: [
+        demand({ status: "em_andamento", kind: "copy", title: "Lote obras", claimedAt: "2026-08-31T09:00:00Z" }),
+      ],
+      activities: [],
+      now: NOW,
+    });
+    expect(s.label).toContain("etapa crítica");
+    expect(s.label).not.toContain("demanda");
     expect(s.live).toBe(false);
   });
 });
 describe("seatFalas (balões do Aquário)", () => {
-  it("fala o status real da cadeira + a vigília; ociosa só vigia; MIRA (vaga) fica muda", () => {
+  it("fala o status real da cadeira + a vigília; ociosa só vigia; MIRA só vigia (posto fixo não vira fala)", () => {
     const falas = seatFalas({
       demands: [
         demand({ status: "em_andamento", kind: "leads", title: "Lista construção", claimedAt: "2026-08-31T09:00:00Z" }),
@@ -110,7 +126,7 @@ describe("seatFalas (balões do Aquário)", () => {
     expect(falas.garimpo[0]).toBe("Estou na demanda: Lista construção");
     expect(falas.garimpo[1]).toBe("De olho na qualidade da lista e no ICP.");
     expect(falas.verbo).toEqual(["De olho na copy das campanhas no ar."]);
-    expect(falas.mira).toEqual([]);
+    expect(falas.mira).toEqual(["De olho nas cartas antes do aprovo: nota com rubrica, nunca comparação."]);
   });
 
   it("trunca status longos sem estourar o balão", () => {
@@ -126,14 +142,15 @@ describe("seatFalas (balões do Aquário)", () => {
 });
 
 describe("teamGraph (rede do Aquário)", () => {
-  it("tem 6 nós na constelação e 8 sinapses (4 comando, 1 vaga, 3 colaboração)", () => {
+  it("tem 6 nós na constelação e 9 sinapses (5 comando, 0 vaga, 4 colaboração)", () => {
     const graph = teamGraph({ demands: [], activities: [], now: NOW });
     expect(graph.nodes).toHaveLength(6);
     expect(graph.nodes[0]?.slug).toBe("mork");
     const kinds = graph.links.map((l) => l.kind);
-    expect(kinds.filter((k) => k === "comando")).toHaveLength(4);
-    expect(kinds.filter((k) => k === "vaga")).toHaveLength(1);
-    expect(kinds.filter((k) => k === "colaboracao")).toHaveLength(3);
+    expect(kinds.filter((k) => k === "comando")).toHaveLength(5);
+    expect(kinds.filter((k) => k === "vaga")).toHaveLength(0);
+    expect(kinds.filter((k) => k === "colaboracao")).toHaveLength(4);
+    expect(graph.links.some((l) => l.kind === "colaboracao" && l.from === "verbo" && l.to === "mira")).toBe(true);
     expect(graph.links.every((l) => !l.active)).toBe(true);
   });
 
@@ -195,11 +212,18 @@ describe("teamGraph (rede do Aquário)", () => {
     ).toBe(false);
   });
 
-  it("a cadeira vaga entra como sinapse tracejada e nunca acende", () => {
-    const graph = teamGraph({ demands: [], activities: [], now: NOW });
-    const vaga = graph.links.find((l) => l.kind === "vaga");
-    expect(vaga?.to).toBe("mira");
-    expect(vaga?.active).toBe(false);
-    expect(graph.nodes.find((n) => n.slug === "mira")?.hired).toBe(false);
+  it("a MIRA entra no comando do MORK e nunca acende sem sinal real (não tem fila própria)", () => {
+    const graph = teamGraph({
+      demands: [
+        demand({ status: "em_andamento", kind: "copy", campaignSlug: "obras", claimedAt: "2026-08-31T09:00:00Z" }),
+      ],
+      activities: [],
+      now: NOW,
+    });
+    const comando = graph.links.find((l) => l.to === "mira");
+    expect(comando?.kind).toBe("comando");
+    expect(comando?.active).toBe(false);
+    expect(graph.nodes.find((n) => n.slug === "mira")).toMatchObject({ hired: true, live: false });
+    expect(graph.links.find((l) => l.from === "verbo" && l.to === "mira")?.active).toBe(false);
   });
 });

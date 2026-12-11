@@ -1,0 +1,523 @@
+/*
+ * Matéria dos agentes do time (agentes-corpo.tsx). A geometria, a tela e o
+ * rosto vêm de corpo-3d.module.css; aqui só os materiais (variáveis --m-*),
+ * os detalhes pintados nas faces e o que muda entre "ativo" e "dormindo".
+ * Mesma família do MORK: plástico bege de 1987, fósforo P1, metal escovado.
+ */
+
+.raiz {
+  --palco: 15;
+  /* no avatar, um brilho só: o duplo vira borrão em 50 px (igual ao MORK sm) */
+  --rosto-filtro: drop-shadow(0 0 0.6px var(--fosforo-glow));
+  --sombra-w: 12;
+  display: inline-flex;
+  flex: none;
+}
+
+/* Cada objeto tem altura própria: centra o volume no palco. */
+.nix {
+  --objeto-top: 50%;
+}
+.thao {
+  --objeto-top: 44%;
+  --sombra-top: 80%;
+  --sombra-w: 13;
+}
+.tay {
+  --objeto-top: 42%;
+}
+.zed {
+  --objeto-top: 50%;
+}
+.mira {
+  --objeto-top: 50%;
+  --sombra-w: 10;
+}
+
+/* ─── Rosto: acordado x dormindo ────────────────────────────────────────── */
+
+/* A moldura rebaixada da tela, a mesma do monitor do MORK. */
+.visor {
+  position: absolute;
+  padding: calc(var(--u) * 0.36);
+  border-radius: calc(var(--u) * 0.8);
+  background: linear-gradient(180deg, #cfc199, #e2d6b3);
+  box-shadow:
+    inset 0 calc(var(--u) * 0.2) calc(var(--u) * 0.3) rgb(80 64 30 / 0.45),
+    0 calc(var(--u) * 0.08) 0 rgb(255 255 255 / 0.6);
+}
+
+/* Na lupa, o próprio aro é a moldura. */
+.lenteNua .visor {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.raiz[data-estado="dormindo"] .acordado,
+.raiz[data-estado="ativo"] .sono {
+  display: none;
+}
+
+/* O nó do Aquário acorda o agente no hover/foco (só o rosto; o estado real segue no resto). */
+:global([data-acorda]:hover) .raiz[data-estado="dormindo"] .acordado,
+:global([data-acorda]:focus-visible) .raiz[data-estado="dormindo"] .acordado {
+  display: inline;
+}
+
+:global([data-acorda]:hover) .raiz[data-estado="dormindo"] .sono,
+:global([data-acorda]:focus-visible) .raiz[data-estado="dormindo"] .sono {
+  display: none;
+}
+
+/* Dormindo, o fósforo baixa um pouco, como monitor em descanso. */
+.raiz[data-estado="dormindo"] .rosto {
+  opacity: 0.82;
+}
+
+.led {
+  position: absolute;
+  width: calc(var(--u) * 0.42);
+  height: calc(var(--u) * 0.42);
+  border-radius: 50%;
+  background: #46eb7e;
+  box-shadow:
+    0 0 calc(var(--u) * 0.35) rgb(70 235 126 / 0.9),
+    inset 0 -1px 1px rgb(0 0 0 / 0.25);
+}
+
+.raiz[data-estado="dormindo"] .led {
+  background: #f0b23a;
+  box-shadow: 0 0 calc(var(--u) * 0.3) rgb(240 178 58 / 0.9);
+  animation: led-sono 3.2s ease-in-out infinite;
+  animation-delay: var(--fase, 0s);
+}
+
+@keyframes led-sono {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ─── Materiais de base ─────────────────────────────────────────────────── */
+
+.metal {
+  --m-claro: var(--metal-claro);
+  --m-base: var(--metal);
+  --m-sombra: var(--metal);
+  --m-escuro: var(--metal-escuro);
+  --m-fundo: var(--metal-escuro);
+}
+
+/* Borracha morna (rolo, pegador, chassi): grafite puxado para o bege, nunca preto. */
+.borracha {
+  --m-claro: #9b917d;
+  --m-base: #746b5a;
+  --m-sombra: #655d4e;
+  --m-escuro: #4f483c;
+  --m-fundo: #3f392f;
+}
+
+.carroBase {
+  --m-frente: linear-gradient(180deg, #e9dfc0, #d6c8a0);
+  --m-topo: linear-gradient(180deg, #e7dcbc, #f2ead2);
+  --m-tras-r: 0;
+}
+
+/* ─── NIX: máquina de escrever ──────────────────────────────────────────── */
+
+.maquina {
+  --m-frente-r: 0 0 calc(var(--u) * 0.5) calc(var(--u) * 0.5);
+  --m-frente:
+    radial-gradient(120% 90% at 30% 0%, rgb(255 255 255 / 0.5), transparent 60%),
+    linear-gradient(180deg, var(--bege-claro), var(--bege) 60%, #dccfa9);
+  --m-frente-sh:
+    inset 0 calc(var(--u) * 0.1) 0 rgb(255 255 255 / 0.7), inset 0 calc(var(--u) * -0.16) 0 rgb(120 100 50 / 0.2);
+  --m-topo: linear-gradient(180deg, #f2ead2, var(--bege-claro));
+  --m-tras-r: 0;
+}
+
+/* Teclas redondas em fileiras, como numa portátil dos anos 60. */
+.teclado {
+  --m-topo:
+    radial-gradient(circle at 50% 42%, #fbf7ea 0 30%, #cbbd93 34% 40%, rgb(92 81 54 / 0.55) 43% 48%, transparent 52%)
+      calc(var(--u) * 0.35) calc(var(--u) * 0.3) / calc(var(--u) * 1.02) calc(var(--u) * 1.02),
+    linear-gradient(180deg, #8f8264, #a79874);
+  --m-frente: linear-gradient(180deg, #d9cba4, #c5b68c);
+  --m-tras-r: 0;
+}
+
+.botaoRolo {
+  --m-lado-r: 50%;
+  --m-dir: radial-gradient(circle at 42% 38%, #f7f1df 0 18%, #d3c49c 48%, #a8976b 100%);
+  --m-esq: radial-gradient(circle at 42% 38%, #f7f1df 0 18%, #d3c49c 48%, #a8976b 100%);
+  --m-topo: transparent;
+  --m-baixo: transparent;
+  --m-frente: transparent;
+  --m-tras: transparent;
+}
+
+.folha {
+  border-radius: calc(var(--u) * 0.12);
+  background: linear-gradient(180deg, #fffdf6, #f4efdf 85%, #e9e1c8);
+  box-shadow:
+    inset 0 0 0 1px rgb(120 100 50 / 0.12),
+    0 calc(var(--u) * 0.3) calc(var(--u) * 0.6) rgb(60 48 20 / 0.15);
+}
+
+.linhaTexto {
+  position: absolute;
+  border-radius: 1px;
+  background: rgb(92 81 54 / 0.45);
+}
+
+.marca {
+  position: absolute;
+  font-family: var(--font-display), system-ui, sans-serif;
+  font-weight: 800;
+  font-size: calc(var(--u) * 0.62);
+  letter-spacing: 0.14em;
+  line-height: 1;
+  color: #9a8a5f;
+  text-shadow:
+    0 1px 0 rgb(255 255 255 / 0.75),
+    0 -1px 0 rgb(80 64 30 / 0.25);
+}
+
+.fenda {
+  position: absolute;
+  border-radius: 999px;
+  background: rgb(92 81 54 / 0.4);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.6);
+}
+
+/* Datilografando (só ativo): o carro anda um tique e volta no fim da linha. */
+.carro {
+  position: absolute;
+  transform-style: preserve-3d;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .raiz[data-estado="ativo"] .carro {
+    animation: carro 4.8s steps(1) infinite;
+    animation-delay: var(--fase, 0s);
+  }
+}
+
+@keyframes carro {
+  0% {
+    translate: 0 0;
+  }
+  12% {
+    translate: calc(var(--u) * -0.18) 0;
+  }
+  24% {
+    translate: calc(var(--u) * -0.36) 0;
+  }
+  36% {
+    translate: calc(var(--u) * -0.54) 0;
+  }
+  48% {
+    translate: calc(var(--u) * -0.72) 0;
+  }
+  60%,
+  100% {
+    translate: 0 0;
+  }
+}
+
+/* ─── THAO: carrinho de mina ────────────────────────────────────────────── */
+
+.cacamba {
+  --m-frente-r: calc(var(--u) * 0.45) calc(var(--u) * 0.45) calc(var(--u) * 1.4) calc(var(--u) * 1.4);
+  --m-frente:
+    /* rebites nos cantos */
+    radial-gradient(
+      circle at calc(var(--u) * 0.85) calc(var(--u) * 1.1),
+      #fbf6e6 0 calc(var(--u) * 0.16),
+      #b8a77a calc(var(--u) * 0.24),
+      transparent calc(var(--u) * 0.3)
+    ),
+    radial-gradient(
+      circle at calc(100% - var(--u) * 0.85) calc(var(--u) * 1.1),
+      #fbf6e6 0 calc(var(--u) * 0.16),
+      #b8a77a calc(var(--u) * 0.24),
+      transparent calc(var(--u) * 0.3)
+    ),
+    radial-gradient(
+      circle at calc(var(--u) * 0.85) calc(100% - var(--u) * 1.2),
+      #fbf6e6 0 calc(var(--u) * 0.16),
+      #b8a77a calc(var(--u) * 0.24),
+      transparent calc(var(--u) * 0.3)
+    ),
+    radial-gradient(
+      circle at calc(100% - var(--u) * 0.85) calc(100% - var(--u) * 1.2),
+      #fbf6e6 0 calc(var(--u) * 0.16),
+      #b8a77a calc(var(--u) * 0.24),
+      transparent calc(var(--u) * 0.3)
+    ),
+    radial-gradient(120% 90% at 30% 0%, rgb(255 255 255 / 0.5), transparent 60%),
+    linear-gradient(180deg, var(--bege-claro), var(--bege) 55%, #ddd0aa);
+  --m-frente-sh:
+    inset 0 calc(var(--u) * 0.12) 0 rgb(255 255 255 / 0.7), inset 0 calc(var(--u) * -0.4) 0 rgb(120 100 50 / 0.22);
+  --m-tras-r: 0;
+  /* o minério dentro da caçamba */
+  --m-topo:
+    radial-gradient(30% 40% at 30% 40%, #8a7a55, transparent 70%),
+    radial-gradient(35% 45% at 72% 60%, #7c6c49, transparent 70%),
+    radial-gradient(120% 120% at 50% 50%, #6d5f40, #4d4330);
+  --m-dir:
+    linear-gradient(180deg, transparent 0 82%, rgb(90 74 36 / 0.18) 82% 88%, transparent 88%),
+    linear-gradient(90deg, var(--bege-sombra), var(--bege-escuro));
+}
+
+.aro {
+  --m-claro: #e2d6b3;
+  --m-base: #d6c8a0;
+  --m-sombra: #c4b48a;
+  --m-escuro: #ac9b6e;
+  --m-frente-r: calc(var(--u) * 0.3);
+  --m-topo: transparent;
+  --m-baixo: transparent;
+  --m-tras: linear-gradient(180deg, #cfc199, #b9a87b);
+}
+
+/* O aro é uma moldura: a face de cima vira só a borda (o minério aparece por dentro). */
+.aro > :nth-child(5) {
+  box-shadow: inset 0 0 0 calc(var(--u) * 0.55) #e9dfc0;
+  border-radius: calc(var(--u) * 0.3);
+}
+
+/* A gema: lapidação em SVG numa placa virada para quem olha, com brilho de fósforo. */
+.gema svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 0 calc(var(--u) * 0.35) rgb(70 235 126 / 0.75))
+    drop-shadow(0 calc(var(--u) * 0.15) calc(var(--u) * 0.1) rgb(15 90 40 / 0.35));
+}
+
+.raiz[data-estado="dormindo"] .gema svg {
+  filter: saturate(0.6) brightness(0.92) drop-shadow(0 calc(var(--u) * 0.15) calc(var(--u) * 0.1) rgb(15 90 40 / 0.3));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .raiz[data-estado="ativo"] .gema {
+    animation: gema-brilha 2.6s ease-in-out infinite;
+  }
+}
+
+@keyframes gema-brilha {
+  50% {
+    filter: brightness(1.2);
+    translate: 0 calc(var(--u) * -0.2);
+  }
+}
+
+.roda {
+  --m-lado-r: 50%;
+  --m-dir: radial-gradient(
+    circle at 45% 42%,
+    var(--metal-claro) 0 14%,
+    var(--metal) 16% 26%,
+    #e3d7b4 28% 58%,
+    #bcab7e 60% 72%,
+    var(--metal-escuro) 74% 100%
+  );
+  --m-esq: var(--m-dir);
+  --m-topo: transparent;
+  --m-baixo: transparent;
+  --m-frente: transparent;
+  --m-tras: transparent;
+}
+
+.dormente {
+  --m-claro: #b29f74;
+  --m-base: #9c8a60;
+  --m-sombra: #8a7952;
+  --m-escuro: #77673f;
+}
+
+/* ─── TAY: caixa de correio ─────────────────────────────────────────────── */
+
+.correio {
+  --m-topo: transparent;
+  --m-frente: transparent;
+  --m-tras: transparent;
+  --m-dir:
+    linear-gradient(
+      90deg,
+      transparent 0 8%,
+      rgb(90 74 36 / 0.14) 8% 9%,
+      transparent 9% 91%,
+      rgb(90 74 36 / 0.14) 91% 92%,
+      transparent 92%
+    ),
+    linear-gradient(180deg, var(--bege-sombra), var(--bege-escuro));
+}
+
+.correioTeto {
+  --m-claro: #f7f1df;
+  --m-escuro: #c3b386;
+}
+
+.porta {
+  border-radius: calc(var(--u) * 3.65) calc(var(--u) * 3.65) calc(var(--u) * 0.35) calc(var(--u) * 0.35);
+  background:
+    radial-gradient(120% 70% at 30% 10%, rgb(255 255 255 / 0.55), transparent 60%),
+    linear-gradient(180deg, var(--bege-claro), var(--bege) 55%, #e0d3ae);
+  box-shadow:
+    inset 0 calc(var(--u) * 0.12) 0 rgb(255 255 255 / 0.7),
+    inset 0 0 0 calc(var(--u) * 0.18) rgb(150 130 80 / 0.28),
+    inset 0 calc(var(--u) * -0.18) 0 rgb(120 100 50 / 0.2);
+}
+
+.portaTras {
+  border-radius: calc(var(--u) * 3.65) calc(var(--u) * 3.65) calc(var(--u) * 0.35) calc(var(--u) * 0.35);
+  background: var(--bege-fundo);
+}
+
+.trinco {
+  position: absolute;
+  border-radius: calc(var(--u) * 0.2);
+  background: linear-gradient(180deg, var(--metal-claro), var(--metal-escuro));
+  box-shadow: 0 calc(var(--u) * 0.08) 0 rgb(60 48 20 / 0.3);
+}
+
+.poste {
+  --m-claro: #d9cba4;
+  --m-base: #c8b88c;
+  --m-sombra: #b3a275;
+  --m-escuro: #9c8b60;
+}
+
+.base {
+  --m-claro: #d3c49c;
+  --m-base: #bcab7e;
+  --m-topo-r: calc(var(--u) * 0.4);
+}
+
+.bandeira {
+  --m-claro: #8df5ae;
+  --m-base: #46eb7e;
+  --m-sombra: #2fcf68;
+  --m-escuro: #1fa653;
+  --m-fundo: #178a43;
+  --m-dir: linear-gradient(180deg, #6ff39a, #2fcf68);
+  --m-esq: linear-gradient(180deg, #5fe58c, #22b65b);
+}
+
+/* A bandeirinha sobe com trabalho real (status.live) e deita quando o TAY dorme. */
+.raiz .mastro {
+  transform: rotateX(90deg);
+  transition: transform 700ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.raiz[data-estado="ativo"] .mastro {
+  transform: rotateX(0deg);
+}
+
+.raiz[data-estado="dormindo"] .bandeira {
+  --m-dir: linear-gradient(180deg, #9fdcb4, #5fb37f);
+}
+
+/* ─── ZED: caixa de ferramentas ─────────────────────────────────────────── */
+
+.ferramentas {
+  --m-frente-r: 0 0 calc(var(--u) * 0.6) calc(var(--u) * 0.6);
+  --m-frente:
+    radial-gradient(120% 90% at 30% 0%, rgb(255 255 255 / 0.5), transparent 60%),
+    linear-gradient(180deg, var(--bege-claro), var(--bege) 55%, #ddd0aa);
+  --m-frente-sh:
+    inset 0 calc(var(--u) * 0.1) 0 rgb(255 255 255 / 0.65), inset 0 calc(var(--u) * -0.2) 0 rgb(120 100 50 / 0.2);
+  --m-tras-r: 0;
+  --m-dir:
+    linear-gradient(180deg, transparent 0 40%, rgb(90 74 36 / 0.16) 40% 44%, transparent 44%),
+    linear-gradient(90deg, var(--bege-sombra), var(--bege-escuro));
+}
+
+.tampa {
+  --m-frente-r: calc(var(--u) * 0.6) calc(var(--u) * 0.6) calc(var(--u) * 0.15) calc(var(--u) * 0.15);
+  --m-frente: linear-gradient(180deg, #faf5e6, #e6dbbb);
+  --m-frente-sh:
+    inset 0 calc(var(--u) * 0.1) 0 rgb(255 255 255 / 0.7), 0 calc(var(--u) * 0.12) 0 rgb(120 100 50 / 0.25);
+  --m-topo-r: calc(var(--u) * 0.5);
+  --m-topo: linear-gradient(180deg, #efe6cb, var(--bege-claro));
+  --m-tras-r: 0;
+}
+
+.trava {
+  position: absolute;
+  border-radius: calc(var(--u) * 0.18);
+  background: linear-gradient(180deg, var(--metal-claro), var(--metal) 60%, var(--metal-escuro));
+  box-shadow:
+    0 calc(var(--u) * 0.1) calc(var(--u) * 0.1) rgb(60 48 20 / 0.3),
+    inset 0 0 0 1px rgb(80 86 82 / 0.35);
+}
+
+.chave {
+  filter: drop-shadow(calc(var(--u) * -0.12) calc(var(--u) * 0.12) 0 rgb(60 48 20 / 0.25));
+}
+
+.chave svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ─── MIRA: lupa ────────────────────────────────────────────────────────── */
+
+.aroLupa {
+  --m-claro: #f7f1df;
+  --m-base: #e6dbbb;
+  --m-escuro: #b9a87b;
+  --m-fundo: #a8976b;
+}
+
+.anel {
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    transparent 0 77%,
+    #cbbd93 77.5% 80%,
+    var(--bege-claro) 83%,
+    var(--bege) 92%,
+    #d6c8a0 100%
+  );
+  box-shadow: inset 0 0 0 1px rgb(120 100 50 / 0.25);
+}
+
+.lente {
+  --tela-r: 50%;
+}
+
+.colar {
+  --m-claro: #e2d6b3;
+  --m-base: #d3c49c;
+  --m-sombra: #bcab7e;
+  --m-escuro: #a8976b;
+  --m-frente-r: calc(var(--u) * 0.2);
+}
+
+.cabo {
+  --m-frente:
+    linear-gradient(180deg, transparent 0 78%, rgb(90 74 36 / 0.2) 78% 82%, transparent 82%),
+    linear-gradient(90deg, var(--bege-claro), var(--bege));
+  --m-dir:
+    linear-gradient(180deg, transparent 0 78%, rgb(90 74 36 / 0.2) 78% 82%, transparent 82%),
+    linear-gradient(90deg, var(--bege-sombra), var(--bege-escuro));
+  --m-frente-r: calc(var(--u) * 0.35);
+  --m-lado-r: calc(var(--u) * 0.35);
+}
+
+/* ─── Movimento reduzido ────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .raiz .mastro {
+    transition: none;
+  }
+  .raiz[data-estado="dormindo"] .led {
+    animation: none;
+  }
+}

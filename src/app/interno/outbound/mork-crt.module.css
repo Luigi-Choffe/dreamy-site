@@ -8,19 +8,7 @@
 
 .raiz {
   --u: 18px;
-  /* gabinete bege, de computador de 1987 */
-  --bege: #ece2c4;
-  --bege-claro: #f7f1df;
-  --bege-sombra: #d3c49c;
-  --bege-escuro: #bcab7e;
-  --bege-fundo: #a8976b;
-  --tinta: #5c5136;
-  /* fósforo P1 */
-  --fosforo: #86ffa8;
-  --fosforo-glow: rgb(110 255 150 / 0.55);
-  --vidro-centro: #11331d;
-  --vidro-borda: #03100a;
-  /* pose de repouso e inclinação vinda do mouse (o JS mexe só em --mx/--my) */
+  /* pose de repouso; o JS mexe só em --mx/--my (inclinação vinda do mouse) */
   --rx: -11deg;
   --ry: -22deg;
   --mx: 0deg;
@@ -38,223 +26,70 @@
 
 .raiz[data-tamanho="sm"] {
   --u: 3.5px;
+  --palco: 15;
+  /* no avatar, um brilho só: o duplo vira borrão em 48 px */
+  --rosto-filtro: drop-shadow(0 0 0.6px var(--fosforo-glow));
   display: inline-flex;
   gap: 0;
 }
 
-/* ─── Palco 3D ──────────────────────────────────────────────────────────── */
-
-.palco {
-  position: relative;
-  flex: none;
-  width: calc(var(--u) * 17);
-  height: calc(var(--u) * 17);
-  perspective: calc(var(--u) * 70);
-  perspective-origin: 50% 30%;
+.raiz[data-seguindo="1"] {
+  --giro-dur: 260ms;
+  --giro-curva: cubic-bezier(0.25, 0.8, 0.35, 1);
 }
 
-.objeto {
-  position: absolute;
-  left: 50%;
-  top: 42%;
-  width: 0;
-  height: 0;
-  transform-style: preserve-3d;
-  transform: rotateX(calc(var(--rx) + var(--mx))) rotateY(calc(var(--ry) + var(--my)));
-  transition: transform 900ms cubic-bezier(0.22, 1.2, 0.36, 1);
-}
+/* Palco, caixas, tela e rosto vêm de corpo-3d.module.css; aqui só a matéria do MORK. */
 
-.raiz[data-seguindo="1"] .objeto {
-  transition-duration: 260ms;
-  transition-timing-function: cubic-bezier(0.25, 0.8, 0.35, 1);
-}
+/* ─── Materiais (variáveis --m-* lidas pelas faces da caixa) ────────────── */
 
-/* O monitor respira: um quiquezinho a cada poucos segundos, bem de leve. */
-.corpo {
-  position: absolute;
-  transform-style: preserve-3d;
-  animation: respira 5.2s ease-in-out infinite;
-}
-
-@keyframes respira {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(calc(var(--u) * -0.18));
-  }
-}
-
-.sombra {
-  position: absolute;
-  left: 50%;
-  top: 84%;
-  width: calc(var(--u) * 13);
-  height: calc(var(--u) * 2.4);
-  translate: -50% 0;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(60 48 20 / 0.28), rgb(60 48 20 / 0) 100%);
-  filter: blur(calc(var(--u) * 0.2));
-}
-
-/* ─── Caixa genérica: 6 faces ───────────────────────────────────────────── */
-
-.caixa {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: calc(var(--w) * var(--u));
-  height: calc(var(--h) * var(--u));
-  transform-style: preserve-3d;
-  transform: translate3d(
-    calc(var(--w) * var(--u) / -2 + var(--x, 0) * var(--u)),
-    calc(var(--h) * var(--u) / -2 + var(--y, 0) * var(--u)),
-    calc(var(--z, 0) * var(--u))
-  );
-}
-
-.face {
-  position: absolute;
-  backface-visibility: hidden;
-}
-
-.frente,
-.tras {
-  inset: 0;
-}
-
-.frente {
-  transform: translateZ(calc(var(--d) * var(--u) / 2));
-}
-
-.tras {
-  transform: rotateY(180deg) translateZ(calc(var(--d) * var(--u) / 2));
-}
-
-.dir,
-.esq {
-  top: 0;
-  height: 100%;
-  width: calc(var(--d) * var(--u));
-  left: calc((var(--w) - var(--d)) * var(--u) / 2);
-}
-
-.dir {
-  transform: rotateY(90deg) translateZ(calc(var(--w) * var(--u) / 2));
-}
-
-.esq {
-  transform: rotateY(-90deg) translateZ(calc(var(--w) * var(--u) / 2));
-}
-
-.topo,
-.baixo {
-  left: 0;
-  width: 100%;
-  height: calc(var(--d) * var(--u));
-  top: calc((var(--h) - var(--d)) * var(--u) / 2);
-}
-
-.topo {
-  transform: rotateX(90deg) translateZ(calc(var(--h) * var(--u) / 2));
-}
-
-.baixo {
-  transform: rotateX(-90deg) translateZ(calc(var(--h) * var(--u) / 2));
-}
-
-/* ─── Materiais ─────────────────────────────────────────────────────────── */
-
-.gabinete .frente {
-  border-radius: calc(var(--u) * 0.55);
-  background:
+.gabinete {
+  --m-frente-r: calc(var(--u) * 0.55);
+  --m-frente:
     radial-gradient(120% 90% at 30% 0%, rgb(255 255 255 / 0.55), transparent 60%),
     linear-gradient(180deg, var(--bege-claro), var(--bege) 55%, #e3d7b4);
-  box-shadow:
-    inset 0 calc(var(--u) * 0.12) 0 rgb(255 255 255 / 0.7),
-    inset 0 calc(var(--u) * -0.18) 0 rgb(120 100 50 / 0.18);
-}
-
-.gabinete .topo {
-  border-radius: calc(var(--u) * 0.35);
-  background: linear-gradient(180deg, #f2ead2, var(--bege-claro));
-}
-
-.gabinete .dir {
-  background: linear-gradient(90deg, var(--bege-sombra), var(--bege-escuro));
-}
-
-.gabinete .esq {
-  background: linear-gradient(90deg, var(--bege-escuro), var(--bege-sombra));
-}
-
-.gabinete .tras,
-.gabinete .baixo {
-  background: var(--bege-fundo);
+  --m-frente-sh:
+    inset 0 calc(var(--u) * 0.12) 0 rgb(255 255 255 / 0.7), inset 0 calc(var(--u) * -0.18) 0 rgb(120 100 50 / 0.18);
+  --m-topo-r: calc(var(--u) * 0.35);
+  --m-topo: linear-gradient(180deg, #f2ead2, var(--bege-claro));
+  --m-tras-r: 0;
 }
 
 /* Traseira do tubo: a corcunda com fendas de ventilação. */
-.tubo .topo {
-  background:
+.tubo {
+  --m-topo:
     repeating-linear-gradient(
-      90deg,
-      transparent 0 calc(var(--u) * 0.55),
-      rgb(90 74 36 / 0.35) calc(var(--u) * 0.55) calc(var(--u) * 0.85)
-    ),
+        90deg,
+        transparent 0 calc(var(--u) * 0.55),
+        rgb(90 74 36 / 0.35) calc(var(--u) * 0.55) calc(var(--u) * 0.85)
+      )
+      center / 70% 60% no-repeat,
     linear-gradient(180deg, #e7dcbc, #d9cba4);
-  background-size:
-    70% 60%,
-    100% 100%;
-  background-position: center;
-  background-repeat: no-repeat;
+  --m-dir: linear-gradient(90deg, #c8b88c, #b3a275);
+  --m-esq: linear-gradient(90deg, #b3a275, #c8b88c);
+  --m-tras: #a5946a;
+  --m-baixo: #9c8b60;
+  --m-frente: #9c8b60;
 }
 
-.tubo .dir {
-  background: linear-gradient(90deg, #c8b88c, #b3a275);
+.pescoco {
+  --m-topo: transparent;
+  --m-baixo: transparent;
+  --m-frente: linear-gradient(180deg, #cdbd93, #b9a87b);
+  --m-tras: linear-gradient(180deg, #cdbd93, #b9a87b);
+  --m-dir: #ad9c6f;
+  --m-esq: #ad9c6f;
 }
 
-.tubo .esq {
-  background: linear-gradient(90deg, #b3a275, #c8b88c);
-}
-
-.tubo .tras {
-  background: #a5946a;
-}
-
-.tubo .baixo,
-.tubo .frente {
-  background: #9c8b60;
-}
-
-.pescoco .frente,
-.pescoco .tras {
-  background: linear-gradient(180deg, #cdbd93, #b9a87b);
-}
-
-.pescoco .dir,
-.pescoco .esq {
-  background: #ad9c6f;
-}
-
-.pe .frente {
-  border-radius: 0 0 calc(var(--u) * 0.3) calc(var(--u) * 0.3);
-  background: linear-gradient(180deg, #e6dbbb, #cbbb90);
-}
-
-.pe .topo {
-  border-radius: calc(var(--u) * 0.6);
-  background: radial-gradient(60% 70% at 50% 40%, #d8caa3, #efe6cc);
-}
-
-.pe .dir,
-.pe .esq {
-  background: #b7a67a;
-}
-
-.pe .tras,
-.pe .baixo {
-  background: #a3925f;
+.pe {
+  --m-frente-r: 0 0 calc(var(--u) * 0.3) calc(var(--u) * 0.3);
+  --m-frente: linear-gradient(180deg, #e6dbbb, #cbbb90);
+  --m-topo-r: calc(var(--u) * 0.6);
+  --m-topo: radial-gradient(60% 70% at 50% 40%, #d8caa3, #efe6cc);
+  --m-dir: #b7a67a;
+  --m-esq: #b7a67a;
+  --m-tras: #a3925f;
+  --m-tras-r: 0;
+  --m-baixo: #a3925f;
 }
 
 /* ─── Frente do monitor: moldura, tela e painel ─────────────────────────── */
@@ -271,134 +106,6 @@
     inset 0 calc(var(--u) * 0.2) calc(var(--u) * 0.3) rgb(80 64 30 / 0.45),
     0 calc(var(--u) * 0.08) 0 rgb(255 255 255 / 0.6);
   padding: calc(var(--u) * 0.42);
-}
-
-.tela {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  /* curvatura do tubo: cantos bem arredondados e vinheta forte nas bordas */
-  border-radius: 22% / 26%;
-  background: radial-gradient(110% 100% at 50% 45%, var(--vidro-centro) 0%, #082214 55%, var(--vidro-borda) 100%);
-  box-shadow:
-    inset 0 0 calc(var(--u) * 0.9) rgb(0 0 0 / 0.85),
-    inset 0 0 calc(var(--u) * 0.25) rgb(0 0 0 / 0.9);
-}
-
-/* linhas de varredura */
-.tela::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  background: repeating-linear-gradient(
-    180deg,
-    rgb(0 0 0 / 0) 0 calc(var(--u) * 0.11),
-    rgb(0 0 0 / 0.32) calc(var(--u) * 0.11) calc(var(--u) * 0.2)
-  );
-  animation: varre 7s linear infinite;
-}
-
-/* reflexo do vidro */
-.tela::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  pointer-events: none;
-  border-radius: inherit;
-  background:
-    radial-gradient(60% 40% at 28% 14%, rgb(255 255 255 / 0.16), transparent 70%),
-    linear-gradient(115deg, rgb(255 255 255 / 0.07) 0 30%, transparent 31%);
-}
-
-@keyframes varre {
-  to {
-    background-position: 0 calc(var(--u) * 2);
-  }
-}
-
-.rosto {
-  position: absolute;
-  inset: 6% 8% 8%;
-  z-index: 1;
-  width: 84%;
-  height: 86%;
-  shape-rendering: crispEdges;
-  fill: var(--fosforo);
-  filter: drop-shadow(0 0 calc(var(--u) * 0.18) var(--fosforo-glow))
-    drop-shadow(0 0 calc(var(--u) * 0.55) rgb(90 255 140 / 0.28));
-  animation: tremula 3.3s steps(1) infinite;
-}
-
-.raiz[data-tamanho="sm"] .rosto {
-  filter: drop-shadow(0 0 0.6px var(--fosforo-glow));
-}
-
-@keyframes tremula {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  47% {
-    opacity: 0.93;
-  }
-  48% {
-    opacity: 1;
-  }
-}
-
-.fraco {
-  opacity: 0.4;
-}
-
-.ponto {
-  animation: ponto 1.2s steps(1) infinite;
-}
-
-.ponto:nth-of-type(2) {
-  animation-delay: 0.2s;
-}
-
-.ponto:nth-of-type(3) {
-  animation-delay: 0.4s;
-}
-
-@keyframes ponto {
-  0%,
-  100% {
-    opacity: 0.15;
-  }
-  30%,
-  70% {
-    opacity: 1;
-  }
-}
-
-.zzz {
-  animation: zzz 3.4s ease-in-out infinite;
-  transform-box: fill-box;
-}
-
-.zzz2 {
-  animation-delay: 1.7s;
-}
-
-@keyframes zzz {
-  0% {
-    opacity: 0;
-    transform: translate(0, 1.5px);
-  }
-  25%,
-  65% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translate(0.6px, -1.5px);
-  }
 }
 
 .painel {
@@ -489,11 +196,6 @@
 
 .raiz[data-tamanho="sm"] .painel {
   justify-content: flex-end;
-}
-
-.raiz[data-tamanho="sm"] .palco {
-  width: calc(var(--u) * 15);
-  height: calc(var(--u) * 15);
 }
 
 .raiz[data-tamanho="sm"] .tela::before {
@@ -633,26 +335,11 @@
   }
 }
 
-/* ─── Movimento reduzido: nada mexe, o texto aparece pronto ─────────────── */
+/* ─── Movimento reduzido: o LED para; o resto está em corpo-3d.module.css ─ */
 
 @media (prefers-reduced-motion: reduce) {
-  .objeto,
-  .raiz[data-seguindo="1"] .objeto {
-    transition: none;
-  }
-  .corpo,
-  .rosto,
-  .tela::before,
-  .ponto,
-  .zzz,
   .led,
   .raiz[data-estado] .led {
     animation: none !important;
-  }
-  .ponto {
-    opacity: 1;
-  }
-  .zzz {
-    opacity: 1;
   }
 }

@@ -1,7 +1,7 @@
 import { seatFalas, seatStatus, TEAM, teamGraph, type SeatStatus, type TeamSeat } from "@/lib/outbound/team";
+import { AgenteCorpo } from "./agentes-corpo";
 import { AquarioRede } from "./aquario-rede";
 import { MorkCrt } from "./mork-crt";
-import { ICONE_DO_AGENTE } from "./team-icones";
 import type { DashboardData } from "./data";
 import { plural } from "./ui";
 
@@ -43,8 +43,8 @@ const GLASS_CSS = `
     70% { box-shadow: 0 0 0 6px rgb(70 235 126 / 0); }
   }
   .aqua-viva { animation: aqua-pulsa 2.6s ease-in-out infinite; }
-  /* Corpo vivo (v4): deriva orgânica do nó, respiração do avatar e piscada do
-     dot — fase própria por cadeira via animation-delay inline. */
+  /* Corpo vivo (v4): deriva orgânica do nó e piscada do dot, fase própria por
+     cadeira via animation-delay inline (a respiração mora no corpo 3D). */
   @keyframes aqua-deriva {
     0%, 100% { transform: translate(0, 0); }
     25% { transform: translate(2.5px, -3.5px); }
@@ -52,21 +52,12 @@ const GLASS_CSS = `
     75% { transform: translate(3px, 2.5px); }
   }
   .aqua-corpo { animation: aqua-deriva 12s ease-in-out infinite; }
-  @keyframes aqua-respira {
-    0%, 100% { transform: scale(1); }
-    50% { transform: scale(1.035); }
-  }
-  .aqua-respira { animation: aqua-respira 4.8s ease-in-out infinite; }
   @keyframes aqua-pisca {
     0%, 91%, 96%, 100% { opacity: 1; }
     93.5% { opacity: 0.15; }
   }
   .aqua-dot { animation: aqua-pisca 7.3s linear infinite; }
   .aqua-viva.aqua-dot { animation: aqua-pulsa 2.6s ease-in-out infinite, aqua-pisca 7.3s linear infinite; }
-  @keyframes aqua-orbita {
-    to { transform: rotate(360deg); }
-  }
-  .aqua-orbita { animation: aqua-orbita 26s linear infinite; }
 }
 [data-ficha] {
   opacity: 0;
@@ -117,6 +108,11 @@ function CadeiraIcon() {
   );
 }
 
+/** Lado do avatar de cada nó (px): o MORK maior, os agentes logo abaixo, a vaga no círculo. */
+const LADO_MORK = 60;
+const LADO_AGENTE = 58;
+const LADO_VAGA = 40;
+
 function NoDaRede({
   seat,
   status,
@@ -132,56 +128,40 @@ function NoDaRede({
   fase: number;
 }) {
   const isMork = seat.slug === "mork";
-  const Icone = ICONE_DO_AGENTE[seat.slug];
+  const lado = isMork ? LADO_MORK : seat.hired ? LADO_AGENTE : LADO_VAGA;
   return (
     <li
       tabIndex={0}
       data-seat={seat.slug}
+      // Hover/foco acorda o agente (agentes-corpo.module.css): ele "atende" quem abre a ficha.
+      data-acorda=""
       aria-describedby={`ficha-${seat.slug}`}
       aria-label={`${seat.hired ? seat.nome : "vaga aberta"}: ${seat.cargo}`}
-      style={{ left: `${x}%`, top: `${y}%` }}
-      className="group absolute -translate-x-1/2 -translate-y-1/2 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[#46eb7e]/70"
+      // O CENTRO do avatar fica no ponto do grafo (o canvas desenha halos e sinapses ali);
+      // o nome pendura embaixo.
+      style={{ left: `${x}%`, top: `calc(${y}% - ${lado / 2}px)` }}
+      className="group absolute -translate-x-1/2 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[#46eb7e]/70"
     >
       <span
         className="aqua-corpo relative flex flex-col items-center"
         style={{ animationDuration: `${10.5 + fase * 1.1}s`, animationDelay: `${fase * -2.3}s` }}
       >
         {isMork ? (
-          // O MORK em pessoa (mork-crt.tsx): o monitor de tubo no lugar do círculo, com o ponto de vida.
+          // O MORK em pessoa (mork-crt.tsx): o monitor de tubo, com o ponto de vida.
           <span aria-hidden className="relative inline-flex shrink-0">
-            <MorkCrt tamanho="sm" px={60} estado={status.live ? "ok" : "dormindo"} />
+            <MorkCrt tamanho="sm" px={LADO_MORK} estado={status.live ? "ok" : "dormindo"} />
             <span
               className={`aqua-dot absolute top-1 right-1 size-2 rounded-full border border-background ${
                 status.live ? "aqua-viva bg-[#46eb7e]" : "bg-border-strong"
               }`}
             />
           </span>
-        ) : seat.hired ? (
-          <span
-            aria-hidden
-            className={`aqua-respira relative inline-flex shrink-0 items-center justify-center rounded-full text-[#052012] ${
-              isMork ? "size-12" : "size-10"
-            }`}
-            style={{
-              background: "linear-gradient(135deg, #46eb7e 0%, #bff5d1 100%)",
-              // Neon leve da identidade: o brilho verde vive no próprio avatar.
-              boxShadow: isMork
-                ? "0 0 0 2px rgb(255 255 255 / 0.9), inset 0 1px 0 rgb(255 255 255 / 0.55), 0 0 16px rgb(70 235 126 / 0.4), 0 14px 30px -10px rgb(15 124 71 / 0.5)"
-                : "0 0 0 1px rgb(255 255 255 / 0.85), inset 0 1px 0 rgb(255 255 255 / 0.5), 0 0 12px rgb(70 235 126 / 0.3), 0 10px 22px -8px rgb(15 124 71 / 0.4)",
-              animationDelay: `${fase * -1.3}s`,
-            }}
-          >
-            {isMork ? (
-              // O anel do maestro: órbita tracejada girando devagar em volta do MORK.
-              <span
-                aria-hidden
-                className="aqua-orbita absolute -inset-2 rounded-full border border-dashed border-[#46eb7e]/45"
-              />
-            ) : null}
-            <Icone className={isMork ? "size-5" : "size-4"} strokeWidth={2.2} aria-hidden focusable="false" />
+        ) : seat.hired && seat.slug !== "mork" ? (
+          // Cada agente no próprio corpo retrô (agentes-corpo.tsx), da família do MORK.
+          <span aria-hidden className="relative inline-flex shrink-0">
+            <AgenteCorpo slug={seat.slug} ativo={status.live} px={LADO_AGENTE} fase={fase} />
             <span
-              aria-hidden
-              className={`aqua-dot absolute -top-0.5 -right-0.5 size-2 rounded-full border border-background ${
+              className={`aqua-dot absolute top-1 right-1 size-2 rounded-full border border-background ${
                 status.live ? "aqua-viva bg-[#46eb7e]" : "bg-border-strong"
               }`}
               style={{ animationDelay: `${fase * -1.9}s` }}
@@ -195,7 +175,7 @@ function NoDaRede({
             <CadeiraIcon />
           </span>
         )}
-        <span className="pointer-events-none mt-1 text-center">
+        <span className="pointer-events-none mt-0.5 text-center">
           <span className="block font-display text-[0.64rem] leading-tight font-bold tracking-wide text-foreground">
             {seat.hired ? seat.nome : "VAGA"}
           </span>
