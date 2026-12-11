@@ -1,6 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import {
   CONQUISTAS,
@@ -18,6 +27,7 @@ import {
   type Placar,
 } from "@/lib/outbound/calibragem-jogo";
 import type { VencedoraDoPar } from "@/lib/outbound/calibragem-pares";
+import { preencher, type TemaDaTemporada1 } from "@/lib/outbound/temporada";
 import { cn } from "@/lib/utils/cn";
 import { MorkCrt } from "../mork-crt";
 import s from "./jogo.module.css";
@@ -36,6 +46,12 @@ const FOCO = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visib
 type Som = "toque" | "carimbo" | "fim";
 const CHAVE_SOM = "calibrar:som";
 const ouvintesDoSom = new Set<() => void>();
+
+/**
+ * Nomes alternativos dos carimbos, do tema LOCAL de quem avalia (docs/TEMPORADAS.md,
+ * `temporada1.carimbos`). Sem tema, os nomes de sempre.
+ */
+export const CarimbosDoTema = createContext<Readonly<Record<string, string>> | undefined>(undefined);
 
 function lerSom(): boolean {
   try {
@@ -242,7 +258,7 @@ function Coracao({ cheio }: { cheio: boolean }) {
   );
 }
 
-/** Lacinho de pixel no gabinete do MORK (só para a Alicia). Desenho próprio. */
+/** Laço de pixel no gabinete do MORK (quando o tema local pede, `temporada1.laco`). Desenho próprio. */
 function Laco({ grande = false }: { grande?: boolean }) {
   const vermelho: Px[] = [
     [0, 0],
@@ -422,6 +438,7 @@ export function MesaDoJogo({
 }
 
 function ListaDeCarimbos({ placar, avaliador }: { placar: Placar; avaliador: string }) {
+  const carimbos = useContext(CarimbosDoTema);
   const ganhos = new Set(placar.conquistas);
   return (
     <details className="group relative">
@@ -447,7 +464,7 @@ function ListaDeCarimbos({ placar, avaliador }: { placar: Placar; avaliador: str
           {CONQUISTAS.map((c) => (
             <li key={c.id} className="flex items-center gap-2.5">
               <span className={s.carimboSelo} data-ganho={ganhos.has(c.id) ? "1" : "0"}>
-                {nomeDaConquista(c, avaliador)}
+                {nomeDaConquista(c, avaliador, carimbos)}
               </span>
               <span className="text-xs text-foreground-muted">
                 {ganhos.has(c.id) ? <span className="sr-only">Ganho. </span> : null}
@@ -494,6 +511,7 @@ function CarimboQueBate({
   avaliador: string;
   aoSumir: (k: number) => void;
 }) {
+  const carimbos = useContext(CarimbosDoTema);
   useEffect(() => {
     const t = window.setTimeout(() => aoSumir(k), 4200);
     return () => window.clearTimeout(t);
@@ -502,7 +520,7 @@ function CarimboQueBate({
   return (
     <div className={s.carimbo}>
       <p className="text-[0.6875rem] font-semibold tracking-wide uppercase opacity-80">Carimbo novo</p>
-      <p className={s.carimboTitulo}>{nomeDaConquista(c, avaliador)}</p>
+      <p className={s.carimboTitulo}>{nomeDaConquista(c, avaliador, carimbos)}</p>
       <p className="mt-0.5 text-xs text-foreground">{c.porque}</p>
       <button
         type="button"
@@ -515,14 +533,24 @@ function CarimboQueBate({
   );
 }
 
-// ─── O recado do Luigi (só para a Alicia) ───────────────────────────────────
+// ─── O recado do fim do lote (só com tema local) ─────────────────────────────
 
 /**
  * Uma pausa: o MORK de olhos de coração digita o recado em fósforo verde.
  * Fica até ela tocar em Continuar (ou Esc). Movimento reduzido: o texto vem
  * pronto e os corações não sobem.
  */
-export function RecadoDoMork({ frases, aoFechar }: { frases: readonly string[]; aoFechar: () => void }) {
+export function RecadoDoMork({
+  frases,
+  aoFechar,
+  laco = false,
+  coracao = false,
+}: {
+  frases: readonly string[];
+  aoFechar: () => void;
+  laco?: boolean;
+  coracao?: boolean;
+}) {
   const botao = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     botao.current?.focus({ preventScroll: true });
@@ -574,12 +602,14 @@ export function RecadoDoMork({ frases, aoFechar }: { frases: readonly string[]; 
         </p>
         <div className={cn(s.mork, s.morkRecado, "mt-6")}>
           <MorkCrt tamanho="lg" estado="apaixonado" frases={frases} pausaEntreFrases={1100} />
-          <Laco grande />
+          {laco ? <Laco grande /> : null}
         </div>
         <div className="mt-6 flex flex-col items-center gap-5">
-          <span className={s.coracaoFinal} role="img" aria-label="coração roxo">
-            <Coracao cheio />
-          </span>
+          {coracao ? (
+            <span className={s.coracaoFinal} role="img" aria-label="coração">
+              <Coracao cheio />
+            </span>
+          ) : null}
           <button ref={botao} type="button" onClick={aoFechar} className={cn(s.recadoBotao, FOCO)}>
             Continuar
           </button>
@@ -638,7 +668,7 @@ export function Colofao({
   salvas,
   avaliador,
   rotulo,
-  piscadelas,
+  temporada1,
   outro,
   hrefDoOutro,
   aoRever,
@@ -650,7 +680,8 @@ export function Colofao({
   salvas: EscolhasDoJogo;
   avaliador: string;
   rotulo: string;
-  piscadelas: boolean;
+  /** Tema LOCAL de quem avalia (colofão e bilhete); ausente = o colofão de sempre. */
+  temporada1?: TemaDaTemporada1;
   outro?: OutroAvaliador;
   hrefDoOutro?: string;
   aoRever: (chave: string) => void;
@@ -665,6 +696,9 @@ export function Colofao({
   const trabalhoso = placar.maisTrabalhoso ? pares[placar.maisTrabalhoso.indice] : undefined;
   const comp = outro ? concordancia(pares, salvas, outro.escolhas) : null;
   const ganhos = CONQUISTAS.filter((c) => placar.conquistas.includes(c.id));
+  const carimbos = useContext(CarimbosDoTema);
+  const colofao = temporada1?.colofao;
+  const bilhete = temporada1?.bilhete;
 
   return (
     <section aria-labelledby="colofao-titulo" className={cn(s.raiz, s.colofao, "mt-6")}>
@@ -680,9 +714,9 @@ export function Colofao({
         </button>
       ) : null}
       <div className="mx-auto max-w-[46rem] text-center">
-        <p className={cn(s.versalete, "text-small")}>{piscadelas ? "Resumo da colheita" : "Colofão"}</p>
+        <p className={cn(s.versalete, "text-small")}>{colofao?.eyebrow ?? "Colofão"}</p>
         <h2 id="colofao-titulo" className={cn(s.titulo, "mt-2 text-foreground")}>
-          {piscadelas ? `Malfeito feito, ${rotulo}.` : `Lote impresso, ${rotulo}.`}
+          {colofao ? preencher(colofao.titulo, { nome: rotulo }) : `Lote impresso, ${rotulo}.`}
         </h2>
         <p
           className={cn(
@@ -735,7 +769,7 @@ export function Colofao({
           <ul className="mt-3 flex flex-wrap justify-center gap-3">
             {ganhos.map((c) => (
               <li key={c.id} className={s.carimboSelo} data-ganho="1">
-                {nomeDaConquista(c, avaliador)}
+                {nomeDaConquista(c, avaliador, carimbos)}
               </li>
             ))}
           </ul>
@@ -861,15 +895,13 @@ export function Colofao({
         </div>
       ) : null}
 
-      {piscadelas ? (
+      {bilhete ? (
         <div className="mx-auto mt-10 max-w-[34rem]">
           <div className={s.bilhete}>
-            <p>
-              {rotulo}, obrigado por ajudar sem cobrar nada. Cada frase que você riscou vira uma regra que o redator não
-              esquece, e cada comentário é uma aula que a gente não teria sem você. Foi divertido ver você trabalhar.
-            </p>
+            <p>{preencher(bilhete.texto, { nome: rotulo })}</p>
             <p className="mt-3 text-right italic">
-              Luigi e o time do MORK <span className={cn(s.roxo, "ml-1 not-italic")}>eu te roxo</span>
+              {bilhete.assinatura}
+              {bilhete.destaque ? <span className={cn(s.roxo, "ml-1 not-italic")}>{bilhete.destaque}</span> : null}
             </p>
           </div>
         </div>

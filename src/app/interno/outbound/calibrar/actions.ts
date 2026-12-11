@@ -15,6 +15,7 @@ import {
 } from "@/lib/outbound/calibragem-escolhas";
 import { aplicarEscolhasDePar, validarOperacoesDePar, type OperacaoDePar } from "@/lib/outbound/calibragem-pares";
 import { openStore, runExclusive } from "@/lib/outbound/store";
+import { lerEstado, salvarNaColecao, temporadaAtiva, type EstadoDaTemporada } from "@/lib/outbound/temporada";
 import { demoDir } from "../data";
 
 /**
@@ -272,5 +273,51 @@ export async function gravarEscolhaRapidaAction(formData: FormData): Promise<Res
     if (isNextControlFlow(err)) throw err;
     logger.warn("outbound.calibrar.escolha_falhou", { error: err instanceof Error ? err.message : String(err) });
     return { ok: false, error: err instanceof Error ? err.message : "Não deu para gravar a escolha. Tente de novo." };
+  }
+}
+
+/**
+ * Grava o progresso da temporada (figurinhas, casa, porções, marcos; docs/TEMPORADAS.md).
+ * Nunca para o Luigi (ele não tem temporada): recebe erro e nada muda. Toca SÓ a
+ * coleção `temporadas`: nada de carta, veredito, assunto, ideia ou edição.
+ * Mesmo contrato das outras: sessão antes do lock, mutação curta, sem revalidar.
+ */
+export async function gravarTemporadaAction(formData: FormData): Promise<ResultadoDaEscolha> {
+  await requireSession();
+  let avaliador: string;
+  let estado: EstadoDaTemporada;
+  try {
+    const bruto = formData.get("avaliador");
+    avaliador = validarAvaliador(typeof bruto === "string" ? bruto : undefined);
+    if (!temporadaAtiva(avaliador, false)) {
+      return { ok: false, error: "Este avaliador não tem temporada: nada foi gravado." };
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(requiredString(formData, "estado"));
+    } catch (err) {
+      if (err instanceof SyntaxError) throw new Error("O progresso chegou fora do formato. Recarregue a página.");
+      throw err;
+    }
+    estado = lerEstado(json);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "O progresso chegou fora do formato." };
+  }
+  try {
+    const isDemo = formData.get("demo") === "1";
+    const dir = isDemo ? demoDir() : undefined;
+    await runExclusive(
+      "temporada",
+      async () => {
+        const store = dir ? openStore(dir) : openStore();
+        await store.saveTemporadas(salvarNaColecao(await store.temporadas(), avaliador, estado, new Date()));
+      },
+      dir,
+    );
+    return { ok: true };
+  } catch (err) {
+    if (isNextControlFlow(err)) throw err;
+    logger.warn("outbound.calibrar.temporada_falhou", { error: err instanceof Error ? err.message : String(err) });
+    return { ok: false, error: "Não deu para guardar o progresso agora. A temporada segue e tenta de novo." };
   }
 }

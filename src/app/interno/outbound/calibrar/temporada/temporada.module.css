@@ -1,0 +1,615 @@
+/*
+ * Efeitos genéricos das temporadas (docs/TEMPORADAS.md): movimentos curtos, de 0,6 a 1,5 s,
+ * sempre junto do botão que ela tocou. Com movimento reduzido nada se mexe:
+ * a reação aparece parada por um instante e o anúncio vai para o leitor de tela.
+ */
+
+.camada {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.reacao {
+  position: fixed;
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -100%);
+}
+
+.balao {
+  position: fixed;
+  max-width: min(19rem, calc(100vw - 1.5rem));
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.45rem 0.8rem 0.45rem 0.45rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.97);
+  box-shadow:
+    0 0 0 1px rgb(11 11 12 / 0.06),
+    0 14px 32px -14px rgb(11 11 12 / 0.35);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #0b0b0c;
+  transform: translate(-50%, 0);
+}
+
+.figurinhaNova {
+  position: fixed;
+  transform: translate(-50%, 0);
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .balao {
+    animation: balao 2.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+  .figurinhaNova {
+    animation: figurinha 1.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+
+  /* voo: o objeto sobe em arco até a arte, que chega e pisca. */
+  .voa {
+    animation: voa 0.8s cubic-bezier(0.45, 0, 0.2, 1) both;
+  }
+  .chega {
+    animation: chega var(--dur, 1.5s) cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+  .pisca {
+    animation: pisca 1.4s steps(1) both;
+    transform-origin: center;
+  }
+
+  /* carimbo: a arte desce e o carimbo bate. */
+  .desce {
+    animation: desce var(--dur, 1.3s) cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+  .bate {
+    animation: bate var(--dur, 1.3s) cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+    transform-origin: center;
+    transform-box: fill-box;
+  }
+
+  /* traco: o desenho se faz e brilha. */
+  .desenha {
+    stroke-dasharray: 220;
+    animation: desenha 1.2s ease-out both;
+  }
+  /* Traço: cada linha da arte do tema se desenha. */
+  .traco :global(path),
+  .traco :global(line),
+  .traco :global(polyline),
+  .traco :global(circle),
+  .traco :global(ellipse) {
+    stroke-dasharray: 260;
+    animation: desenha var(--dur, 1.2s) ease-out both;
+  }
+  .brilho {
+    animation: brilho 1.4s ease-out both;
+    transform-origin: center;
+    transform-box: fill-box;
+  }
+
+  /* varredura: a arte varre e a etiqueta aparece. */
+  .varre {
+    animation: varre var(--dur, 1.2s) ease-in-out both;
+  }
+  .etiqueta {
+    animation: etiqueta 1.4s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+
+  /* escrita: a arte escreve uma linha e as faíscas sobem. */
+  .desliza {
+    animation: desliza var(--dur, 1.3s) ease-in-out both;
+  }
+  .linhaEscrita {
+    stroke-dasharray: 90;
+    animation: linhaEscrita 1.1s ease-out 0.15s both;
+  }
+  .faisca {
+    animation: faisca 1.3s ease-out both;
+  }
+
+  /* chuva: as bolinhas caem. */
+  .cai {
+    animation: cai 0.9s cubic-bezier(0.5, 0, 0.75, 0) both;
+  }
+
+  /* Marcos. */
+  .surge {
+    animation: surge var(--dur, 1.4s) cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+  .estrela {
+    animation: estrela 1.5s ease-out both;
+    transform-origin: center;
+    transform-box: fill-box;
+  }
+  .nota {
+    animation: nota 1.5s ease-out both;
+  }
+
+  /* bichinhos: balanço parado, festa ao receber, coração sobe. */
+  .balanca {
+    transform-origin: 0% 100%;
+    transform-box: fill-box;
+    animation: balanca 2.8s ease-in-out infinite;
+  }
+  .festa {
+    animation: balanca 0.35s ease-in-out 4;
+  }
+  .coracao {
+    animation: coracao 1.3s ease-out both;
+  }
+  .pula {
+    animation: pula 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) 3;
+    transform-origin: 50% 100%;
+  }
+  .respira {
+    animation: respira 4.2s ease-in-out infinite;
+    transform-origin: 50% 100%;
+    transform-box: fill-box;
+  }
+  .vapor {
+    stroke-dasharray: 4 5;
+    animation: vapor 1.6s linear infinite;
+  }
+
+  /* Abertura: o selo racha e a carta sai do envelope. */
+  .seloRacha {
+    animation: seloRacha 0.7s ease-in both;
+  }
+  .cartaSai {
+    animation: cartaSai 0.9s cubic-bezier(0.34, 1.56, 0.64, 1) 0.25s both;
+  }
+  .entra {
+    animation: entra 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+}
+
+@keyframes balao {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 8px) scale(0.92);
+  }
+  12%,
+  85% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -4px) scale(0.98);
+  }
+}
+
+@keyframes figurinha {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.6);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.08);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -6px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(1);
+  }
+}
+
+@keyframes voa {
+  0% {
+    opacity: 0;
+    transform: translate(-46px, 46px) rotate(-14deg) scale(0.7);
+  }
+  20% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+    transform: translate(4px, -22px) rotate(8deg) scale(0.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(18px, -30px) rotate(10deg) scale(0.4);
+  }
+}
+
+@keyframes chega {
+  0%,
+  22% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.6);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.08);
+  }
+  55%,
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pisca {
+  0%,
+  70%,
+  80%,
+  100% {
+    opacity: 1;
+  }
+  74% {
+    opacity: 0;
+  }
+}
+
+@keyframes desce {
+  0% {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.8);
+  }
+  35%,
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes bate {
+  0%,
+  30% {
+    opacity: 0;
+    transform: scale(2.2) rotate(-14deg);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(0.94) rotate(-9deg);
+  }
+  55%,
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-9deg);
+  }
+}
+
+@keyframes desenha {
+  0% {
+    stroke-dashoffset: 260;
+  }
+  80%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes brilho {
+  0%,
+  45% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  65% {
+    opacity: 0.18;
+    transform: scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes varre {
+  0% {
+    opacity: 0;
+    transform: translate(-30px, 8px) rotate(-12deg);
+  }
+  20% {
+    opacity: 1;
+  }
+  60% {
+    transform: translate(16px, -4px) rotate(6deg);
+  }
+  85%,
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0);
+  }
+}
+
+@keyframes etiqueta {
+  0%,
+  40% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  60%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes desliza {
+  0% {
+    opacity: 0;
+    transform: translate(-20px, 6px) rotate(-8deg);
+  }
+  15% {
+    opacity: 1;
+  }
+  80%,
+  100% {
+    opacity: 1;
+    transform: translate(22px, 2px) rotate(4deg);
+  }
+}
+
+@keyframes linhaEscrita {
+  0% {
+    stroke-dashoffset: 90;
+  }
+  85%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes faisca {
+  0%,
+  40% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.4);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.8);
+  }
+}
+
+@keyframes cai {
+  0% {
+    opacity: 0;
+    transform: translateY(-34px);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes surge {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.5) rotate(-8deg);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.12) rotate(4deg);
+  }
+  60%,
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0);
+  }
+}
+
+@keyframes estrela {
+  0% {
+    opacity: 0;
+    transform: scale(0) rotate(-40deg);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.25) rotate(10deg);
+  }
+  70%,
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+  }
+}
+
+@keyframes nota {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-26px);
+  }
+}
+
+@keyframes balanca {
+  0%,
+  100% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(14deg);
+  }
+}
+
+@keyframes coracao {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.5);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.9);
+  }
+}
+
+@keyframes respira {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(1.025);
+  }
+}
+
+@keyframes vapor {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+
+@keyframes seloRacha {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  40% {
+    transform: scale(1.12) rotate(6deg);
+  }
+  100% {
+    transform: scale(0.6) rotate(-20deg) translateY(20px);
+    opacity: 0;
+  }
+}
+
+@keyframes cartaSai {
+  0% {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes entra {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A arte do tema ocupa a caixa dela. */
+.arte {
+  display: inline-block;
+  line-height: 0;
+}
+.arte > :global(svg) {
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes pula {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  45% {
+    transform: translateY(-7px) scale(1.04, 0.97);
+  }
+}
+
+/* O cartão de uma reação (uma por vez, na zona segura: nunca sobre a carta). */
+.cartao {
+  position: fixed;
+  display: flex;
+  /* Todo efeito fica recortado dentro do cartão e some junto com ele. */
+  overflow: hidden;
+  gap: 0.6rem;
+  border: 1px solid;
+  border-radius: 1.25rem;
+  background: rgb(255 255 255 / 0.98);
+  box-shadow:
+    0 0 0 1px rgb(11 11 12 / 0.04),
+    0 18px 40px -18px rgb(11 11 12 / 0.4);
+  padding: 0.75rem;
+}
+.cartaoLateral {
+  flex-direction: column;
+  align-items: center;
+}
+/* Estreito: faixa dentro da barra fixa, acima dos botões. Empurra a barra; nada fica sobre a carta. */
+.cartaoFaixa {
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 0.6rem;
+  padding: 0.45rem 0.75rem 0.45rem 0.45rem;
+  gap: 0.5rem;
+  box-shadow: none;
+  background: rgb(250 250 248);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Entra com mola e sai sozinho no fim da vida dele (--vida), tudo junto. */
+  .cartao {
+    animation:
+      cartao 360ms cubic-bezier(0.34, 1.56, 0.64, 1) both,
+      cartaoSai 260ms ease-in calc(var(--vida, 2200ms) - 260ms) forwards;
+  }
+  .cartaoFaixa {
+    animation:
+      faixaEntra 280ms cubic-bezier(0.34, 1.3, 0.64, 1) both,
+      cartaoSai 220ms ease-in calc(var(--vida, 2200ms) - 220ms) forwards;
+  }
+}
+@keyframes cartao {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes cartaoSai {
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@keyframes faixaEntra {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}

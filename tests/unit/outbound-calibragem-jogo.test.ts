@@ -14,8 +14,6 @@ import {
   placarDoJogo,
   pontosDoPar,
   preferenciaMaisClara,
-  RECADO_DO_LUIGI,
-  recadoParaAvaliador,
   trechoCurto,
   type EntradaDaFalaDoJogo,
   type EscolhasDoJogo,
@@ -282,12 +280,23 @@ describe("a fala do MORK", () => {
   });
 });
 
-describe("piscadelas para a Alicia", () => {
+/** Piscadelas vindas de um tema local (docs/TEMPORADAS.md). Conteúdo FICTÍCIO de teste. */
+const PISCADAS = {
+  falas: {
+    inicio: ["Chegou um convite, {nome}: {total} pares esperando."],
+    fechou: ["Fim de temporada, {nome}: {n} frases marcadas."],
+    ruim: ['Piscada no corte de "{trecho}".'],
+    "venceu-sempre": ["De novo {venceu}. Lição: {licao}."],
+  },
+  carimbos: { "caneta-vermelha": "Caneta do tema" },
+};
+
+describe("piscadelas do tema local", () => {
   const pares = [par("1", "curtissima", "curta"), par("2", "curta", "curtissima")];
   const base = (extra: Partial<EntradaDaFalaDoJogo>): EntradaDaFalaDoJogo => ({
     evento: { tipo: "inicio" },
-    nome: "Alicia",
-    avaliador: "alicia",
+    nome: "Marina",
+    avaliador: "marina",
     pares,
     salvas: {},
     antes: placarDoJogo(pares, {}),
@@ -296,23 +305,23 @@ describe("piscadelas para a Alicia", () => {
     ...extra,
   });
 
-  it("a coruja chega na abertura e o lote fecha com malfeito feito", () => {
-    expect(falaDoMork(base({ piscadelas: true })).frases[0]).toContain("Uma coruja chegou, Alicia");
+  it("a abertura e o fim do lote usam as falas do tema, com os marcadores preenchidos", () => {
+    expect(falaDoMork(base({ piscadas: PISCADAS })).frases[0]).toBe("Chegou um convite, Marina: 2 pares esperando.");
     const antes = { 1: { vencedora: "A" as const } };
     const depois = { ...antes, 2: { vencedora: "B" as const } };
     const fim = falaDoMork(
       base({
-        piscadelas: true,
+        piscadas: PISCADAS,
         evento: { tipo: "avancou", chave: "2" },
         salvas: depois,
         antes: placarDoJogo(pares, antes),
         depois: placarDoJogo(pares, depois),
       }),
     );
-    expect(fim.frases[0]).toMatch(/^Malfeito feito\./);
+    expect(fim.frases[0]).toMatch(/^Fim de temporada, Marina: \d+ frases marcadas\.$/);
   });
 
-  it("no máximo uma a cada três falas pisca; sem a flag, nenhuma", () => {
+  it("no máximo uma a cada três falas pisca; sem tema, nenhuma", () => {
     const evento = {
       tipo: "marcou" as const,
       chave: "1",
@@ -320,19 +329,20 @@ describe("piscadelas para a Alicia", () => {
       frase: "Topa uma conversa?",
       marca: "ruim" as const,
     };
-    const falas = [0, 1, 2, 3, 4, 5].map((seq) => falaDoMork(base({ piscadelas: true, evento, seq })).frases.join(" "));
-    const piscadas = falas.filter((f) => /ROI|Feitiço/.test(f));
-    expect(piscadas.length).toBe(2);
-    const semFlag = [0, 1, 2, 3, 4, 5].map((seq) => falaDoMork(base({ evento, seq })).frases.join(" "));
-    expect(semFlag.some((f) => /ROI|Feitiço/.test(f))).toBe(false);
+    const falas = [0, 1, 2, 3, 4, 5].map((seq) =>
+      falaDoMork(base({ piscadas: PISCADAS, evento, seq })).frases.join(" "),
+    );
+    expect(falas.filter((f) => f.includes("Piscada no corte")).length).toBe(2);
+    const semTema = [0, 1, 2, 3, 4, 5].map((seq) => falaDoMork(base({ evento, seq })).frases.join(" "));
+    expect(semTema.some((f) => f.includes("Piscada"))).toBe(false);
   });
 
-  it("conciliação fechada quando ela repete o próprio padrão", () => {
+  it("quem repete o próprio padrão ganha a fala do tema na vez da piscada", () => {
     const antes = { 1: { vencedora: "A" as const } };
     const depois = { ...antes, 2: { vencedora: "B" as const } };
     const f = falaDoMork(
       base({
-        piscadelas: true,
+        piscadas: PISCADAS,
         seq: 1,
         evento: { tipo: "escolheu", chave: "2", vencedora: "B" },
         salvas: depois,
@@ -340,14 +350,21 @@ describe("piscadelas para a Alicia", () => {
         depois: placarDoJogo(pares, depois),
       }),
     );
-    expect(f.frases[0]).toBe("Conciliação fechada sem diferença: de novo a curtíssima. Anotado: menos é mais.");
+    expect(f.frases[0]).toBe("De novo a curtíssima. Lição: menos é mais.");
   });
 
-  it("carimbos com nome próprio só para ela", () => {
+  it("nome de carimbo do tema vale só com o tema; sem ele, o nome de sempre", () => {
     const caneta = CONQUISTAS.find((c) => c.id === "caneta-vermelha");
-    expect(caneta && nomeDaConquista(caneta, "alicia")).toBe("Feitiço Reparo");
+    expect(caneta && nomeDaConquista(caneta, "marina", PISCADAS.carimbos)).toBe("Caneta do tema");
+    expect(caneta && nomeDaConquista(caneta, "alicia")).toBe("Caneta vermelha");
     expect(caneta && nomeDaConquista(caneta, "luigi")).toBe("Caneta vermelha");
-    expect(caneta && nomeDaConquista(caneta, "marina")).toBe("Caneta vermelha");
+  });
+
+  it("nada pessoal mora no código: sem tema, nenhum avaliador ganha piscadela", () => {
+    for (const nome of ["alicia", "marina", "luigi"]) {
+      const f = falaDoMork(base({ avaliador: nome, nome }));
+      expect(f.frases[0]).toMatch(/^Oi, /);
+    }
   });
 });
 
@@ -368,26 +385,5 @@ describe("abrir um lote já completo", () => {
     });
     expect(f.frases.join(" ")).not.toContain("faltam 0");
     expect(f.frases.join(" ")).toContain("canteiro");
-  });
-});
-
-describe("o recado do Luigi", () => {
-  it("existe só para a Alicia", () => {
-    expect(recadoParaAvaliador("alicia")).toBe(RECADO_DO_LUIGI);
-    for (const outro of ["luigi", "marina", "alice", ""]) expect(recadoParaAvaliador(outro)).toBeNull();
-  });
-
-  it("tem o texto completo, palavra por palavra, em linhas separadas", () => {
-    expect(RECADO_DO_LUIGI).toEqual([
-      "Alicia, antes da colheita, uma tarefa especial.",
-      "O Luigi me programou para te lembrar de que ele te ama. E sempre vai amar.",
-      "Essa tarefa não tem prazo para terminar.",
-      "Então, enquanto existir computação, eu vou estar aqui guardando este momento.",
-      "Missão aceita.",
-    ]);
-  });
-
-  it("cabe inteiro na fonte de pixel (nada é cortado no terminal)", () => {
-    for (const linha of RECADO_DO_LUIGI) expect(paraOTerminal(linha)).toBe(linha);
   });
 });

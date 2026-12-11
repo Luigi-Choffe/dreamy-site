@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { AVALIADORA_DAS_PISCADELAS, PONTOS } from "@/lib/outbound/calibragem-jogo";
+import { PONTOS } from "@/lib/outbound/calibragem-jogo";
+import { preencher, type TemaDaTemporada1 } from "@/lib/outbound/temporada";
 import { cn } from "@/lib/utils/cn";
 
 /** O sessionStorage não avisa mudança na mesma aba: não há o que assinar. */
@@ -10,7 +11,8 @@ const nadaParaOuvir = () => () => {};
 const FOCO = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
 /**
- * Tela curta de boas-vindas para quem não é o Luigi (a Alicia, nas rodadas 3 e 4).
+ * Tela curta de boas-vindas para quem não é o Luigi. Com tema LOCAL
+ * (docs/TEMPORADAS.md, `temporada1.boasVindas`), o título e o texto vêm de lá.
  * Explica em três passos como avaliar e deixa claro que nada é enviado. Some
  * depois de "Começar" e não volta na mesma aba (sessionStorage), mesmo recarregando.
  */
@@ -18,15 +20,18 @@ export function BoasVindas({
   avaliador,
   rotulo,
   porPares,
+  temporada1,
   children,
 }: {
   avaliador: string;
   rotulo: string;
   porPares: boolean;
+  temporada1?: TemaDaTemporada1;
   children: ReactNode;
 }) {
   const chave = `calibrar:boas-vindas:${avaliador}`;
-  const convidada = avaliador === AVALIADORA_DAS_PISCADELAS;
+  const doTema = temporada1?.boasVindas;
+  const convidada = Boolean(doTema);
   const [fechouAgora, setFechouAgora] = useState(false);
   // Já viu nesta aba? Lido do sessionStorage sem efeito (no servidor, ainda não viu).
   const jaViu = useSyncExternalStore(
@@ -58,15 +63,11 @@ export function BoasVindas({
     <main className="pb-16">
       <p className="eyebrow">Calibrador</p>
       <h1 className="mt-1.5 font-display text-h2 font-bold">
-        {convidada ? `Oi, ${rotulo}. A caneta é sua.` : `Oi, ${rotulo}. Obrigado por ajudar.`}
+        {doTema ? preencher(doTema.titulo, { nome: rotulo }) : `Oi, ${rotulo}. Obrigado por ajudar.`}
       </h1>
       <div className="mt-5 flex max-w-[44rem] flex-col gap-4 text-body text-foreground">
-        {convidada ? (
-          <p>
-            Você é a primeira pessoa com ouvido de redatora a ler estas cartas. São e-mails que o Luigi mandaria para
-            gestores de empresas, e a gente quer saber quais soam como gente e quais soam como mala direta. O MORK vai
-            ficar do seu lado comentando cada gesto, e ele é seu fã.
-          </p>
+        {doTema ? (
+          <p>{preencher(doTema.texto, { nome: rotulo })}</p>
         ) : (
           <p>
             Você vai ler e-mails de prospecção que o Luigi mandaria para gestores de empresas. Queremos saber quais soam
@@ -133,7 +134,7 @@ export function BoasVindas({
               FOCO,
             )}
           >
-            {convidada && porPares ? "Abrir o primeiro par" : "Começar"}
+            {convidada && porPares ? (doTema?.botao ?? "Começar") : "Começar"}
           </button>
         </div>
       </div>

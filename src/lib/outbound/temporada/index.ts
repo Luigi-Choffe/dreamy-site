@@ -1,0 +1,10 @@
+/**
+ * Temporadas do Calibrador (docs/TEMPORADAS.md): o motor genérico e o tema.
+ * Seguro para o cliente. O carregador do tema local (fs) fica em `./local`,
+ * importado só pelo servidor.
+ */
+export * from "./motor";
+export * from "./tema";
+export { ARTES_NEUTRAS, artesNeutras } from "./arte-neutra";
+export { sanearSvg, type SvgSaneado } from "./svg";
+export * from "./fila";

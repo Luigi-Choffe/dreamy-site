@@ -42,6 +42,7 @@ export function EscolhasDaCarta({
   aoMudar,
   avaliador,
   isDemo,
+  aoReagir,
 }: {
   letterId: string;
   assuntos?: string[];
@@ -50,6 +51,8 @@ export function EscolhasDaCarta({
   aoMudar: (nova: EscolhaNaTela) => void;
   avaliador: string;
   isDemo: boolean;
+  /** Temporada (docs/TEMPORADAS.md): a escolha vira reação junto do botão tocado. Não muda o que é gravado. */
+  aoReagir?: (campo: "assunto" | "ideia", botao: Element) => void;
 }) {
   const id = useId();
   const [erro, setErro] = useState("");
@@ -74,7 +77,7 @@ export function EscolhasDaCarta({
     }
   };
 
-  const escolher = (campo: "assunto" | "ideia", valor: number | "nenhum") => {
+  const escolher = (campo: "assunto" | "ideia", valor: number | "nenhum", botao?: Element) => {
     const anterior = escolha;
     const atual = campo === "assunto" ? escolha.assunto : escolha.ideia;
     const novoValor = atual === valor ? null : valor;
@@ -84,6 +87,7 @@ export function EscolhasDaCarta({
     else nova.ideia = novoValor as number;
     aoMudar(nova);
     void gravar(campo, novoValor, anterior);
+    if (novoValor !== null && botao) aoReagir?.(campo, botao);
   };
 
   const CHIP = cn(
@@ -112,7 +116,7 @@ export function EscolhasDaCarta({
                   key={i}
                   type="button"
                   aria-pressed={ativo}
-                  onClick={() => escolher("assunto", i)}
+                  onClick={(e) => escolher("assunto", i, e.currentTarget)}
                   className={cn(
                     CHIP,
                     "[font-family:Arial,Helvetica,sans-serif]",
@@ -137,7 +141,7 @@ export function EscolhasDaCarta({
             <button
               type="button"
               aria-pressed={escolha.assunto === "nenhum"}
-              onClick={() => escolher("assunto", "nenhum")}
+              onClick={(e) => escolher("assunto", "nenhum", e.currentTarget)}
               className={cn(
                 CHIP,
                 "font-medium",
@@ -213,7 +217,7 @@ export function EscolhasDaCarta({
                     <button
                       type="button"
                       aria-pressed={ativo}
-                      onClick={() => escolher("ideia", i)}
+                      onClick={(e) => escolher("ideia", i, e.currentTarget)}
                       className={cn(
                         "inline-flex min-h-9 shrink-0 items-center rounded-full border px-3 text-xs font-semibold",
                         FOCO,

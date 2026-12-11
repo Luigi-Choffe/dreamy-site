@@ -1,6 +1,7 @@
 import path from "node:path";
 import { campaigns } from "@/content/outbound";
 import type { Ensinamento } from "@/lib/outbound/ensinar-core";
+import type { TemporadaDoc } from "@/lib/outbound/temporada";
 import { openStore } from "@/lib/outbound/store";
 import type {
   AgentActivity,
@@ -115,6 +116,8 @@ export interface DashboardData {
   pesquisas: Pesquisa[];
   /** Ensinamentos do console ao NIX e à MIRA (etapa 5). */
   ensinamentos: Ensinamento[];
+  /** Temporada da Alicia no Calibrador (só experiência; o Calibrador lê direto do store). */
+  temporadas: TemporadaDoc[];
 }
 
 export async function loadDashboardData(isDemo: boolean): Promise<DashboardData> {
@@ -142,6 +145,7 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     companies,
     pesquisas,
     ensinamentos,
+    temporadas,
   ] = await Promise.all([
     store.contacts(),
     store.enrollments(),
@@ -165,6 +169,7 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     store.companies(),
     store.pesquisas(),
     store.ensinamentos(),
+    store.temporadas(),
   ]);
   return {
     isDemo,
@@ -191,5 +196,6 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     companies,
     pesquisas,
     ensinamentos,
+    temporadas,
   };
 }

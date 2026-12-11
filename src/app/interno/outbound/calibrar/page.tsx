@@ -15,6 +15,14 @@ import { resolverFato, type Dossie } from "@/lib/outbound/dossie";
 import { ehProvaAprovada } from "@/lib/outbound/revisor";
 import { SIGNATURE_TEXT } from "@/lib/outbound/signature";
 import { openStore } from "@/lib/outbound/store";
+import {
+  lerEstado,
+  temporadaAtiva,
+  type EstadoDaTemporada,
+  type TemaCarregado,
+  type TemaDaTemporada1,
+} from "@/lib/outbound/temporada";
+import { carregarTema } from "@/lib/outbound/temporada/local";
 import { AVALIADOR_PADRAO, type Letter } from "@/lib/outbound/types";
 import { consoleHref, demoDir, demoRequested, type SearchParams } from "../data";
 import { Code, EmptyState } from "../ui";
@@ -220,6 +228,18 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
     };
   });
 
+  // Temporada (docs/TEMPORADAS.md; só carta única, nunca para o Luigi): o progresso salvo e o
+  // tema LOCAL do avaliador (.outbound/temporadas/<avaliador>/, fora do git). Sem tema: o neutro.
+  // O Luigi nunca tem tema; os outros leem o local (ou o neutro) uma vez, para as duas temporadas.
+  const carregado = avaliador === AVALIADOR_PADRAO ? undefined : await carregarTema(avaliador);
+  // Temporada 1 (modo por pares): só com tema LOCAL. Sem ele, o jogo de sempre.
+  const temporada1 = carregado?.origem === "local" ? carregado.tema.temporada1 : undefined;
+  let temporada: { estado: EstadoDaTemporada; carregado: TemaCarregado } | undefined;
+  if (carregado && temporadaAtiva(avaliador, porPares)) {
+    const doc = (await store.temporadas()).find((d) => d.id === avaliador);
+    temporada = { estado: lerEstado(doc?.estado), carregado };
+  }
+
   // Carta única: o que a outra pessoa respondeu, só para a tela final (antes disso, enviesaria).
   const respostasDoOutro: RespostasDoOutro["respostas"] = {};
   if (!porPares) {
@@ -337,9 +357,10 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
           </p>
         </main>
       ) : (
-        <BoasVindasSeNaoForLuigi avaliador={avaliador} porPares={porPares}>
+        <BoasVindasSeNaoForLuigi avaliador={avaliador} porPares={porPares} temporada1={temporada1}>
           {porPares ? (
             <CalibradorDePares
+              {...(temporada1 ? { temporada1 } : {})}
               key={`${avaliador}:${lote}`}
               lote={lote}
               lotes={lotes.map((l) => ({ lote: l.lote, total: l.total, avaliadas: l.avaliadas }))}
@@ -370,6 +391,7 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
               avaliador={avaliador}
               rotuloDoAvaliador={rotuloAvaliador(avaliador)}
               outro={{ nome: nomeDoOutro, rotulo: rotuloAvaliador(nomeDoOutro), respostas: respostasDoOutro }}
+              {...(temporada ? { temporada } : {})}
             />
           )}
         </BoasVindasSeNaoForLuigi>
@@ -382,15 +404,24 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
 function BoasVindasSeNaoForLuigi({
   avaliador,
   porPares,
+  temporada1,
   children,
 }: {
   avaliador: string;
   porPares: boolean;
+  temporada1?: TemaDaTemporada1;
   children: React.ReactNode;
 }) {
   if (avaliador === AVALIADOR_PADRAO) return <>{children}</>;
+  // Temporada: a abertura faz as vezes das boas-vindas (com as instruções dentro).
+  if (temporadaAtiva(avaliador, porPares)) return <>{children}</>;
   return (
-    <BoasVindas avaliador={avaliador} rotulo={rotuloAvaliador(avaliador)} porPares={porPares}>
+    <BoasVindas
+      avaliador={avaliador}
+      rotulo={rotuloAvaliador(avaliador)}
+      porPares={porPares}
+      {...(temporada1 ? { temporada1 } : {})}
+    >
       {children}
     </BoasVindas>
   );

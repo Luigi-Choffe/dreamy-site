@@ -38,6 +38,23 @@ import { concordanciaDaRodada } from "@/lib/outbound/calibragem-escolhas";
 import { cn } from "@/lib/utils/cn";
 import { EnsinarDaSelecao } from "../ensinar-ficha";
 import { EscolhasDaCarta, type EscolhaNaTela } from "./escolhas-carta";
+import {
+  artesNeutras,
+  dadosDaDoacao,
+  kgDoados,
+  TEMA_NEUTRO,
+  TEMPORADA_VAZIA,
+  type EstadoDaTemporada,
+  type TemaCarregado,
+} from "@/lib/outbound/temporada";
+import {
+  AberturaDaTemporada,
+  CamadaDaTemporada,
+  CantinhoDaTemporada,
+  FinalDaTemporada,
+  useTemporada,
+  type Temporada,
+} from "./temporada/motor-cliente";
 import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
 import { fluxoInicial, passo, type Acao, type Fluxo } from "./fluxo";
 import { LeituraCalibragem, PlacarDaCalibragem } from "./leitura";
@@ -582,6 +599,7 @@ function Resumo({
   escolhas,
   outro,
   rotuloDoAvaliador,
+  temporada,
   aoRever,
   aoVoltar,
 }: {
@@ -591,6 +609,8 @@ function Resumo({
   escolhas: Record<string, EscolhaNaTela>;
   outro?: RespostasDoOutro;
   rotuloDoAvaliador: string;
+  /** Temporada (camada de experiência): o fechamento entra no topo da tela final. */
+  temporada?: { api: Temporada; avaliadas: number; kg: number };
   aoRever: (id: string) => void;
   aoVoltar: () => void;
 }) {
@@ -641,6 +661,14 @@ function Resumo({
         </div>
       ) : null}
 
+      {temporada ? (
+        <FinalDaTemporada
+          temporada={temporada.api}
+          avaliadas={temporada.avaliadas}
+          total={cartas.length}
+          kg={temporada.kg}
+        />
+      ) : null}
       <PlacarDaCalibragem p={leitura} />
       <VoceEOutro
         cartas={cartas}
@@ -791,6 +819,9 @@ function VoceEOutro({
   );
 }
 
+/** Tema usado só para os hooks rodarem quando não há temporada (nada aparece). */
+const TEMA_SEM_TEMPORADA: TemaCarregado = { tema: TEMA_NEUTRO, artes: artesNeutras(), origem: "neutro" };
+
 // ─── O Calibrador ────────────────────────────────────────────────────────────
 
 function ehToqueSeguinte(id: string): id is LetterToqueSeguinte {
@@ -883,6 +914,7 @@ export function Calibrador({
   avaliador,
   rotuloDoAvaliador,
   outro,
+  temporada: temporadaInicial,
 }: {
   lote: string;
   lotes: LoteNoSeletor[];
@@ -897,6 +929,12 @@ export function Calibrador({
   rotuloDoAvaliador: string;
   /** A outra pessoa do seletor: a tela final mostra a concordância entre os dois. */
   outro?: RespostasDoOutro;
+  /**
+   * Temporada (docs/TEMPORADAS.md; só carta única, nunca para o Luigi): o
+   * progresso salvo e o tema já carregado no servidor. Ausente = a tela de
+   * sempre. A coleta de dados não muda em nenhum caso.
+   */
+  temporada?: { estado: EstadoDaTemporada; carregado: TemaCarregado };
 }) {
   const id = useId();
   const router = useRouter();
@@ -909,6 +947,21 @@ export function Calibrador({
     Object.fromEntries(cartas.filter((c) => c.escolha).map((c) => [c.id, c.escolha as EscolhaNaTela])),
   );
   const { sincronia, enfileirar, tentarAgora } = useCaixaDeSaida(isDemo, avaliador);
+  // Temporada (docs/TEMPORADAS.md): só camada de experiência. Sem `temporada`, nada disto aparece.
+  const temporadaAtiva = temporadaInicial !== undefined;
+  const {
+    temporada,
+    atual: reacaoAtual,
+    anuncio: anuncioDaTemporada,
+    reduzido,
+  } = useTemporada({
+    carregado: temporadaInicial?.carregado ?? TEMA_SEM_TEMPORADA,
+    inicial: temporadaInicial?.estado ?? TEMPORADA_VAZIA,
+    isDemo,
+    avaliador,
+    nome: rotuloDoAvaliador,
+    total: cartas.length,
+  });
 
   const porId = useMemo(() => new Map(cartas.map((c) => [c.id, c])), [cartas]);
   const atual = fluxo.fila[0] ? porId.get(fluxo.fila[0]) : undefined;
@@ -916,6 +969,12 @@ export function Calibrador({
   const total = cartas.length;
   const posicao = total - fluxo.fila.length + 1;
   const jaAvaliadas = Object.values(fluxo.avaliacoes).filter(Boolean).length;
+  // A doação honesta: as notas dela (gravadas) e o rascunho da carta da tela, que também já foi gravado.
+  const doacao = dadosDaDoacao(
+    fluxo.avaliacoes,
+    atual ? { id: atual.id, veredito: rascunho.veredito, versao: rascunho.versao } : null,
+  );
+  const kg = kgDoados(doacao, temporada.carregado.tema);
 
   const tituloRef = useRef<HTMLHeadingElement>(null);
   const proximaRef = useRef<HTMLButtonElement>(null);
@@ -931,13 +990,32 @@ export function Calibrador({
     return true;
   };
 
+  /** A contagem honesta logo depois de uma ação (o fluxo é puro: dá para calcular antes). */
+  const avaliadasDepois = (depois: Fluxo): number => {
+    const id = depois.fila[0];
+    return dadosDaDoacao(depois.avaliacoes, id ? { id, veredito: depois.rascunho.veredito } : null).avaliadas;
+  };
+
   const decidir = (veredito: LetterVeredito) => {
+    // A âncora é lida antes de a doca trocar de fase: a reação nasce no botão tocado.
+    const ancora = temporadaAtiva ? document.querySelector(`[data-veredito="${veredito}"]`) : null;
+    const depois = passo(fluxo, { tipo: "veredito", veredito }).fluxo;
     if (despachar({ tipo: "veredito", veredito })) {
       setAviso(`Marcado: ${VEREDITO[veredito].rotulo.toLowerCase()}. Escolha os motivos ou siga para a próxima.`);
+      if (temporadaAtiva) {
+        temporada.reagir(
+          { tipo: veredito === "enviaria" ? "enviaria" : "nao_enviaria" },
+          ancora,
+          avaliadasDepois(depois),
+        );
+      }
     }
   };
   const proxima = () => {
+    const ancora = temporadaAtiva ? proximaRef.current : null;
+    const depois = passo(fluxo, { tipo: "proxima" }).fluxo;
     if (!despachar({ tipo: "proxima" })) return;
+    if (temporadaAtiva) temporada.reagir({ tipo: "avancou" }, ancora, avaliadasDepois(depois));
     setAviso(fluxo.fila.length > 1 ? `Carta ${posicao + 1} de ${total}.` : "Lote avaliado. Veja o que você ensinou.");
   };
   const pular = () => {
@@ -982,6 +1060,8 @@ export function Calibrador({
 
   const aoTeclar = useEffectEvent((e: KeyboardEvent) => {
     if (fluxo.resumo || fluxo.editando || !atual) return;
+    // A carta de aceitação da temporada está aberta: os atalhos esperam.
+    if (temporadaAtiva && !temporada.estado.aberturaVista) return;
     if (e.altKey || e.defaultPrevented) return;
     const alvo = e.target as HTMLElement | null;
     const digitando =
@@ -1065,6 +1145,27 @@ export function Calibrador({
       <p aria-live="polite" className="sr-only">
         {aviso}
       </p>
+      {temporadaAtiva ? (
+        <>
+          <CamadaDaTemporada
+            temporada={temporada}
+            atual={reacaoAtual}
+            anuncio={anuncioDaTemporada}
+            reduzido={reduzido}
+          />
+          {!temporada.estado.aberturaVista && !fluxo.resumo ? (
+            <AberturaDaTemporada
+              carregado={temporada.carregado}
+              nome={rotuloDoAvaliador}
+              total={total}
+              aoComecar={(casa, ancora) => {
+                temporada.reagir({ tipo: "abriu", ...(casa ? { casa } : {}) }, ancora, doacao.avaliadas);
+                tituloRef.current?.focus({ preventScroll: true });
+              }}
+            />
+          ) : null}
+        </>
+      ) : null}
 
       <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
         <div className="min-w-0">
@@ -1180,20 +1281,24 @@ export function Calibrador({
           escolhas={escolhas}
           outro={outro}
           rotuloDoAvaliador={rotuloDoAvaliador}
+          {...(temporadaAtiva ? { temporada: { api: temporada, avaliadas: doacao.avaliadas, kg } } : {})}
           aoRever={(cartaId) => despachar({ tipo: "rever", id: cartaId })}
           aoVoltar={() => despachar({ tipo: "resumo", aberto: false })}
         />
       ) : (
         <div className="mt-5 grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1fr)_20.5rem]">
-          <main className="min-w-0">
+          <main className="min-w-0" data-calibrador-main="">
             {fluxo.editando ? (
               <Editor
                 key={atual.id}
                 carta={atual}
                 inicial={rascunho.versao ?? { assunto: atual.assunto, corpo: atual.corpo }}
                 aoSalvar={(versao) => {
+                  const ancora = temporadaAtiva ? document.activeElement : null;
+                  const depois = passo(fluxo, { tipo: "salvarVersao", versao }).fluxo;
                   despachar({ tipo: "salvarVersao", versao });
                   setAviso("Sua versão foi salva.");
+                  if (temporadaAtiva) temporada.reagir({ tipo: "reescreveu" }, ancora, avaliadasDepois(depois));
                 }}
                 aoCancelar={() => despachar({ tipo: "fecharEditor" })}
               />
@@ -1217,7 +1322,17 @@ export function Calibrador({
                   aoMudar={(nova) => setEscolhas((e) => ({ ...e, [atual.id]: nova }))}
                   avaliador={avaliador}
                   isDemo={isDemo}
+                  {...(temporadaAtiva
+                    ? {
+                        aoReagir: (campo: "assunto" | "ideia", botao: Element) =>
+                          temporada.reagir({ tipo: campo }, botao, doacao.avaliadas),
+                      }
+                    : {})}
                 />
+                {/* Temporada: progresso, doação (se o tema tiver) e álbum, junto da carta. */}
+                {temporadaAtiva ? (
+                  <CantinhoDaTemporada temporada={temporada} avaliadas={doacao.avaliadas} total={total} kg={kg} />
+                ) : null}
                 {/* Etapa 5 do Aquário: selecione uma frase da carta e ensine ao NIX (boa, ruim ou regra). */}
                 <EnsinarDaSelecao
                   key={`${atual.id}-ensinar`}
@@ -1244,13 +1359,17 @@ export function Calibrador({
             {fluxo.editando ? null : (
               <div
                 ref={docaRef}
+                data-doca=""
                 className="fixed inset-x-0 bottom-0 z-20 border-t border-border-strong/60 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_-16px_rgb(11_11_12/0.25)] lg:sticky lg:inset-x-auto lg:bottom-4 lg:z-10 lg:mt-4 lg:rounded-2xl lg:border lg:border-border-strong/60 lg:p-3 lg:shadow-lg"
               >
+                {/* Temporada no estreito: a faixa da reação entra aqui, acima dos botões. */}
+                {temporadaAtiva ? <div data-faixa-temporada="" /> : null}
                 {rascunho.veredito === null ? (
                   <div>
                     <div className="grid grid-cols-2 gap-3">
                       <button
                         type="button"
+                        data-veredito="nao_enviaria"
                         onClick={() => decidir("nao_enviaria")}
                         className={cn(
                           "inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-foreground px-3 font-display text-body font-bold text-background transition-transform duration-(--duration-fast) hover:opacity-90 active:scale-[0.98] motion-reduce:transition-none",
@@ -1263,6 +1382,7 @@ export function Calibrador({
                       </button>
                       <button
                         type="button"
+                        data-veredito="enviaria"
                         onClick={() => decidir("enviaria")}
                         className={cn(
                           "inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-brand px-3 font-display text-body font-bold text-brand-ink transition-transform duration-(--duration-fast) hover:bg-brand-hover active:scale-[0.98] motion-reduce:transition-none",
@@ -1289,6 +1409,7 @@ export function Calibrador({
                             type="button"
                             aria-pressed={ativo}
                             data-enter-segue
+                            data-veredito={v}
                             onClick={() => decidir(v)}
                             className={cn(
                               "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full border px-3 text-small font-semibold",

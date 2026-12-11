@@ -1,6 +1,7 @@
 import { rotuloAtributo, rotuloValor } from "./calibragem";
 import type { EscolhaDeParEntrada, LadoDoPar, VencedoraDoPar } from "./calibragem-pares";
 import type { EstadoDoRosto } from "./mork-fala";
+import { preencher, type TemaDaTemporada1 } from "./temporada/tema";
 import type { LetterMarcaFrase } from "./types";
 
 /**
@@ -134,7 +135,7 @@ export type IdDaConquista =
 export interface Conquista {
   id: IdDaConquista;
   /** Nome no feminino e no masculino (só muda onde precisa). */
-  nome: { f: string; m: string; /** Versão com piscadela, só para a Alicia. */ alicia?: string };
+  nome: { f: string; m: string };
   /** Como ganhar, na lista de carimbos. */
   como: string;
   /** Uma linha quando o carimbo bate. */
@@ -150,19 +151,19 @@ export const CONQUISTAS: readonly Conquista[] = [
   },
   {
     id: "caneta-vermelha",
-    nome: { f: "Caneta vermelha", m: "Caneta vermelha", alicia: "Feitiço Reparo" },
+    nome: { f: "Caneta vermelha", m: "Caneta vermelha" },
     como: "Marque 10 frases como ruins.",
     porque: "Dez frases ruins que o redator não vai repetir.",
   },
   {
     id: "marca-texto",
-    nome: { f: "Marca-texto", m: "Marca-texto", alicia: "Coração de amizade" },
+    nome: { f: "Marca-texto", m: "Marca-texto" },
     como: "Marque 5 frases como boas.",
     porque: "Elogio também ensina: agora ele sabe o que manter.",
   },
   {
     id: "olho-clinico",
-    nome: { f: "Olho clínico", m: "Olho clínico", alicia: "Auditoria sem ressalva" },
+    nome: { f: "Olho clínico", m: "Olho clínico" },
     como: "Marque uma frase boa e uma ruim no mesmo par.",
     porque: "Separou o joio do trigo dentro do mesmo par.",
   },
@@ -186,7 +187,7 @@ export const CONQUISTAS: readonly Conquista[] = [
   },
   {
     id: "pente-fino",
-    nome: { f: "Pente fino", m: "Pente fino", alicia: "Golpe especial" },
+    nome: { f: "Pente fino", m: "Pente fino" },
     como: "Marque frase em 5 pares seguidos.",
     porque: "Cinco pares seguidos lidos frase a frase.",
   },
@@ -201,9 +202,6 @@ export const CONQUISTAS: readonly Conquista[] = [
 /** Quem é tratado no feminino nos nomes dos carimbos. Fora da lista: feminino (a redatora é o foco). */
 const MASCULINO = new Set(["luigi"]);
 
-/** Quem ganha as piscadelas (nomes de carimbo e falas com alusão): a Alicia, redatora convidada. */
-export const AVALIADORA_DAS_PISCADELAS = "alicia";
-
 /** Corações de amizade com o MORK (0 a 10): sobem com frase marcada e, mais, com comentário. */
 export function coracoesDeAmizade(
   p: Pick<Placar, "frasesRuins" | "frasesBoas" | "comentariosLongos" | "comentarios">,
@@ -212,8 +210,17 @@ export function coracoesDeAmizade(
   return Math.min(10, Math.floor(pontos / 3));
 }
 
-export function nomeDaConquista(c: Pick<Conquista, "nome">, avaliador: string): string {
-  if (avaliador === AVALIADORA_DAS_PISCADELAS && c.nome.alicia) return c.nome.alicia;
+/**
+ * O nome do carimbo para quem avalia. `carimbos` vem do tema LOCAL da pessoa
+ * (docs/TEMPORADAS.md, `temporada1.carimbos`): nome alternativo por id.
+ */
+export function nomeDaConquista(
+  c: Pick<Conquista, "id" | "nome">,
+  avaliador: string,
+  carimbos?: Readonly<Record<string, string>>,
+): string {
+  const doTema = carimbos?.[c.id];
+  if (doTema) return doTema;
   return MASCULINO.has(avaliador) ? c.nome.m : c.nome.f;
 }
 
@@ -597,11 +604,11 @@ export interface EntradaDaFalaDoJogo {
   /** Padrões já comentados (chaves devolvidas antes): cada um sai uma vez. */
   ditos?: readonly string[];
   /**
-   * Piscadelas para a Alicia (pedido do Luigi): de vez em quando, uma fala com
-   * alusão ao que ela gosta (banco e fintech, bruxaria de escola, fazendinha,
-   * anime, roxo). Por alusão, nunca citação: uma a cada três falas, no máximo.
+   * Piscadelas do tema LOCAL de quem avalia (docs/TEMPORADAS.md,
+   * `temporada1`): falas com alusão, por chave, e nomes de carimbo. Sem tema,
+   * o MORK de sempre. Uma piscada a cada três falas, no máximo.
    */
-  piscadelas?: boolean;
+  piscadas?: Pick<TemaDaTemporada1, "falas" | "carimbos">;
 }
 
 export interface FalaDoJogo {
@@ -683,7 +690,12 @@ function falaUmaVez(x: EntradaDaFalaDoJogo): FalaDoJogo {
   const linhas: string[] = [];
   let padrao: string | undefined;
   /** Uma a cada três falas pode piscar o olho; o resto é o MORK de sempre. */
-  const pisca = x.piscadelas === true && seq % 3 === 1;
+  const falasDoTema = x.piscadas?.falas ?? {};
+  const temPiscadas = Object.keys(falasDoTema).length > 0;
+  const pisca = temPiscadas && seq % 3 === 1;
+  /** As falas do tema para esta chave, já com os marcadores preenchidos. */
+  const piscadas = (chave: keyof typeof falasDoTema, valores: Record<string, string | number> = {}): string[] =>
+    (falasDoTema[chave] ?? []).map((f) => preencher(f, { nome, ...valores }));
   const tema = (normais: readonly string[], piscadas: readonly string[]) =>
     escolhaVariada(pisca && piscadas.length > 0 ? piscadas : normais, seq, x.ultima);
 
@@ -697,22 +709,21 @@ function falaUmaVez(x: EntradaDaFalaDoJogo): FalaDoJogo {
   if (fechou) {
     estado = "feliz";
     linhas.push(
-      x.piscadelas
-        ? `Malfeito feito. Lote impresso, ${nome}: ${depois.frasesRuins + depois.frasesBoas} frases marcadas viram regra do redator.`
-        : escolhaVariada(
-            [
-              `Lote impresso, ${nome}. ${depois.frasesRuins + depois.frasesBoas} frases marcadas viram aula para o redator.`,
-              `Fechou o lote, ${nome}. Do rascunho ao impresso, sem pular página.`,
-              `Pronto, ${nome}. ${depois.total} pares lidos com calma. Obrigado de verdade.`,
-            ],
-            seq,
-            x.ultima,
-          ),
+      piscadas("fechou", { n: depois.frasesRuins + depois.frasesBoas, total: depois.total })[0] ??
+        escolhaVariada(
+          [
+            `Lote impresso, ${nome}. ${depois.frasesRuins + depois.frasesBoas} frases marcadas viram aula para o redator.`,
+            `Fechou o lote, ${nome}. Do rascunho ao impresso, sem pular página.`,
+            `Pronto, ${nome}. ${depois.total} pares lidos com calma. Obrigado de verdade.`,
+          ],
+          seq,
+          x.ultima,
+        ),
     );
   } else if (novas.length > 0) {
     estado = "feliz";
     const c = conquistaPorId(novas[0] as IdDaConquista);
-    linhas.push(`Carimbo novo: ${nomeDaConquista(c, avaliador)}. ${c.porque}`);
+    linhas.push(`Carimbo novo: ${nomeDaConquista(c, avaliador, x.piscadas?.carimbos)}. ${c.porque}`);
   }
 
   // 2. O que acabou de acontecer, com o conteúdo do par.
@@ -720,11 +731,11 @@ function falaUmaVez(x: EntradaDaFalaDoJogo): FalaDoJogo {
     switch (evento.tipo) {
       case "inicio":
         if (depois.total > 0 && depois.escolhidos >= depois.total)
-          return x.piscadelas
-            ? `Lote já impresso, ${nome}. Pode rever qualquer par: é só tocar num canteiro.`
-            : `Lote completo, ${nome}. Para rever um par, toque no canteiro dele.`;
-        if (depois.escolhidos === 0 && x.piscadelas)
-          return `Uma coruja chegou, ${nome}: ${depois.total} pares esperando a sua caneta. Aqui não tem relógio.`;
+          return (
+            piscadas("lote-ja-impresso")[0] ?? `Lote completo, ${nome}. Para rever um par, toque no canteiro dele.`
+          );
+        if (depois.escolhidos === 0 && piscadas("inicio").length > 0)
+          return piscadas("inicio", { total: depois.total })[0] as string;
         return depois.escolhidos === 0
           ? escolhaVariada(
               [
@@ -755,7 +766,7 @@ function falaUmaVez(x: EntradaDaFalaDoJogo): FalaDoJogo {
                 "Nenhuma serve? Justo. Uma frase no comentário dizendo o que falta vale ouro.",
                 "As duas reprovadas. Marque a frase que mais incomodou e eu levo o recado.",
               ],
-              ["Crédito negado para as duas. Me conta no comentário o que faltou na proposta."],
+              piscadas("nenhuma"),
             );
           const ord = ordinalDe(n);
           return `${ord ? `${ord} vez` : `${n} vezes`} que nenhuma serve. O redator vai ouvir isso, ${nome}.`;
@@ -778,7 +789,8 @@ function falaUmaVez(x: EntradaDaFalaDoJogo): FalaDoJogo {
         if (vitorias >= 2 && vitorias === confrontos) {
           estado = "feliz";
           const ord = ordinalDe(vitorias);
-          if (pisca) return `Conciliação fechada sem diferença: de novo ${venceu.nome}. Anotado: ${venceu.licao}.`;
+          const sempre = piscadas("venceu-sempre", { venceu: venceu.nome, licao: venceu.licao });
+          if (pisca && sempre.length > 0) return escolhaVariada(sempre, seq, x.ultima);
           return `${ord ? `${ord} vez` : `${vitorias} vezes`} que você prefere ${venceu.nome}. Anotado: ${venceu.licao}.`;
         }
         if (confrontos >= 2 && vitorias < confrontos) {
@@ -825,7 +837,7 @@ function falaUmaVez(x: EntradaDaFalaDoJogo): FalaDoJogo {
               `Marca-texto em "${trecho}". Vou pedir mais disso.`,
               `Boa, então: "${trecho}". Guardei como exemplo.`,
             ],
-            [`Compliance aprovou essa frase: "${trecho}".`, `"${trecho}" ganhou um coração. Vou pedir mais disso.`],
+            piscadas("boa", { trecho }),
           );
         }
         estado = "pensando";
@@ -837,7 +849,7 @@ function falaUmaVez(x: EntradaDaFalaDoJogo): FalaDoJogo {
             `"${trecho}" vai para a caneta vermelha. Anotado.`,
             `Frase cortada: "${trecho}". O redator vai sentir.`,
           ],
-          [`ROI desse corte: altíssimo. "${trecho}" saiu.`, `Feitiço de reparo em "${trecho}". Anotado.`],
+          piscadas("ruim", { trecho }),
         );
       }
       case "comentou": {
@@ -851,7 +863,7 @@ function falaUmaVez(x: EntradaDaFalaDoJogo): FalaDoJogo {
               "Comentário guardado, palavra por palavra.",
               "Anotei sua nota. O redator vai ler com atenção.",
             ],
-            ["Comentário guardado. Nossa amizade ganhou mais um coração."],
+            piscadas("comentou"),
           );
         return "Curtinho e guardado. Se quiser, me conta o porquê em mais uma linha.";
       }
@@ -860,16 +872,16 @@ function falaUmaVez(x: EntradaDaFalaDoJogo): FalaDoJogo {
         const n = frasesDa(e).length;
         if (depois.etapa.id !== antes.etapa.id && depois.etapa.id !== "impresso") {
           estado = "feliz";
-          if (x.piscadelas)
-            return `Chegamos na ${depois.etapa.nome.toLowerCase()}. A plantação está crescendo: faltam ${faltam}.`;
+          const etapa = piscadas("etapa", { etapa: depois.etapa.nome.toLowerCase(), faltam })[0];
+          if (etapa) return etapa;
           return `Chegamos na ${depois.etapa.nome.toLowerCase()}. Faltam ${faltam} ${faltam === 1 ? "par" : "pares"}.`;
         }
         if (depois.sequenciaAtual >= 3 && n > 0) {
           estado = "feliz";
-          if (x.piscadelas)
-            return depois.sequenciaAtual >= 5
-              ? `Combo de ${depois.sequenciaAtual}! Arco de treinamento completo.`
-              : `Power-up: ${depois.sequenciaAtual} pares seguidos com frase marcada.`;
+          const combo = piscadas(depois.sequenciaAtual >= 5 ? "combo-grande" : "combo", {
+            n: depois.sequenciaAtual,
+          })[0];
+          if (combo) return combo;
           return `${depois.sequenciaAtual} pares seguidos com frase marcada. Leitura de quem revisa.`;
         }
         if (n === 0)
@@ -918,25 +930,4 @@ function falaUmaVez(x: EntradaDaFalaDoJogo): FalaDoJogo {
   const frases = linhas.slice(0, 2).map(paraOTerminal);
   if (frases.length === 0) frases.push(paraOTerminal(`Estou aqui, ${nome}.`));
   return { estado, frases, ...(padrao ? { padrao } : {}) };
-}
-
-// ─── O recado do Luigi para a Alicia ─────────────────────────────────────────
-
-/**
- * Pedido do Luigi (2026-12-09), palavra por palavra: não editar sem ele. Cada
- * linha é digitada de uma vez, com pausa entre elas. O coração roxo do fim
- * ("Missão aceita. 💜") é desenhado em pixel ao lado da fala, porque a fonte
- * do terminal não tem emoji.
- */
-export const RECADO_DO_LUIGI: readonly string[] = [
-  "Alicia, antes da colheita, uma tarefa especial.",
-  "O Luigi me programou para te lembrar de que ele te ama. E sempre vai amar.",
-  "Essa tarefa não tem prazo para terminar.",
-  "Então, enquanto existir computação, eu vou estar aqui guardando este momento.",
-  "Missão aceita.",
-];
-
-/** O recado só existe para a Alicia; para qualquer outra pessoa, null. */
-export function recadoParaAvaliador(avaliador: string): readonly string[] | null {
-  return avaliador === AVALIADORA_DAS_PISCADELAS ? RECADO_DO_LUIGI : null;
 }

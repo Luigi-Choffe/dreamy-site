@@ -75,6 +75,9 @@ async function copyStore(from: OutboundStore, to: OutboundStore): Promise<Record
   const ensinamentos = await from.ensinamentos();
   await to.saveEnsinamentos(ensinamentos);
   counts.ensinamentos = ensinamentos.length;
+  const temporadas = await from.temporadas();
+  await to.saveTemporadas(temporadas);
+  counts.temporadas = temporadas.length;
   let suppressed = 0;
   for (const s of await from.suppressions()) {
     if (await to.suppress({ email: s.email, reason: s.reason, origin: s.origin })) suppressed += 1;
@@ -155,6 +158,7 @@ async function main(): Promise<void> {
       caixa: (await pg.caixaEstado()).length,
       pesquisas: (await pg.pesquisas()).length,
       ensinamentos: (await pg.ensinamentos()).length,
+      temporadas: (await pg.temporadas()).length,
       events: (await pg.events()).length,
     };
     printCounts("Banco (Postgres):", counts);

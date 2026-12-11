@@ -1,4 +1,5 @@
 import type { Ensinamento } from "./ensinar-core";
+import type { TemporadaDoc } from "./temporada";
 import fs from "node:fs/promises";
 import { unlinkSync } from "node:fs";
 import { hostname } from "node:os";
@@ -67,6 +68,7 @@ const COLLECTIONS = {
   caixa: "caixa.json",
   pesquisas: "pesquisas.json",
   ensinamentos: "ensinamentos.json",
+  temporadas: "temporadas.json",
 } as const;
 
 type CollectionName = keyof typeof COLLECTIONS;
@@ -175,6 +177,10 @@ export interface OutboundStore {
   ensinamentos(): Promise<Ensinamento[]>;
   saveEnsinamentos(rows: Ensinamento[]): Promise<void>;
 
+  /* Temporada da Alicia no Calibrador (experiência; nunca lida pela calibragem nem pelo motor) */
+  temporadas(): Promise<TemporadaDoc[]>;
+  saveTemporadas(rows: TemporadaDoc[]): Promise<void>;
+
   events(): Promise<OutboundEvent[]>;
   /** Append-only com dedupe por sourceKey. Retorna true se registrou. */
   appendEvent(event: Omit<OutboundEvent, "id" | "recordedAt">): Promise<boolean>;
@@ -279,6 +285,8 @@ export function openFileStore(dir = outboundDir()): OutboundStore {
     savePesquisas: (rows) => saveCollection("pesquisas", rows),
     ensinamentos: () => collection<Ensinamento>("ensinamentos"),
     saveEnsinamentos: (rows) => saveCollection("ensinamentos", rows),
+    temporadas: () => collection<TemporadaDoc>("temporadas"),
+    saveTemporadas: (rows) => saveCollection("temporadas", rows),
 
     events: readEvents,
     async appendEvent(event) {

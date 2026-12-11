@@ -21,12 +21,11 @@ import {
   type OperacaoDePar,
   type VencedoraDoPar,
 } from "@/lib/outbound/calibragem-pares";
+import type { TemaDaTemporada1 } from "@/lib/outbound/temporada";
 import {
-  AVALIADORA_DAS_PISCADELAS,
   conquistasNovas,
   falaDoMork,
   placarDoJogo,
-  recadoParaAvaliador,
   type EventoDoJogo,
   type FalaDoJogo,
   type IdDaConquista,
@@ -38,7 +37,16 @@ import { cn } from "@/lib/utils/cn";
 import { ensinarComEstado } from "../ensinar-actions";
 import { gravarParesAction, type ResultadoDosPares } from "./actions";
 import { fluxoDeParesInicial, passoDePar, type AcaoDePar } from "./fluxo-pares";
-import { CarimbosQueBatem, Colofao, Confete, MesaDoJogo, RecadoDoMork, useSom, type OutroAvaliador } from "./jogo";
+import {
+  CarimbosDoTema,
+  CarimbosQueBatem,
+  Colofao,
+  Confete,
+  MesaDoJogo,
+  RecadoDoMork,
+  useSom,
+  type OutroAvaliador,
+} from "./jogo";
 
 /**
  * Modo por pares do Calibrador (docs/CALIBRAGEM-PARES.md): duas cartas para o
@@ -553,6 +561,7 @@ export function CalibradorDePares({
   foraDosPares,
   outro,
   hrefDoOutro,
+  temporada1,
 }: {
   lote: string;
   lotes: LoteNoSeletor[];
@@ -569,6 +578,8 @@ export function CalibradorDePares({
   outro?: OutroAvaliador;
   /** Link para a outra pessoa jogar o mesmo lote. */
   hrefDoOutro?: string;
+  /** Tema LOCAL de quem avalia (docs/TEMPORADAS.md): piscadelas, carimbos, colofão e recado. */
+  temporada1?: TemaDaTemporada1;
 }) {
   const id = useId();
   const router = useRouter();
@@ -591,7 +602,8 @@ export function CalibradorDePares({
   const raizRef = useRef<HTMLDivElement>(null);
 
   // ─── O jogo: tudo sai das escolhas gravadas (recarregar devolve o mesmo placar) ───
-  const piscadelas = avaliador === AVALIADORA_DAS_PISCADELAS;
+  // Piscadelas só com tema local (falas e carimbos); sem tema, o jogo de sempre.
+  const piscadas = temporada1 ? { falas: temporada1.falas, carimbos: temporada1.carimbos } : undefined;
   const paresDoJogo = useMemo<ParDoJogo[]>(
     () =>
       fluxo.pares.flatMap((p) => {
@@ -613,7 +625,7 @@ export function CalibradorDePares({
       antes: placar,
       depois: placar,
       seq: 0,
-      piscadelas,
+      piscadas,
     }),
   );
   const falaSeq = useRef(1);
@@ -623,8 +635,8 @@ export function CalibradorDePares({
   const [filaDeCarimbos, setFilaDeCarimbos] = useState<Array<{ id: IdDaConquista; k: number }>>([]);
   const [ganho, setGanho] = useState<{ n: number; k: number } | null>(null);
   const [festa, setFesta] = useState(false);
-  // O recado do Luigi para a Alicia: abre no fim do lote, antes da colheita, e dá para rever depois.
-  const recadoDoLuigi = recadoParaAvaliador(avaliador);
+  // O recado do tema local: abre no fim do lote, antes da colheita, e dá para rever depois.
+  const recadoDoLuigi = temporada1?.recado;
   const [recado, setRecado] = useState(false);
   const fecharRecado = useCallback(() => {
     setRecado(false);
@@ -683,7 +695,7 @@ export function CalibradorDePares({
       seq: falaSeq.current,
       ultima: fala.frases.join(" "),
       ditos: ditos.current,
-      piscadelas,
+      piscadas,
     });
     falaSeq.current += 1;
     if (nova.padrao) ditos.current = [...ditos.current, nova.padrao];
@@ -785,271 +797,280 @@ export function CalibradorDePares({
   );
 
   return (
-    <div ref={raizRef} className={cn(!fluxo.resumo && "pb-[calc(var(--doca,9rem)+1.5rem)]")}>
-      <p aria-live="polite" className="sr-only">
-        {aviso}
-      </p>
-      <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
-        <div className="min-w-0">
-          <p className="eyebrow">Calibrador · por pares</p>
-          <h1 ref={tituloRef} tabIndex={-1} className="mt-1 font-display text-h3 font-bold outline-none">
-            {fluxo.resumo ? "Suas escolhas" : "Qual das duas você enviaria?"}
-          </h1>
-          <p className="mt-1 text-small text-foreground-muted">
-            Avaliando como <strong className="font-semibold text-foreground">{rotuloDoAvaliador}</strong>
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div className="flex items-center gap-2">
-            <label htmlFor={`${id}-lote`} className="text-xs font-semibold text-foreground">
-              Lote
-            </label>
-            <select
-              id={`${id}-lote`}
-              value={lote}
-              disabled={trocandoLote}
-              onChange={(e) => trocarLote(e.target.value)}
-              className={cn(
-                "max-w-[15rem] rounded-full border border-border-strong bg-surface px-3 py-1.5 text-xs font-semibold text-foreground disabled:opacity-60",
-                FOCO,
-              )}
-            >
-              {lotes.map((l) => (
-                <option key={l.lote} value={l.lote}>
-                  {l.lote} ({l.lote === lote ? feitos : l.avaliadas} de {l.total})
-                </option>
-              ))}
-            </select>
-            {trocandoLote ? <span className="text-xs text-foreground-muted">abrindo</span> : null}
+    <CarimbosDoTema.Provider value={temporada1?.carimbos}>
+      <div ref={raizRef} className={cn(!fluxo.resumo && "pb-[calc(var(--doca,9rem)+1.5rem)]")}>
+        <p aria-live="polite" className="sr-only">
+          {aviso}
+        </p>
+        <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
+          <div className="min-w-0">
+            <p className="eyebrow">Calibrador · por pares</p>
+            <h1 ref={tituloRef} tabIndex={-1} className="mt-1 font-display text-h3 font-bold outline-none">
+              {fluxo.resumo ? "Suas escolhas" : "Qual das duas você enviaria?"}
+            </h1>
+            <p className="mt-1 text-small text-foreground-muted">
+              Avaliando como <strong className="font-semibold text-foreground">{rotuloDoAvaliador}</strong>
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={som.alternar}
-            aria-pressed={som.ligado}
-            className={cn(
-              "rounded-sm text-xs text-foreground-muted underline underline-offset-2 hover:text-foreground",
-              FOCO,
-            )}
-          >
-            {som.ligado ? "Som ligado" : "Som desligado"}
-          </button>
-          {centralHref ? (
-            <Link
-              href={centralHref}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex items-center gap-2">
+              <label htmlFor={`${id}-lote`} className="text-xs font-semibold text-foreground">
+                Lote
+              </label>
+              <select
+                id={`${id}-lote`}
+                value={lote}
+                disabled={trocandoLote}
+                onChange={(e) => trocarLote(e.target.value)}
+                className={cn(
+                  "max-w-[15rem] rounded-full border border-border-strong bg-surface px-3 py-1.5 text-xs font-semibold text-foreground disabled:opacity-60",
+                  FOCO,
+                )}
+              >
+                {lotes.map((l) => (
+                  <option key={l.lote} value={l.lote}>
+                    {l.lote} ({l.lote === lote ? feitos : l.avaliadas} de {l.total})
+                  </option>
+                ))}
+              </select>
+              {trocandoLote ? <span className="text-xs text-foreground-muted">abrindo</span> : null}
+            </div>
+            <button
+              type="button"
+              onClick={som.alternar}
+              aria-pressed={som.ligado}
               className={cn(
                 "rounded-sm text-xs text-foreground-muted underline underline-offset-2 hover:text-foreground",
                 FOCO,
               )}
             >
-              Central
-            </Link>
-          ) : null}
-        </div>
-      </header>
-
-      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex min-w-[12rem] flex-1 items-center gap-3">
-          <p className="shrink-0 text-small font-semibold text-foreground tabular-nums">
-            {fluxo.resumo ? `${feitos} de ${total} escolhidos` : `Par ${fluxo.atual + 1} de ${total}`}
-          </p>
-          <div
-            role="progressbar"
-            aria-label="Pares escolhidos no lote"
-            aria-valuemin={0}
-            aria-valuemax={total}
-            aria-valuenow={feitos}
-            className="sr-only"
-          />
-        </div>
-        {fluxo.resumo ? null : (
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => despachar({ tipo: "anterior" })}
-              disabled={fluxo.atual === 0}
-              className={BOTAO_MIUDO}
-            >
-              Par anterior <Tecla>U</Tecla>
+              {som.ligado ? "Som ligado" : "Som desligado"}
             </button>
-            <button type="button" onClick={() => despachar({ tipo: "resumo", aberto: true })} className={BOTAO_MIUDO}>
-              Ver resumo
-            </button>
+            {centralHref ? (
+              <Link
+                href={centralHref}
+                className={cn(
+                  "rounded-sm text-xs text-foreground-muted underline underline-offset-2 hover:text-foreground",
+                  FOCO,
+                )}
+              >
+                Central
+              </Link>
+            ) : null}
           </div>
-        )}
-        <div className="ml-auto">
-          <EstadoDaGravacao sincronia={sincronia} aoTentar={tentarAgora} />
-        </div>
-      </div>
-      {sincronia.perdidas > 0 && sincronia.fase !== "erro" ? (
-        <p role="alert" className="mt-2 rounded-lg bg-warning-soft px-3 py-2 text-xs text-foreground">
-          {sincronia.perdidas} {sincronia.perdidas === 1 ? "escolha não entrou" : "escolhas não entraram"} no banco
-          {sincronia.erro ? ` (${sincronia.erro})` : ": o lote deve ter sido importado de novo"}. Recarregue a página.
-        </p>
-      ) : null}
-      <MesaDoJogo
-        placar={placar}
-        fala={fala}
-        pares={paresDoJogo}
-        salvas={fluxo.salvas}
-        atual={parNaTela}
-        avaliador={avaliador}
-        comLaco={piscadelas}
-        ganho={ganho}
-        aoIr={(chave) => despachar({ tipo: "rever", chave })}
-        carimbos={<CarimbosQueBatem fila={filaDeCarimbos} avaliador={avaliador} aoSumir={sumirCarimbo} />}
-      />
-      {recado && recadoDoLuigi ? <RecadoDoMork frases={recadoDoLuigi} aoFechar={fecharRecado} /> : null}
-      {festa ? <Confete key="festa" /> : null}
-      {foraDosPares > 0 ? (
-        <p className="mt-2 text-xs text-foreground-muted">
-          {foraDosPares} {foraDosPares === 1 ? "carta deste lote está" : "cartas deste lote estão"} fora de par e não
-          aparecem aqui.
-        </p>
-      ) : null}
+        </header>
 
-      {fluxo.resumo || !atual ? (
-        <>
-          {feitos >= total && total > 0 ? (
-            <Colofao
-              placar={placar}
-              pares={paresDoJogo}
-              salvas={fluxo.salvas}
-              avaliador={avaliador}
-              rotulo={rotuloDoAvaliador}
-              piscadelas={piscadelas}
-              outro={outro}
-              hrefDoOutro={hrefDoOutro}
-              aoRever={(chave) => despachar({ tipo: "rever", chave })}
-              aoAbrirRecado={recadoDoLuigi ? () => setRecado(true) : undefined}
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex min-w-[12rem] flex-1 items-center gap-3">
+            <p className="shrink-0 text-small font-semibold text-foreground tabular-nums">
+              {fluxo.resumo ? `${feitos} de ${total} escolhidos` : `Par ${fluxo.atual + 1} de ${total}`}
+            </p>
+            <div
+              role="progressbar"
+              aria-label="Pares escolhidos no lote"
+              aria-valuemin={0}
+              aria-valuemax={total}
+              aria-valuenow={feitos}
+              className="sr-only"
             />
-          ) : null}
-          <ResumoDosPares
-            semCabecalho={feitos >= total && total > 0}
-            pares={fluxo.pares.map((p) => porChave.get(p.chave)).filter((p): p is ParNaTela => Boolean(p))}
-            salvas={fluxo.salvas}
-            aoRever={(chave) => despachar({ tipo: "rever", chave })}
-            aoVoltar={() => despachar({ tipo: "resumo", aberto: false })}
+          </div>
+          {fluxo.resumo ? null : (
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => despachar({ tipo: "anterior" })}
+                disabled={fluxo.atual === 0}
+                className={BOTAO_MIUDO}
+              >
+                Par anterior <Tecla>U</Tecla>
+              </button>
+              <button type="button" onClick={() => despachar({ tipo: "resumo", aberto: true })} className={BOTAO_MIUDO}>
+                Ver resumo
+              </button>
+            </div>
+          )}
+          <div className="ml-auto">
+            <EstadoDaGravacao sincronia={sincronia} aoTentar={tentarAgora} />
+          </div>
+        </div>
+        {sincronia.perdidas > 0 && sincronia.fase !== "erro" ? (
+          <p role="alert" className="mt-2 rounded-lg bg-warning-soft px-3 py-2 text-xs text-foreground">
+            {sincronia.perdidas} {sincronia.perdidas === 1 ? "escolha não entrou" : "escolhas não entraram"} no banco
+            {sincronia.erro ? ` (${sincronia.erro})` : ": o lote deve ter sido importado de novo"}. Recarregue a página.
+          </p>
+        ) : null}
+        <MesaDoJogo
+          placar={placar}
+          fala={fala}
+          pares={paresDoJogo}
+          salvas={fluxo.salvas}
+          atual={parNaTela}
+          avaliador={avaliador}
+          comLaco={temporada1?.laco === true}
+          ganho={ganho}
+          aoIr={(chave) => despachar({ tipo: "rever", chave })}
+          carimbos={<CarimbosQueBatem fila={filaDeCarimbos} avaliador={avaliador} aoSumir={sumirCarimbo} />}
+        />
+        {recado && recadoDoLuigi ? (
+          <RecadoDoMork
+            frases={recadoDoLuigi}
+            aoFechar={fecharRecado}
+            laco={temporada1?.laco === true}
+            coracao={temporada1?.coracaoNoFim === true}
           />
-        </>
-      ) : (
-        <main className="mt-5">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <p className="text-small text-foreground">
-              Para{" "}
-              {atual.foraDaBase ? (
-                "um contato que saiu da base"
-              ) : (
-                <>
-                  <strong className="font-semibold">{atual.primeiroNome}</strong>
-                  {atual.cargo ? `, ${atual.cargo}` : ""}
-                  {atual.empresa ? ` · ${atual.empresa}` : ""}
-                </>
-              )}
-            </p>
-            <p className="text-xs text-foreground-muted">
-              Toque numa frase: uma vez marca <span className="font-semibold text-error">ruim</span>, duas marca{" "}
-              <span className="font-semibold text-brand-strong">boa</span>, três limpa.
-            </p>
-          </div>
-          {atual.fatos.length > 0 ? (
-            <details className="mt-2 rounded-xl border border-border bg-surface px-4 py-2.5">
-              <summary className={cn("cursor-pointer rounded-sm text-small font-semibold text-foreground", FOCO)}>
-                O que sabemos deste lead
-              </summary>
-              <ul className="mt-2 flex flex-col gap-1.5 text-small text-foreground">
-                {atual.fatos.map((f, i) => (
-                  <li key={i} className="border-l-2 border-border-strong pl-2.5">
-                    {f}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
+        ) : null}
+        {festa ? <Confete key="festa" /> : null}
+        {foraDosPares > 0 ? (
+          <p className="mt-2 text-xs text-foreground-muted">
+            {foraDosPares} {foraDosPares === 1 ? "carta deste lote está" : "cartas deste lote estão"} fora de par e não
+            aparecem aqui.
+          </p>
+        ) : null}
 
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-            {(["A", "B"] as const).map((lado) => (
-              <CartaDoPar
-                key={`${atual.chave}-${lado}`}
-                lado={lado}
-                carta={atual[lado]}
-                escolhida={rascunho.vencedora === lado}
-                descartada={rascunho.vencedora !== null && rascunho.vencedora !== lado}
-                marcas={rascunho.frases[lado]}
-                aoMarcar={(frase) => despachar({ tipo: "marcar", lado, frase })}
-                assinatura={assinatura}
-                mostrarAtributos={rascunho.vencedora !== null}
+        {fluxo.resumo || !atual ? (
+          <>
+            {feitos >= total && total > 0 ? (
+              <Colofao
+                placar={placar}
+                pares={paresDoJogo}
+                salvas={fluxo.salvas}
                 avaliador={avaliador}
-                isDemo={isDemo}
+                rotulo={rotuloDoAvaliador}
+                {...(temporada1 ? { temporada1 } : {})}
+                outro={outro}
+                hrefDoOutro={hrefDoOutro}
+                aoRever={(chave) => despachar({ tipo: "rever", chave })}
+                aoAbrirRecado={recadoDoLuigi ? () => setRecado(true) : undefined}
               />
-            ))}
-          </div>
+            ) : null}
+            <ResumoDosPares
+              semCabecalho={feitos >= total && total > 0}
+              pares={fluxo.pares.map((p) => porChave.get(p.chave)).filter((p): p is ParNaTela => Boolean(p))}
+              salvas={fluxo.salvas}
+              aoRever={(chave) => despachar({ tipo: "rever", chave })}
+              aoVoltar={() => despachar({ tipo: "resumo", aberto: false })}
+            />
+          </>
+        ) : (
+          <main className="mt-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <p className="text-small text-foreground">
+                Para{" "}
+                {atual.foraDaBase ? (
+                  "um contato que saiu da base"
+                ) : (
+                  <>
+                    <strong className="font-semibold">{atual.primeiroNome}</strong>
+                    {atual.cargo ? `, ${atual.cargo}` : ""}
+                    {atual.empresa ? ` · ${atual.empresa}` : ""}
+                  </>
+                )}
+              </p>
+              <p className="text-xs text-foreground-muted">
+                Toque numa frase: uma vez marca <span className="font-semibold text-error">ruim</span>, duas marca{" "}
+                <span className="font-semibold text-brand-strong">boa</span>, três limpa.
+              </p>
+            </div>
+            {atual.fatos.length > 0 ? (
+              <details className="mt-2 rounded-xl border border-border bg-surface px-4 py-2.5">
+                <summary className={cn("cursor-pointer rounded-sm text-small font-semibold text-foreground", FOCO)}>
+                  O que sabemos deste lead
+                </summary>
+                <ul className="mt-2 flex flex-col gap-1.5 text-small text-foreground">
+                  {atual.fatos.map((f, i) => (
+                    <li key={i} className="border-l-2 border-border-strong pl-2.5">
+                      {f}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
 
-          <div
-            ref={docaRef}
-            className="fixed inset-x-0 bottom-0 z-20 border-t border-border-strong/60 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_-16px_rgb(11_11_12/0.25)]"
-          >
-            <div className="mx-auto flex max-w-[76rem] flex-col gap-2.5">
-              <div role="group" aria-label="Qual você enviaria" className="grid grid-cols-3 gap-2">
-                {(["A", "B", "nenhuma"] as const).map((v) => {
-                  const ativo = rascunho.vencedora === v;
-                  return (
-                    <button
-                      key={v}
-                      type="button"
-                      aria-pressed={ativo}
-                      onClick={() => escolher(v)}
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+              {(["A", "B"] as const).map((lado) => (
+                <CartaDoPar
+                  key={`${atual.chave}-${lado}`}
+                  lado={lado}
+                  carta={atual[lado]}
+                  escolhida={rascunho.vencedora === lado}
+                  descartada={rascunho.vencedora !== null && rascunho.vencedora !== lado}
+                  marcas={rascunho.frases[lado]}
+                  aoMarcar={(frase) => despachar({ tipo: "marcar", lado, frase })}
+                  assinatura={assinatura}
+                  mostrarAtributos={rascunho.vencedora !== null}
+                  avaliador={avaliador}
+                  isDemo={isDemo}
+                />
+              ))}
+            </div>
+
+            <div
+              ref={docaRef}
+              className="fixed inset-x-0 bottom-0 z-20 border-t border-border-strong/60 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_-16px_rgb(11_11_12/0.25)]"
+            >
+              <div className="mx-auto flex max-w-[76rem] flex-col gap-2.5">
+                <div role="group" aria-label="Qual você enviaria" className="grid grid-cols-3 gap-2">
+                  {(["A", "B", "nenhuma"] as const).map((v) => {
+                    const ativo = rascunho.vencedora === v;
+                    return (
+                      <button
+                        key={v}
+                        type="button"
+                        aria-pressed={ativo}
+                        onClick={() => escolher(v)}
+                        className={cn(
+                          "inline-flex min-h-12 items-center justify-center gap-1.5 rounded-2xl border-2 px-2 font-display text-small font-bold sm:text-body",
+                          FOCO,
+                          ativo
+                            ? v === "nenhuma"
+                              ? "border-error bg-error-soft text-error"
+                              : "border-brand-strong bg-brand text-brand-ink"
+                            : "border-foreground bg-white text-foreground hover:bg-surface-hover",
+                        )}
+                      >
+                        {v === "nenhuma" ? "Nenhuma serve" : `Enviaria a ${v}`}
+                        <Tecla>{v === "nenhuma" ? "N" : v}</Tecla>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-end gap-2">
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor={`${id}-comentario`} className="sr-only">
+                      Comentário sobre o par, se quiser
+                    </label>
+                    <textarea
+                      id={`${id}-comentario`}
+                      rows={1}
+                      maxLength={2000}
+                      value={rascunho.comentario}
+                      placeholder="Comentário, se quiser"
+                      onChange={(e) => despachar({ tipo: "comentario", texto: e.target.value })}
+                      onBlur={() => despachar({ tipo: "guardar" })}
                       className={cn(
-                        "inline-flex min-h-12 items-center justify-center gap-1.5 rounded-2xl border-2 px-2 font-display text-small font-bold sm:text-body",
+                        "block [field-sizing:content] max-h-24 min-h-11 w-full resize-none rounded-xl border border-border-strong bg-white px-3 py-2.5 text-small text-foreground placeholder:text-foreground-subtle",
                         FOCO,
-                        ativo
-                          ? v === "nenhuma"
-                            ? "border-error bg-error-soft text-error"
-                            : "border-brand-strong bg-brand text-brand-ink"
-                          : "border-foreground bg-white text-foreground hover:bg-surface-hover",
                       )}
-                    >
-                      {v === "nenhuma" ? "Nenhuma serve" : `Enviaria a ${v}`}
-                      <Tecla>{v === "nenhuma" ? "N" : v}</Tecla>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="flex items-end gap-2">
-                <div className="min-w-0 flex-1">
-                  <label htmlFor={`${id}-comentario`} className="sr-only">
-                    Comentário sobre o par, se quiser
-                  </label>
-                  <textarea
-                    id={`${id}-comentario`}
-                    rows={1}
-                    maxLength={2000}
-                    value={rascunho.comentario}
-                    placeholder="Comentário, se quiser"
-                    onChange={(e) => despachar({ tipo: "comentario", texto: e.target.value })}
-                    onBlur={() => despachar({ tipo: "guardar" })}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={proximo}
+                    disabled={!rascunho.vencedora}
                     className={cn(
-                      "block [field-sizing:content] max-h-24 min-h-11 w-full resize-none rounded-xl border border-border-strong bg-white px-3 py-2.5 text-small text-foreground placeholder:text-foreground-subtle",
+                      "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-foreground px-5 font-display text-body font-bold text-background hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40",
                       FOCO,
                     )}
-                  />
+                  >
+                    {feitos + (fluxo.salvas[atual.chave] ? 0 : 1) >= total ? "Concluir" : "Próximo"}
+                    <Tecla>Enter</Tecla>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={proximo}
-                  disabled={!rascunho.vencedora}
-                  className={cn(
-                    "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-foreground px-5 font-display text-body font-bold text-background hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40",
-                    FOCO,
-                  )}
-                >
-                  {feitos + (fluxo.salvas[atual.chave] ? 0 : 1) >= total ? "Concluir" : "Próximo"}
-                  <Tecla>Enter</Tecla>
-                </button>
               </div>
             </div>
-          </div>
-        </main>
-      )}
-    </div>
+          </main>
+        )}
+      </div>
+    </CarimbosDoTema.Provider>
   );
 }

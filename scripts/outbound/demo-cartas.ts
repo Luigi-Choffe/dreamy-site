@@ -357,7 +357,8 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
   }
 
   // Rodada 04 (guia v4, GUIA-VOZ-V4.md): carta única S4 com as ideias candidatas e
-  // três assuntos alternativos. O Luigi avaliou as 8; a Alicia, 5. Texto inventado.
+  // três assuntos alternativos. 16 cartas, como o lote real: o Luigi avaliou todas; a
+  // Alicia, nenhuma (a Temporada 2 dela começa do zero no demo). Texto inventado.
   const V4: Array<{
     assuntos: (n: string, e: string) => [string, string, string];
     ideias: Array<{ oQue: string; paraQuem: string; porQueAgora: string; caramba: number }>;
@@ -462,8 +463,8 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
         `Oi ${n}, tudo bem?\n\nVi que a ${e} abriu uma clínica nova no interior. Imagino que esteja sendo um ano cheio.\n\nTive uma ideia: um aplicativo em que o paciente marca o retorno, recebe o lembrete e vê as orientações do médico depois da consulta. Com uma unidade em outra cidade, é comum o paciente precisar de mais apoio entre uma consulta e outra.\n\nSou o Luigi, cofundador da Dreamy, uma software house de São Paulo, e esse é o tipo de coisa que a gente constrói.\n\nSe fizer sentido para você, vamos marcar um bate-papo?`,
     },
   ];
-  for (let i = 0; i < 8; i += 1) {
-    const contato = antigos[(i * 5 + 2) % antigos.length] as Contact;
+  for (let i = 0; i < 16; i += 1) {
+    const contato = antigos[(i * 3 + 1) % antigos.length] as Contact;
     const modelo = V4[i % V4.length] as (typeof V4)[number];
     const nome = contato.nome;
     const empresa = contato.empresa ?? "empresa";
@@ -480,7 +481,6 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
     const avaliacoes: Record<string, LetterAvaliacao> = {
       luigi: nota(i % 4 === 3 ? "nao_enviaria" : "enviaria", "luigi", em(0.05)),
     };
-    if (i < 5) avaliacoes.alicia = nota(i % 3 === 2 ? "nao_enviaria" : "enviaria", "alicia", em(0.04));
     letters.push({
       ...base,
       estrategia: "S4",
@@ -496,7 +496,6 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
       avaliacao: avaliacoes.luigi,
       escolhasRapidas: {
         luigi: { assunto: ([1, 0, 1, 2] as const)[i % 4], ideia: escolhida, em: em(0.05), por: "luigi" },
-        ...(i < 5 ? { alicia: { assunto: ([1, 1, 0, 2, 1] as const)[i], em: em(0.04), por: "alicia" } } : {}),
       },
     });
   }

@@ -1,0 +1,297 @@
+import { z } from "zod";
+
+/**
+ * O TEMA de uma temporada do Calibrador (docs/TEMPORADAS.md). O motor
+ * (motor.ts) é genérico e vive no git; o tema diz o que cada evento vira na
+ * tela: efeito, arte, falas do MORK, figurinhas, marcos, pausa, bichinhos,
+ * doação e recado final.
+ *
+ * Tema pessoal mora FORA do git, em `.outbound/temporadas/<avaliador>/`
+ * (tema.json + arte/*.svg), lido no servidor por local.ts. Sem ele vale o
+ * TEMA_NEUTRO daqui: elegante, sem referência a ninguém. Módulo PURO (zod),
+ * seguro para o cliente.
+ *
+ * Textos aceitam marcadores: {nome} (quem avalia), {total} (cartas do lote),
+ * {kg} (quilos da doação), {casa} (nome da casa escolhida), {n} (contagem).
+ */
+
+export const EFEITOS = ["voo", "carimbo", "traco", "varredura", "escrita", "chuva", "surge", "confete-forma"] as const;
+export type Efeito = (typeof EFEITOS)[number];
+
+export const EVENTOS = ["enviaria", "nao_enviaria", "assunto", "ideia", "reescreveu", "alimentou"] as const;
+export type EventoDoTema = (typeof EVENTOS)[number];
+
+const cor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "cor em hex de 6 dígitos, como #6b3fa0");
+const texto = (max: number) => z.string().trim().min(1, "texto vazio").max(max, `até ${max} caracteres`);
+/** Nome de arte: o arquivo `arte/<nome>.svg` do tema (ou uma arte neutra embutida). */
+export const NOME_DE_ARTE_RE = /^[a-z0-9-]{1,40}$/;
+const nomeDeArte = z.string().regex(NOME_DE_ARTE_RE, "nome de arte: letras minúsculas, números e hífen");
+const idSimples = z.string().regex(/^[a-z0-9-]{1,40}$/, "id: letras minúsculas, números e hífen");
+const frequencia = z.number().min(80).max(2400);
+
+export const reacaoSchema = z.object({
+  efeito: z.enum(EFEITOS),
+  /** A arte principal (o alvo, no voo). */
+  arte: nomeDeArte.optional(),
+  /** Só no voo: o que voa até a arte. */
+  objeto: nomeDeArte.optional(),
+  /** Carimbo, varredura e surge: um texto curto junto do desenho. */
+  texto: texto(48).optional(),
+  /** Confete-forma: quantas cópias da arte. */
+  copias: z.number().int().min(2).max(12).optional(),
+  /** Surge: notinhas subindo junto. */
+  notas: z.boolean().optional(),
+  /** Duração do movimento (a regra da casa: de 0,6 a 1,5 s). */
+  duracaoMs: z.number().int().min(600).max(1500).optional(),
+  /** Falas do MORK, em rodízio (a primeira só na primeira vez). */
+  falas: z.array(texto(180)).max(12).default([]),
+  /** Figurinha que a ação dá (id de `figurinhas`). */
+  figurinha: idSimples.optional(),
+  /** Som opcional (só toca com o som ligado): notas em Hz. */
+  som: z.array(frequencia).max(8).optional(),
+});
+export type ReacaoDoTema = z.infer<typeof reacaoSchema>;
+
+export const figurinhaSchema = z.object({
+  id: idSimples,
+  nome: texto(40),
+  como: texto(80),
+  arte: nomeDeArte,
+  rara: z.boolean().optional(),
+});
+export type FigurinhaDoTema = z.infer<typeof figurinhaSchema>;
+
+export const marcoSchema = z.object({
+  /** Quantas cartas avaliadas disparam o marco. */
+  cartas: z.number().int().min(1).max(500),
+  titulo: texto(120),
+  reacao: reacaoSchema,
+  /** Depois do marco, o MORK passa a usar esta arte como acessório (no balão e no final). */
+  acessorio: nomeDeArte.optional(),
+});
+export type MarcoDoTema = z.infer<typeof marcoSchema>;
+
+export const casaSchema = z.object({
+  id: idSimples,
+  nome: texto(40),
+  lema: texto(90),
+  acento: cor,
+  suave: cor,
+});
+export type CasaDoTema = z.infer<typeof casaSchema>;
+
+/** Chaves das falas com piscadela do jogo por pares (calibragem-jogo.ts `falaDoMork`). */
+export const CHAVES_DE_PISCADELA = [
+  "inicio",
+  "lote-ja-impresso",
+  "fechou",
+  "nenhuma",
+  "venceu-sempre",
+  "boa",
+  "ruim",
+  "comentou",
+  "etapa",
+  "combo",
+  "combo-grande",
+] as const;
+
+const temporada1Schema = z
+  .object({
+    /** Boas-vindas do modo por pares. Marcador: {nome}. */
+    boasVindas: z.object({ titulo: texto(80), texto: texto(600), botao: texto(40).optional() }).optional(),
+    /** Nomes alternativos dos carimbos do jogo por pares (id do carimbo -> nome). */
+    carimbos: z.record(z.string().regex(/^[a-z-]{1,40}$/), texto(40)).optional(),
+    /**
+     * Falas com piscadela (uma a cada três, no máximo; algumas valem sempre).
+     * Marcadores: {nome}, {total}, {n}, {trecho}, {faltam}, {etapa}, {venceu}, {licao}.
+     */
+    falas: z.partialRecord(z.enum(CHAVES_DE_PISCADELA), z.array(texto(200)).min(1).max(8)).optional(),
+    /** Colofão do fim do lote por pares. Marcador: {nome}. */
+    colofao: z.object({ eyebrow: texto(40), titulo: texto(80) }).optional(),
+    /** Bilhete no fim do colofão. Marcador: {nome}. */
+    bilhete: z.object({ texto: texto(500), assinatura: texto(60), destaque: texto(30).optional() }).optional(),
+    /** Recado do fim do lote por pares, uma linha por vez. */
+    recado: z.array(texto(200)).min(1).max(12).optional(),
+    /** Desenha o coração de pixel depois do recado. */
+    coracaoNoFim: z.boolean().optional(),
+    /** O MORK de pixel usa o laço no jogo por pares. */
+    laco: z.boolean().optional(),
+  })
+  .optional();
+
+export const temaSchema = z.object({
+  versao: z.literal(1),
+  /** Nome curto da temporada ("Temporada 2"). */
+  nome: texto(40),
+  paleta: z.object({ acento: cor, suave: cor }),
+  casas: z.array(casaSchema).max(6).optional(),
+  abertura: z.object({
+    envelope: texto(60),
+    /** Uma ou duas letras no selo de cera. */
+    selo: z.string().trim().min(1).max(2),
+    botaoSelo: texto(30),
+    eyebrow: texto(50),
+    titulo: texto(140),
+    texto: texto(700),
+    legendaCasas: texto(40).optional(),
+    botao: texto(40),
+    rodape: texto(140),
+  }),
+  eventos: z.object({
+    enviaria: reacaoSchema,
+    nao_enviaria: reacaoSchema,
+    assunto: reacaoSchema,
+    ideia: reacaoSchema,
+    reescreveu: reacaoSchema,
+    alimentou: reacaoSchema.optional(),
+  }),
+  figurinhas: z.array(figurinhaSchema).max(30),
+  marcos: z.array(marcoSchema).max(12).default([]),
+  pausa: z
+    .object({
+      titulo: texto(60),
+      texto: texto(200),
+      aceitar: texto(30),
+      recusar: texto(30),
+      arte: nomeDeArte.optional(),
+      reacao: reacaoSchema.optional(),
+    })
+    .optional(),
+  bichinhos: z
+    .object({
+      artes: z
+        .array(z.object({ arte: nomeDeArte, feliz: nomeDeArte.optional() }))
+        .min(1)
+        .max(3),
+      botao: texto(24),
+      porcao: z.object({ singular: texto(20), plural: texto(20) }),
+      /** Figurinha ganha na N-ésima porção servida. */
+      figurinhas: z
+        .array(z.object({ servidas: z.number().int().min(1).max(99), figurinha: idSimples }))
+        .max(6)
+        .default([]),
+      adotados: texto(80),
+      rotuloAdotados: texto(24),
+    })
+    .optional(),
+  doacao: z
+    .object({
+      kgPorAvaliacao: z.number().min(0).max(10),
+      kgPorReescrita: z.number().min(0).max(10),
+      rotuloContador: texto(40),
+      comoFunciona: texto(400),
+      fraseFinal: texto(200),
+      campoOng: z.object({ rotulo: texto(30), placeholder: texto(60) }),
+    })
+    .optional(),
+  final: z.object({
+    eyebrow: texto(60),
+    tituloFechou: texto(100),
+    tituloAberto: texto(100),
+    recadoTitulo: texto(60),
+    recado: z.array(texto(240)).max(10),
+  }),
+  temporada1: temporada1Schema,
+});
+
+export type Tema = z.infer<typeof temaSchema>;
+export type TemaDaTemporada1 = NonNullable<Tema["temporada1"]>;
+
+/** O tema já pronto para a tela: dados validados + as artes (SVG sanitizado) por nome. */
+export interface TemaCarregado {
+  tema: Tema;
+  /** Nome -> SVG. `estatica` é a mesma arte sem animação interna (movimento reduzido). */
+  artes: Record<string, { svg: string; estatica: string }>;
+  /** "local" quando veio de `.outbound/temporadas/<avaliador>/`; "neutro" quando não havia tema. */
+  origem: "local" | "neutro";
+}
+
+/** Troca {chave} pelos valores; marcador sem valor fica como está. */
+export function preencher(modelo: string, valores: Record<string, string | number | undefined>): string {
+  return modelo.replace(/\{(\w+)\}/g, (inteiro, chave: string) => {
+    const v = valores[chave];
+    return v === undefined ? inteiro : String(v);
+  });
+}
+
+/* ─── O tema neutro (vale para qualquer avaliador sem tema local) ─────────── */
+
+export const TEMA_NEUTRO: Tema = temaSchema.parse({
+  versao: 1,
+  nome: "Rodada de calibragem",
+  paleta: { acento: "#1f7a4d", suave: "#e6f4ec" },
+  abertura: {
+    envelope: "Para {nome}",
+    selo: "D",
+    botaoSelo: "Abrir o convite",
+    eyebrow: "Calibrador",
+    titulo: "{nome}, obrigado por ler estas cartas com a gente.",
+    texto:
+      "São {total} cartas. Em cada uma, diga se enviaria, toque no assunto que abriria e, se quiser, marque a ideia preferida ou reescreva do seu jeito. Nada é enviado daqui.",
+    botao: "Começar",
+    rodape: "Suas notas ficam com o seu nome, separadas das outras.",
+  },
+  eventos: {
+    enviaria: {
+      efeito: "voo",
+      objeto: "envelope",
+      arte: "alvo",
+      falas: ["Anotado: essa você enviaria.", "Mais uma aprovada por você.", "Guardado. O redator vai gostar."],
+      figurinha: "enviou",
+    },
+    nao_enviaria: {
+      efeito: "carimbo",
+      arte: "pasta",
+      texto: "NÃO ENVIARIA",
+      falas: ["Anotado: essa não sai.", "Boa leitura. Essa precisa mudar.", "Guardado com o motivo."],
+      figurinha: "barrou",
+    },
+    assunto: {
+      efeito: "traco",
+      arte: "traco",
+      falas: ["Assunto escolhido.", "Esse assunto ganhou um voto."],
+      figurinha: "assunto",
+    },
+    ideia: {
+      efeito: "varredura",
+      arte: "lupa",
+      texto: "ideia marcada",
+      falas: ["Ideia preferida anotada.", "Boa escolha de ideia."],
+      figurinha: "ideia",
+    },
+    reescreveu: {
+      efeito: "escrita",
+      arte: "lapis",
+      falas: ["Sua versão foi guardada. É o sinal que mais ensina."],
+      figurinha: "versao",
+    },
+  },
+  figurinhas: [
+    { id: "enviou", nome: "Enviaria", como: "Dizer que enviaria uma carta", arte: "alvo" },
+    { id: "barrou", nome: "Não enviaria", como: "Dizer que não enviaria", arte: "pasta" },
+    { id: "assunto", nome: "Assunto", como: "Escolher o assunto que abriria", arte: "traco" },
+    { id: "ideia", nome: "Ideia", como: "Marcar a ideia preferida", arte: "lupa" },
+    { id: "versao", nome: "Sua versão", como: "Reescrever uma carta", arte: "lapis", rara: true },
+    { id: "metade", nome: "Metade", como: "Chegar à metade do lote", arte: "estrela" },
+  ],
+  marcos: [
+    {
+      cartas: 8,
+      titulo: "Oito cartas avaliadas.",
+      reacao: {
+        efeito: "confete-forma",
+        arte: "estrela",
+        copias: 5,
+        falas: ["Oito cartas. Obrigado, {nome}."],
+        figurinha: "metade",
+      },
+    },
+  ],
+  final: {
+    eyebrow: "Calibrador",
+    tituloFechou: "Rodada encerrada. Obrigado, {nome}.",
+    tituloAberto: "A rodada continua quando você quiser.",
+    recadoTitulo: "Um recado do MORK",
+    recado: ["Cada nota sua vira regra para o redator. Obrigado pelo tempo e pelo cuidado com cada carta."],
+  },
+});
