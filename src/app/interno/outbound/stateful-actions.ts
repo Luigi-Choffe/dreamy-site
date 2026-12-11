@@ -2,7 +2,7 @@
 
 import { pausarEnvioDeCartasAction, registerReplyAction } from "./actions";
 import { saveSettingsAction } from "./crm-actions";
-import { atribuirItemAction, createDemandAction } from "./demandas/actions";
+import { atribuirItemAction, createDemandAction, criarDemandaDaConversaAction } from "./demandas/actions";
 
 /**
  * Wrappers com ESTADO das actions de formulário (P1 #5/#7 do plano de
@@ -125,6 +125,17 @@ export interface EstadoAtribuicao extends EstadoForm {
 export async function atribuirItemComEstado(formData: FormData): Promise<EstadoAtribuicao> {
   try {
     const { nome } = await atribuirItemAction(formData);
+    return { ok: `Demanda criada para ${nome}`, nome, ts: Date.now() };
+  } catch (err) {
+    if (isNextControlFlow(err)) throw err;
+    return { error: err instanceof Error ? err.message : "Não deu certo agora. Tente de novo.", ts: Date.now() };
+  }
+}
+
+/** Chat com o time (etapa 4): a proposta do agente vira demanda só aqui, no clique confirmado. */
+export async function criarDemandaDaConversaComEstado(formData: FormData): Promise<EstadoAtribuicao> {
+  try {
+    const { nome } = await criarDemandaDaConversaAction(formData);
     return { ok: `Demanda criada para ${nome}`, nome, ts: Date.now() };
   } catch (err) {
     if (isNextControlFlow(err)) throw err;

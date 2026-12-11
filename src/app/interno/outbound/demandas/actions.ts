@@ -194,3 +194,74 @@ export async function atribuirItemAction(formData: FormData): Promise<{ nome: st
     return { nome: seat.nome, demandId: demand.id };
   });
 }
+
+/**
+ * "Criar demanda para X" a partir de uma proposta do chat (etapa 4). O agente
+ * só propõe; esta action roda no clique com confirmação. Mesmo caminho da
+ * bandeja: cadeira escolhida, ref para idempotência (uma demanda aberta por
+ * item), diário com quem criou e de qual conversa veio.
+ */
+export async function criarDemandaDaConversaAction(formData: FormData): Promise<{ nome: string; demandId: string }> {
+  const titulo = requiredString(formData, "titulo").slice(0, 120);
+  const cadeira = requiredString(formData, "cadeira");
+  const origem = String(formData.get("origem") ?? "");
+  const ref = String(formData.get("ref") ?? "").trim() || undefined;
+  const priority = formData.get("priority") === "alta" ? ("alta" as const) : ("normal" as const);
+  const seat = TEAM.find((s) => s.slug === cadeira && s.hired);
+  if (!seat) throw new Error("Agente não encontrado para esta demanda.");
+  const quemPropos = TEAM.find((s) => s.slug === origem)?.nome ?? "time";
+  if (ref && !/^(empresa|carta|lote|resposta):[\w.@-]{1,120}$/.test(ref))
+    throw new Error("Referência inválida na proposta.");
+  return withDemandContext(formData, "demand-conversa", async ({ store, isDemo, email }) => {
+    const [contacts, companies, pesquisas, letters, inbox, demands] = await Promise.all([
+      store.contacts(),
+      store.companies(),
+      store.pesquisas(),
+      store.letters(),
+      store.inbox(),
+      store.demands(),
+    ]);
+    if (ref) {
+      const ja = demandaAbertaDaRef(ref, demands);
+      if (ja) {
+        const dono = TEAM.find((s) => s.slug === ja.cadeira)?.nome ?? "outro agente";
+        throw new Error(`Já existe demanda aberta para este item, na fila do ${dono}.`);
+      }
+    }
+    // Item da bandeja que o agente aceita: o kind e o contato vêm da regra da etapa 2.
+    const item = ref
+      ? itemDaRef(itensDaBandeja({ contacts, companies, pesquisas, letters, inbox, demands }), ref)
+      : undefined;
+    const base = item && aceita(item.tipo, seat.slug) ? demandaDaAtribuicao(item, seat.slug, priority) : undefined;
+    const contactId =
+      base?.contactId ??
+      (ref?.startsWith("carta:") ? letters.find((l) => l.id === ref.slice(6))?.contactId : undefined) ??
+      (ref?.startsWith("resposta:") ? inbox.find((i) => i.id === ref.slice(9))?.contactId : undefined);
+    const demand = buildDemand({
+      title: titulo,
+      details: `Proposta pela conversa com ${quemPropos} no console.${ref ? `\nReferência: ${ref}` : ""}`,
+      kind: base?.kind ?? (seat.kinds[0] as DemandKind | undefined) ?? "copy",
+      priority,
+      createdBy: email,
+      cadeira: seat.slug,
+      ...(ref ? { ref } : {}),
+      ...(contactId ? { contactId } : {}),
+    });
+    demands.push(demand);
+    await store.saveDemands(demands);
+    await logAgentActivity(store, {
+      actor: "console",
+      kind: "demanda",
+      summary: `${nomeDaSessao(email)} criou pela conversa com ${quemPropos}: ${demand.title} (para o ${seat.nome}${priority === "alta" ? ", prioridade alta" : ""})`,
+      refs: { demandId: demand.id, ...(contactId ? { contactId } : {}) },
+    });
+    logger.info("outbound.demand.conversa", {
+      demandId: demand.id,
+      seat: seat.slug,
+      origem,
+      comRef: Boolean(ref),
+      isDemo,
+    });
+    return { nome: seat.nome, demandId: demand.id };
+  });
+}

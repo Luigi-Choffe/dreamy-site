@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { TEAM, type SeatSlug } from "@/lib/outbound/team";
 import { AgenteCorpo } from "./agentes-corpo";
 import { AjustesDaFicha } from "./ajustes-ficha";
+import { ChatDoTime } from "./chat-do-time";
 import type { FichaDoAgente } from "./ficha-dados";
 import { FormComEstado } from "./form-com-estado";
 import { MorkCrt } from "./mork-crt";
@@ -32,6 +33,7 @@ let empurrado = false;
 function urlSem(param: string): string {
   const url = new URL(window.location.href);
   url.searchParams.delete(param);
+  url.searchParams.delete("conversa");
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -45,6 +47,20 @@ export function abrirFicha(slug: SeatSlug): void {
     empurrado = true;
     window.history.pushState(null, "", destino);
   }
+}
+
+/** "Conversar" da ficha: a mesma ficha passa a mostrar o chat com o agente (`?conversa=1`). */
+function alternarConversa(ligar: boolean): void {
+  const url = new URL(window.location.href);
+  if (ligar) url.searchParams.set("conversa", "1");
+  else url.searchParams.delete("conversa");
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+/** Abre a ficha de um agente já na conversa (link direto: ?agente=<slug>&conversa=1). */
+export function abrirConversa(slug: SeatSlug): void {
+  abrirFicha(slug);
+  alternarConversa(true);
 }
 
 function fecharFicha(): void {
@@ -326,7 +342,20 @@ function AbrirDemanda({ ficha, isDemo }: { ficha: FichaDoAgente; isDemo: boolean
   );
 }
 
-function Painel({ ficha, isDemo, aoFechar }: { ficha: FichaDoAgente; isDemo: boolean; aoFechar: () => void }) {
+function Painel({
+  ficha,
+  isDemo,
+  iaLigada,
+  conversa,
+  aoFechar,
+}: {
+  ficha: FichaDoAgente;
+  isDemo: boolean;
+  iaLigada: boolean;
+  /** Mostra o chat com o agente no lugar da ficha. */
+  conversa: boolean;
+  aoFechar: () => void;
+}) {
   const tituloId = useId();
   const painelRef = useRef<HTMLDivElement>(null);
 
@@ -428,65 +457,89 @@ function Painel({ ficha, isDemo, aoFechar }: { ficha: FichaDoAgente; isDemo: boo
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <p className="px-6 pb-5 text-[0.8rem] leading-relaxed text-foreground">
-            <span className="text-foreground-subtle">Agora: </span>
-            {ficha.agora}
-          </p>
+        {conversa ? (
+          <div className="flex min-h-0 flex-1 flex-col px-6 pb-5">
+            <button
+              type="button"
+              onClick={() => alternarConversa(false)}
+              className="mb-3 self-start text-[0.68rem] font-semibold text-foreground-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-[#46eb7e]/60 focus-visible:outline-none"
+            >
+              ← Voltar à ficha
+            </button>
+            <div className="min-h-0 flex-1">
+              <ChatDoTime isDemo={isDemo} iaLigada={iaLigada} agenteInicial={ficha.slug} fixo variante="ficha" />
+            </div>
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <p className="px-6 pb-5 text-[0.8rem] leading-relaxed text-foreground">
+              <span className="text-foreground-subtle">Agora: </span>
+              {ficha.agora}
+            </p>
 
-          <Secao titulo="Números">
-            <Numeros ficha={ficha} />
-            {ficha.slug === "garimpo" && ficha.semPesquisa ? (
-              <ListaCurta
-                titulo="Empresas sem pesquisa"
-                itens={ficha.semPesquisa.map((e) => ({
-                  chave: e.empresa,
-                  texto: e.empresa,
-                  lado: `${e.contatos} ${e.contatos === 1 ? "contato" : "contatos"}`,
-                }))}
-              />
-            ) : null}
-            {ficha.slug === "mira" && ficha.notas ? (
-              <ListaCurta
-                titulo="Notas do último lote"
-                itens={ficha.notas.map((n) => ({
-                  chave: n.letterId,
-                  texto: n.empresa,
-                  lado: n.nota.toFixed(1).replace(".", ","),
-                  dica: n.apagaria,
-                }))}
-              />
-            ) : null}
-          </Secao>
-
-          {ficha.slug === "mork" ? (
-            <Secao titulo="Envio de cartas">
-              <PausaDoMork ficha={ficha} isDemo={isDemo} />
+            <Secao titulo="Números">
+              <Numeros ficha={ficha} />
+              {ficha.slug === "garimpo" && ficha.semPesquisa ? (
+                <ListaCurta
+                  titulo="Empresas sem pesquisa"
+                  itens={ficha.semPesquisa.map((e) => ({
+                    chave: e.empresa,
+                    texto: e.empresa,
+                    lado: `${e.contatos} ${e.contatos === 1 ? "contato" : "contatos"}`,
+                  }))}
+                />
+              ) : null}
+              {ficha.slug === "mira" && ficha.notas ? (
+                <ListaCurta
+                  titulo="Notas do último lote"
+                  itens={ficha.notas.map((n) => ({
+                    chave: n.letterId,
+                    texto: n.empresa,
+                    lado: n.nota.toFixed(1).replace(".", ","),
+                    dica: n.apagaria,
+                  }))}
+                />
+              ) : null}
             </Secao>
-          ) : null}
 
-          <Secao
-            titulo="Fila"
-            extra={
-              ficha.fila.length > 0 ? (
-                <span className="text-[0.62rem] text-foreground-subtle tabular-nums">
-                  {ficha.fila.length === 1 ? "1 aberta" : `${ficha.fila.length} abertas`}
-                </span>
-              ) : null
-            }
+            {ficha.slug === "mork" ? (
+              <Secao titulo="Envio de cartas">
+                <PausaDoMork ficha={ficha} isDemo={isDemo} />
+              </Secao>
+            ) : null}
+
+            <Secao
+              titulo="Fila"
+              extra={
+                ficha.fila.length > 0 ? (
+                  <span className="text-[0.62rem] text-foreground-subtle tabular-nums">
+                    {ficha.fila.length === 1 ? "1 aberta" : `${ficha.fila.length} abertas`}
+                  </span>
+                ) : null
+              }
+            >
+              <Fila ficha={ficha} />
+            </Secao>
+
+            <Secao titulo="Últimas entregas">
+              <Entregas ficha={ficha} isDemo={isDemo} />
+            </Secao>
+
+            {/* Ajustes da cadeira (etapa 3): recolhidos por padrão; mudam as regras reais. */}
+            <AjustesDaFicha ficha={ficha} isDemo={isDemo} />
+          </div>
+        )}
+
+        <footer
+          className={`flex flex-wrap items-center gap-2 border-t border-[rgb(11_11_12/0.06)] px-6 py-4 ${conversa ? "hidden" : ""}`}
+        >
+          <button
+            type="button"
+            onClick={() => alternarConversa(true)}
+            className="inline-flex items-center rounded-full bg-[#46eb7e] px-3 py-1.5 text-xs font-semibold text-[#063b1c] hover:bg-[#3bd872] focus-visible:ring-2 focus-visible:ring-[#46eb7e]/60 focus-visible:ring-offset-2 focus-visible:outline-none"
           >
-            <Fila ficha={ficha} />
-          </Secao>
-
-          <Secao titulo="Últimas entregas">
-            <Entregas ficha={ficha} isDemo={isDemo} />
-          </Secao>
-
-          {/* Ajustes da cadeira (etapa 3): recolhidos por padrão; mudam as regras reais. */}
-          <AjustesDaFicha ficha={ficha} isDemo={isDemo} />
-        </div>
-
-        <footer className="flex flex-wrap items-center gap-2 border-t border-[rgb(11_11_12/0.06)] px-6 py-4">
+            Conversar
+          </button>
           {ficha.atalhos.map((a) => (
             <Link
               key={a.rotulo}
@@ -504,8 +557,17 @@ function Painel({ ficha, isDemo, aoFechar }: { ficha: FichaDoAgente; isDemo: boo
 }
 
 /** O painel, uma vez por página (no shell): abre quando a URL tem `?agente=<slug>`. */
-export function FichaViva({ fichas, isDemo }: { fichas: Record<SeatSlug, FichaDoAgente>; isDemo: boolean }) {
+export function FichaViva({
+  fichas,
+  isDemo,
+  iaLigada,
+}: {
+  fichas: Record<SeatSlug, FichaDoAgente>;
+  isDemo: boolean;
+  iaLigada: boolean;
+}) {
   const params = useSearchParams();
+  const conversa = params.get("conversa") === "1";
   const pedido = params.get("agente");
   const slug = pedido && SLUGS.has(pedido) ? (pedido as SeatSlug) : null;
   // Só no navegador (o portal precisa do document.body); no servidor, nada.
@@ -543,5 +605,8 @@ export function FichaViva({ fichas, isDemo }: { fichas: Record<SeatSlug, FichaDo
   if (!montado || !slug) return null;
   const ficha = fichas[slug];
   if (!ficha) return null;
-  return createPortal(<Painel key={slug} ficha={ficha} isDemo={isDemo} aoFechar={fechar} />, document.body);
+  return createPortal(
+    <Painel key={slug} ficha={ficha} isDemo={isDemo} iaLigada={iaLigada} conversa={conversa} aoFechar={fechar} />,
+    document.body,
+  );
 }

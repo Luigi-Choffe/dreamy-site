@@ -1,5 +1,6 @@
 import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
+import { aiAvailable } from "@/lib/outbound/ai";
 import { getOutboundEnv } from "@/lib/outbound/config";
 import { dailyCap, usedTodayCount } from "@/lib/outbound/engine";
 import { evaluateGuardRails } from "@/lib/outbound/guardrails";
@@ -147,7 +148,7 @@ export function ConsoleShell({
       {/* FICHA VIVA (docs/AQUARIO-INTERATIVO.md, etapa 1): um painel por página,
           aberto por ?agente=<slug> a partir de qualquer Aquário (sala ou aba MORK). */}
       <Suspense fallback={null}>
-        <FichaViva fichas={montarFichas(data, now)} isDemo={data.isDemo} />
+        <FichaViva fichas={montarFichas(data, now)} isDemo={data.isDemo} iaLigada={aiAvailable()} />
       </Suspense>
       {/* Luz ambiente do app (decorativa): dá matéria para o vidro fosco desfocar. */}
       <div
@@ -318,7 +319,7 @@ export function ConsoleShell({
           </div>
           <div className="mt-4 mb-3 shrink-0 border-t border-border" />
           <div className="min-h-0 flex-1">
-            <AquarioChat isDemo={data.isDemo} variante="sala" />
+            <AquarioChat isDemo={data.isDemo} iaLigada={aiAvailable()} variante="sala" />
           </div>
         </div>
       </aside>

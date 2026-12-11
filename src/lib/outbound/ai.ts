@@ -290,6 +290,15 @@ export async function answerConsoleQuestion(
   return sanitizeAiText(await callAi(buildConsoleChatPrompt(contexto, historico, pergunta), 500));
 }
 
+/**
+ * Chat com um agente do time (etapa 4 do Aquário): o prompt já vem montado e
+ * redigido por chat-agentes.ts; aqui só a chamada ao motor ativo. A leitura
+ * (JSON com resposta e proposta de demanda) também fica em chat-agentes.ts.
+ */
+export async function responderComoAgente(prompt: string): Promise<string> {
+  return callAi(prompt, 700);
+}
+
 export async function suggestReplyTriage(input: TriageInput): Promise<TriageSuggestion> {
   return parseTriageResponse(await callAi(buildTriagePrompt(input), 700));
 }

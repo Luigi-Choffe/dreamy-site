@@ -1,25 +1,37 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { campaigns } from "@/content/outbound";
 import { logger } from "@/lib/observability/logger";
-import { aiAvailable, aiModelLabel, answerConsoleQuestion, type ConsoleChatTurn } from "@/lib/outbound/ai";
+import { aiAvailable, aiModelLabel, responderComoAgente } from "@/lib/outbound/ai";
 import { getSession } from "@/lib/outbound/auth";
+import { janelasConfiguradas, tetoConfigurado } from "@/lib/outbound/cartas-envio";
+import {
+  buildAgentChatPrompt,
+  contextoDoAgente,
+  lerRespostaDoAgente,
+  respostaDeDemo,
+  type DadosDoChat,
+  type TurnoDoChat,
+} from "@/lib/outbound/chat-agentes";
 import { getOutboundEnv, sendDateKey } from "@/lib/outbound/config";
 import { dailyCap, usedTodayCount } from "@/lib/outbound/engine";
 import { evaluateGuardRails } from "@/lib/outbound/guardrails";
 import { meetingStats, wasSent } from "@/lib/outbound/metrics";
-import { openStore } from "@/lib/outbound/store";
+import { openStore, type OutboundStore } from "@/lib/outbound/store";
+import { TEAM, type SeatSlug } from "@/lib/outbound/team";
+import { demoDir } from "@/app/interno/outbound/data";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/outbound/chat — "Pergunte ao MORK": perguntas livres sobre os
- * dados e as ações do workspace. Sessão obrigatória; leitura sem lock; nada é
- * gravado (consulta não vira atividade). SEM PII no prompt: o contexto usa só
- * agregados, empresas, títulos e resumos (que nascem sem contato pessoal), e a
- * pergunta/histórico passam por redação de e-mails no builder. Em demo:
- * resposta simulada rotulada, sem tocar API externa. Gate humano absoluto:
- * este endpoint apenas responde, nunca executa ação.
+ * POST /api/outbound/chat: conversar com um agente do time (etapa 4 do Aquário;
+ * antes, só "Pergunte ao MORK"). Sessão obrigatória; leitura sem lock; nada é
+ * gravado (consulta não vira atividade). Cada agente responde na primeira
+ * pessoa com o contexto REAL da cadeira (chat-agentes.ts), SEM PII: e-mail,
+ * telefone e link redigidos; contato só por primeiro nome e empresa. A resposta
+ * pode trazer UMA proposta de demanda (validada por zod); ela só vira demanda
+ * com clique e confirmação no console. Em demo: resposta montada dos dados de
+ * demo, rotulada, sem tocar API externa. Gate humano absoluto.
  */
 
 function json(status: number, body: unknown) {
@@ -30,24 +42,79 @@ const PERGUNTA_MAX = 500;
 const HISTORICO_MAX = 8;
 const TURNO_MAX = 2000;
 
-const DEMO_RESPOSTA = [
-  "No demo o funil está assim: 5 interessados, 3 reuniões no radar e 1 proposta de R$ 80 mil aberta.",
-  "A ação mais importante seria responder o interessado mais recente (aba Hoje).",
-  "(Resposta de demonstração, gerada sem IA.)",
-].join(" ");
-
 interface ChatBody {
   demo?: boolean;
+  agente?: string;
   pergunta?: string;
   historico?: Array<{ papel?: string; texto?: string }>;
 }
 
-function parseHistorico(raw: ChatBody["historico"]): ConsoleChatTurn[] {
+function parseHistorico(raw: ChatBody["historico"]): TurnoDoChat[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .filter((t) => (t?.papel === "voce" || t?.papel === "mork") && typeof t.texto === "string")
+    .filter((t) => (t?.papel === "voce" || t?.papel === "agente" || t?.papel === "mork") && typeof t.texto === "string")
     .slice(-HISTORICO_MAX)
-    .map((t) => ({ papel: t.papel as ConsoleChatTurn["papel"], texto: (t.texto as string).slice(0, TURNO_MAX) }));
+    .map((t) => ({
+      papel: t.papel === "voce" ? ("voce" as const) : ("agente" as const),
+      texto: (t.texto as string).slice(0, TURNO_MAX),
+    }));
+}
+
+/** Tudo que os contextos dos agentes leem, de uma vez (leitura sem lock). */
+async function dadosDoChat(store: OutboundStore, now: Date): Promise<DadosDoChat> {
+  const env = getOutboundEnv();
+  const [
+    contacts,
+    companies,
+    pesquisas,
+    letters,
+    inbox,
+    replies,
+    tasks,
+    demands,
+    activities,
+    sends,
+    suppressions,
+    enrollments,
+    deals,
+    state,
+  ] = await Promise.all([
+    store.contacts(),
+    store.companies(),
+    store.pesquisas(),
+    store.letters(),
+    store.inbox(),
+    store.replies(),
+    store.tasks(),
+    store.demands(),
+    store.agentActivities(),
+    store.sends(),
+    store.suppressions(),
+    store.enrollments(),
+    store.deals(),
+    store.state(),
+  ]);
+  return {
+    contacts,
+    companies,
+    pesquisas,
+    letters,
+    inbox,
+    replies,
+    tasks,
+    demands,
+    activities,
+    sends,
+    suppressions,
+    enrollments,
+    deals,
+    state,
+    now,
+    utcOffset: env.utcOffset,
+    window: env.window,
+    tetoDoEnv: tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP),
+    janelasDoEnv: janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS),
+  };
 }
 
 export async function POST(request: NextRequest) {
@@ -59,9 +126,11 @@ export async function POST(request: NextRequest) {
   if (!pergunta) return json(400, { ok: false, code: "pergunta_vazia", error: "Escreva a pergunta." });
   const isDemo = body?.demo === true;
   const historico = parseHistorico(body?.historico);
+  const agente = (TEAM.find((t) => t.slug === body?.agente && t.hired)?.slug ?? "mork") as SeatSlug;
 
   if (isDemo) {
-    return json(200, { ok: true, resposta: DEMO_RESPOSTA, model: "exemplo" });
+    const demo = respostaDeDemo(agente, await dadosDoChat(openStore(demoDir()), new Date()));
+    return json(200, { ok: true, agente, ...demo, model: "exemplo" });
   }
 
   if (!aiAvailable()) {
@@ -69,7 +138,7 @@ export async function POST(request: NextRequest) {
       ok: false,
       code: "sem_chave",
       error:
-        "Defina OUTBOUND_ANTHROPIC_API_KEY ou OUTBOUND_OPENAI_API_KEY (na Vercel e no .env.local do PC) para ligar o chat do MORK.",
+        "A conversa com o time está desligada: defina OUTBOUND_ANTHROPIC_API_KEY ou OUTBOUND_OPENAI_API_KEY no .env.local.",
     });
   }
 
@@ -139,12 +208,17 @@ export async function POST(request: NextRequest) {
   ].join("\n");
 
   try {
-    const resposta = await answerConsoleQuestion(contexto, historico, pergunta);
-    logger.info("outbound.ai.chat", { chars: pergunta.length });
-    return json(200, { ok: true, resposta, model: aiModelLabel() });
+    // O MORK mantém o panorama de antes e ganha o plano de hoje, a pausa e os ajustes.
+    const dados = await dadosDoChat(store, now);
+    const contextoFinal =
+      agente === "mork" ? `${contexto}\n${contextoDoAgente("mork", dados)}` : contextoDoAgente(agente, dados);
+    const bruto = await responderComoAgente(buildAgentChatPrompt(agente, contextoFinal, historico, pergunta));
+    const lida = lerRespostaDoAgente(bruto);
+    logger.info("outbound.ai.chat", { agente, chars: pergunta.length, proposta: Boolean(lida.demanda) });
+    return json(200, { ok: true, agente, ...lida, model: aiModelLabel() });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Falha ao responder.";
-    logger.warn("outbound.ai.chat_falhou", { message });
+    logger.warn("outbound.ai.chat_falhou", { agente, message });
     return json(502, { ok: false, code: "ia_falhou", error: message });
   }
 }
