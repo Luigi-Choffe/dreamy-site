@@ -1,6 +1,7 @@
 import { dossieDoContato, empresaDoContato } from "./cartas-core";
 import { criticaEmDia, NOTA_MINIMA_CRITICA } from "./critica";
 import { dossieFraco, type Dossie } from "./dossie";
+import { INSTRUCAO_LINKEDIN } from "./linkedin-carta";
 import { dominioDoContato, pesquisaDoContato } from "./pesquisa";
 import { papeisDosToques, REGRA_DOS_CASOS, REGRAS_V3, resumoDaCadencia, resumoDosLimites } from "./regras-carta";
 import type { Company, Contact, Enrollment, ImportBatch, InboxItem, Letter, LoteMeta, Pesquisa, Reply } from "./types";
@@ -492,7 +493,8 @@ export function pacotesDeRedacao(estado: EstadoDoLote, input: EntradaDoLote): Pa
         `Fato sobre o lead só do dossiê abaixo (é a única fonte); cite os ids em fatosUsados. ${REGRA_DOS_CASOS} Caso citado entra em fatosUsados como "caso: <rótulo curto>".`,
         "Colegas da mesma empresa: motivos e aberturas diferentes. Nenhuma frase igual a outra carta deste pacote.",
         'Em "reescrever": corrija os motivos do revisor e mantenha a MESMA estratégia (assim a carta nova substitui a anterior).',
-        'Formato de cada item em "cartas": { "contactId", "estrategia", "motivo", "fatosUsados": [ids], "toques": [{ "id": "t1", "offsetDays": 0, "assunto", "corpo" }, ... até o t4], "atributos": {...} }.',
+        `Em "linkedin": ${INSTRUCAO_LINKEDIN} O Luigi envia à mão pelo Hoje, depois que o t1 sai.`,
+        'Formato de cada item em "cartas": { "contactId", "estrategia", "motivo", "fatosUsados": [ids], "toques": [{ "id": "t1", "offsetDays": 0, "assunto", "corpo" }, ... até o t4], "linkedin": "...", "atributos": {...} }.',
         "Depois: pnpm outbound:cartas importar --file <pasta da fila> --dry-run e sem --dry-run.",
       ],
       leads,

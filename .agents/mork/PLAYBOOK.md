@@ -129,6 +129,11 @@ pnpm outbound:cartas agenda                   # sorteia os gatilhos do LaunchAge
 bash scripts/outbound/install-cartas-mac.sh   # só com ordem do Luigi: LaunchAgent com.dreamy.prospect.cartas (log em .outbound/cartas.log)
 ```
 
+LinkedIn por carta (2026-12-11): cada carta tem `linkedin` (até 200 caracteres). Mensagens em carta já
+existente: `pnpm outbound:cartas linkedin --lote <nome> --file <json> [--confirm]`. A tarefa nasce no Hoje quando o
+t1 sai (também ao fim do `enviar --confirm`), com o horário ideal (`src/lib/outbound/janela-linkedin.ts`). Envio no
+LinkedIn é sempre manual e guiado (termos do LinkedIn proíbem automação).
+
 Regras do canal: carta aprovada e não simulada, contato ativo e verificado, fora
 da supressão, sem resposta; t2, t3 e t4 em dias ÚTEIS depois do toque anterior (+3, +5, +7: dias 0, 3, 8 e 15, PRD-PROSPECT §16), na
 mesma conversa ("Re:"); 1 contato por empresa por dia e colegas só com 2 dias

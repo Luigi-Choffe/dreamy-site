@@ -109,7 +109,7 @@ export default async function OutboundTodayPage({ searchParams }: { searchParams
   const open = data.tasks
     .filter((t) => t.status === "aberta" && t.kind !== TOQUE_PREVIO_KIND)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const filaToques = toquesAbertos(data.tasks, data.contacts, data.enrollments);
+  const filaToques = toquesAbertos(data.tasks, data.contacts, data.enrollments, data.letters, data.sends);
   const progressoDoDia = progressoToques(data.tasks, todayKey);
   const dueNow = open.filter((t) => t.dueDate <= todayKey);
   const upcoming = open.filter((t) => t.dueDate > todayKey && t.dueDate <= weekKey);

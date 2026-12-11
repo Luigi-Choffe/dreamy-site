@@ -344,6 +344,12 @@ export interface CrmTask {
   titulo: string;
   contactId?: string;
   dealId?: string;
+  /**
+   * Toque no LinkedIn de uma carta única (linkedin-carta.ts): a tarefa nasce do t1
+   * da carta e o Hoje mostra a mensagem personalizada dela (`Letter.linkedin`).
+   * Idempotência por carta: uma tarefa por `letterId`.
+   */
+  letterId?: string;
   /** YYYY-MM-DD (comparação por dia no fuso OUTBOUND_UTC_OFFSET). */
   dueDate: string;
   assignee?: string;
@@ -605,6 +611,14 @@ export interface Letter {
    * `avaliacao`: `avaliacoesDe` (calibragem.ts) migra na leitura, sem script de banco.
    */
   avaliacoes?: Record<string, LetterAvaliacao>;
+  /**
+   * Mensagem curta para o LinkedIn (até 200 caracteres, sem link, travessão nem
+   * emoji), na mesma voz e com o mesmo gatilho do t1: diz que mandou um e-mail.
+   * NÃO faz parte do texto aprovado: pode ser gravada depois da aprovação e do
+   * envio (`pnpm outbound:cartas linkedin`) sem invalidar nada. O Hoje a mostra
+   * na tarefa de toque da carta (toque-previo.ts).
+   */
+  linkedin?: string;
   /** Aprovação por amostra do lote (lei 1 do MORK): quando e quem deu o "aprovo". */
   aprovadaEm?: string;
   aprovadaPor?: string;

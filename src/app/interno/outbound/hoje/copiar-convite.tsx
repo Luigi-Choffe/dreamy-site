@@ -9,7 +9,18 @@ import { useEffect, useRef, useState } from "react";
  * gesto do clique. Se o navegador negar a cópia (sem HTTPS, permissão), a
  * mensagem aparece abaixo para copiar à mão.
  */
-export function CopiarConvite({ mensagem, url, className }: { mensagem: string; url: string; className: string }) {
+export function CopiarConvite({
+  mensagem,
+  url,
+  className,
+  rotulo = "Copiar e abrir",
+}: {
+  mensagem: string;
+  url: string;
+  className: string;
+  /** Texto do botão em repouso (a carta usa "Copiar e abrir perfil"). */
+  rotulo?: string;
+}) {
   const [estado, setEstado] = useState<"idle" | "copiado" | "falhou">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -32,7 +43,7 @@ export function CopiarConvite({ mensagem, url, className }: { mensagem: string; 
   return (
     <span className="inline-flex flex-col items-start gap-1">
       <button type="button" onClick={copiarEAbrir} className={className} aria-live="polite">
-        {estado === "copiado" ? "Copiado, é só colar" : estado === "falhou" ? "Copie abaixo" : "Copiar e abrir"}
+        {estado === "copiado" ? "Copiado, é só colar" : estado === "falhou" ? "Copie abaixo" : rotulo}
         <span aria-hidden>↗</span>
         <span className="sr-only"> (copia a mensagem e abre o perfil em nova aba)</span>
       </button>

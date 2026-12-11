@@ -5,6 +5,7 @@ import { z } from "zod";
 import { anthropicKey } from "./ai";
 import { dossieFraco, normalizarFatosUsados, type Dossie } from "./dossie";
 import { fetchResiliente } from "./http";
+import { INSTRUCAO_LINKEDIN } from "./linkedin-carta";
 import { papeisDosToques, REGRA_DOS_CASOS, REGRAS_V3, resumoDaCadencia, resumoDosLimites } from "./regras-carta";
 import { SIGNATURE } from "./signature";
 import { LETTER_ATRIBUTOS, type Letter, type LetterAtributo, type SolutionAnchor } from "./types";
@@ -120,6 +121,7 @@ const FORMATO_DA_SAIDA = [
   '- "motivo": uma frase dizendo por que vale escrever para esta pessoa agora.',
   '- "fatosUsados": o campo "id" de cada fato do dossiê que sustenta a carta (por exemplo "sobre", "perfil-2"). Só ids que existem no dossiê. Se citar um caso da casa, acrescente "caso: <rótulo curto>" (por exemplo "caso: galpão").',
   `- "toques": de 1 a 4 itens, em ordem, com "id" ("t1", "t2", "t3", "t4"), "offsetDays", "assunto" e "corpo". ${resumoDaCadencia()}`,
+  `- "linkedin": ${INSTRUCAO_LINKEDIN}`,
 ].join("\n");
 
 function listar(itens: string[]): string {
@@ -214,6 +216,8 @@ const conteudoShape = {
     .array(toqueSchema, { error: "lista de toques obrigatória" })
     .min(1, "precisa de ao menos 1 toque")
     .max(REGRAS_V3.toques.length, `no máximo ${REGRAS_V3.toques.length} toques`),
+  /** Opcional: o tamanho e o lint quem confere é o revisor (reprova acima de 200). */
+  linkedin: z.string({ error: "linkedin é um texto" }).trim().optional(),
 };
 
 const ORDEM_DOS_TOQUES = REGRAS_V3.toques;
@@ -337,8 +341,9 @@ const CARTA_JSON_SCHEMA = {
         additionalProperties: false,
       },
     },
+    linkedin: { type: "string" },
   },
-  required: ["semGancho", "estrategia", "motivo", "fatosUsados", "toques"],
+  required: ["semGancho", "estrategia", "motivo", "fatosUsados", "toques", "linkedin"],
   additionalProperties: false,
 } as const;
 
@@ -519,6 +524,7 @@ export function montarLetter(
     motivo: conteudo.motivo,
     fatosUsados: conteudo.fatosUsados,
     toques: conteudo.toques,
+    ...(conteudo.linkedin ? { linkedin: conteudo.linkedin.replace(/\s+/g, " ") } : {}),
     status: "draft",
     model: meta.model,
     dossieHash: meta.dossieHash,

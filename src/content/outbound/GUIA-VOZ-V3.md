@@ -110,6 +110,14 @@ dois primeiros: tem apresentação curta e tem a ponte com a empresa dele.
 Duas linhas, sem drama e sem culpa. "Marina, fecho por aqui. Se fizer mais sentido no próximo trimestre, me
 avisa que eu retomo." Termina em pergunta ou em saída de uma palavra.
 
+## A mensagem do LinkedIn
+
+Cada carta traz também o campo `linkedin`: até 200 caracteres (cabe na nota do convite), mesma voz e mesmo gatilho
+do t1, dizendo que mandou um e-mail e terminando em pergunta leve. Exemplo: "Oi Marina! Vi o CD novo de Extrema e
+te mandei um e-mail com uma ideia para os clientes acompanharem o estoque. Sou o Luigi, cofundador da Dreamy. Dá
+uma olhada?". Ela nunca sai antes do e-mail: a tarefa no Hoje só nasce quando o t1 sai, com a janela ideal (1 a 3
+horas depois do e-mail, em horário comercial; e-mail depois das 15h passa para a manhã do próximo dia útil).
+
 ## Como soar (rodada 1 do Luigi e rodada da Alicia)
 
 **Português corrido.** Frase completa, com conectivo ("como", "então", "por isso", "e hoje"). Curto não é

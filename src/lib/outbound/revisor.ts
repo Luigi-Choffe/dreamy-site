@@ -1,6 +1,7 @@
 import { contarPalavras, dossieFraco, resolverFato, type Dossie } from "./dossie";
 import { normalizeEmpresa } from "./ops-core";
 import { palavrasDoToque, REGRAS_V3 } from "./regras-carta";
+import { lintLinkedin } from "./linkedin-carta";
 import { lintEmail } from "./render";
 import type { Letter, LetterNotas, LetterToqueId } from "./types";
 
@@ -929,6 +930,18 @@ export function revisar(
   }
 
   for (const aviso of humanidade.avisos) lint.push(aviso.replace(/^(t\d): /, "$1 aviso humanidade: "));
+
+  // Mensagem do LinkedIn (2026-12-11): fora do texto do e-mail, mas com a mesma régua.
+  // Erro (acima de 200 caracteres, link, travessão, emoji, carimbo) reprova; ausente só avisa.
+  if (letter.linkedin === undefined || letter.linkedin.trim() === "") {
+    lint.push("linkedin aviso: sem mensagem para o LinkedIn (grave com pnpm outbound:cartas linkedin)");
+  } else {
+    for (const issue of lintLinkedin(letter.linkedin)) {
+      const nivel = issue.level === "error" ? "erro" : "aviso";
+      lint.push(`linkedin ${nivel} ${issue.rule}: ${issue.detail}`);
+      if (issue.level === "error") motivos.push(`linkedin: ${issue.rule}: ${issue.detail}`);
+    }
+  }
 
   // Molde do lote: estourou o teto, reprova; comum sem estourar, só tira nota.
   const alertas: string[] = [];

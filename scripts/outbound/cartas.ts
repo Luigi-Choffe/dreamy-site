@@ -31,6 +31,10 @@
  *       fatos de site e notícia por empresa (cartas-pesquisa.ts); gravar é dry-run sem --confirm
  *   criticar --lote <nome> --file <json> [--dry-run]
  *       grava a nota do leitor cético em cada carta (cartas-critica.ts); não muda status
+ *   linkedin --lote <nome> --file <json> [--confirm]
+ *       grava a mensagem do LinkedIn (`Letter.linkedin`, até 200 caracteres) em cartas
+ *       existentes, inclusive aprovadas e enviadas (cartas-linkedin.ts); só esse campo
+ *       muda. Arquivo: { "mensagens": [{ "contactId", "linkedin" }] }. Sem --confirm é dry-run
  *
  * Formato do arquivo do `importar` (detalhe e exemplo em docs/CALIBRAGEM-PARES.md):
  *
@@ -38,7 +42,7 @@
  *   por pares:      { "lote": "x", "model"?: "sessao", "pares": [
  *                     { "par": "p01", "contactId": "<id>", "cartas": [ CARTA + "variante", CARTA + "variante" ] } ] }
  *
- *   CARTA = { "estrategia", "motivo", "fatosUsados": [ids do dossiê], "atributos"?: {...},
+ *   CARTA = { "estrategia", "motivo", "fatosUsados": [ids do dossiê], "atributos"?: {...}, "linkedin"?: "...",
  *             "toques": [ { "id": "t1", "offsetDays": 0, "assunto", "corpo" }, ... ] }
  *
  * "cartas" e "pares" podem vir juntos no mesmo arquivo. Cada par traz EXATAMENTE 2
@@ -109,6 +113,7 @@ import { aberturaDe, relatorioDeMolde, revisar } from "../../src/lib/outbound/re
 import { openStore, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
 import type { Company, Contact, Letter, Pesquisa, SolutionAnchor } from "../../src/lib/outbound/types";
 import { cmdCriticar } from "./cartas-critica";
+import { cmdLinkedin } from "./cartas-linkedin";
 import { cmdAgenda, cmdAprovar, cmdEnviar, cmdPendentes } from "./cartas-enviar";
 import { cmdPesquisa } from "./cartas-pesquisa";
 
@@ -149,6 +154,7 @@ function uso(): never {
       "  pendentes [--resolver sent|failed]",
       "  pesquisa listar [--sem-pesquisa] [--segmento <s>] | gravar --file <json> [--confirm] | ver --dominio <d>",
       "  criticar --lote <nome> --file <json> [--dry-run]   (nota do leitor cético; não aprova nada)",
+      "  linkedin --lote <nome> --file <json> [--confirm]   (mensagem do LinkedIn em cartas existentes; dry-run sem --confirm)",
     ].join("\n"),
   );
   process.exit(1);
@@ -763,6 +769,7 @@ async function main(): Promise<void> {
   if (cmd === "agenda") return cmdAgenda();
   if (cmd === "pesquisa") return cmdPesquisa(positionals[1], values);
   if (cmd === "criticar") return cmdCriticar(values);
+  if (cmd === "linkedin") return cmdLinkedin(values);
   uso();
 }
 

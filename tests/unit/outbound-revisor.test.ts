@@ -419,7 +419,11 @@ describe("revisar", () => {
       fato: 10,
       humanidade: 10,
       semelhanca: 10,
-      lint: ["t1 aviso humanidade: não diz quem escreve antes do caso", ALERTA_SEM_GANCHO],
+      lint: [
+        "t1 aviso humanidade: não diz quem escreve antes do caso",
+        "linkedin aviso: sem mensagem para o LinkedIn (grave com pnpm outbound:cartas linkedin)",
+        ALERTA_SEM_GANCHO,
+      ],
     });
     expect(r.avisos).toEqual(["t1: não diz quem escreve antes do caso"]);
     expect(r.alertas).toEqual([ALERTA_SEM_GANCHO]);

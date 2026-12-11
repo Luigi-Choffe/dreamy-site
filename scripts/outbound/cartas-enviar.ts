@@ -54,6 +54,7 @@ import { getOutboundEnv } from "../../src/lib/outbound/config";
 import { assertMailboxReady, createSmtpChannel, getMailboxEnv } from "../../src/lib/outbound/mailbox";
 import { travaDoEnvLocal } from "../../src/lib/outbound/resposta";
 import { openStore, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
+import { gerarToquesPreviosNoStore } from "../../src/lib/outbound/toque-previo";
 import type { Contact, Letter } from "../../src/lib/outbound/types";
 
 function cortar(s: string, n: number): string {
@@ -353,6 +354,18 @@ export async function cmdEnviar(values: {
   if (motivo === "erro-auth") console.log("  Refaça a configuração da caixa: pnpm outbound:mailbox setup");
   logger[comErro ? "error" : "info"]("outbound.cartas.enviar", { enviados: resultado.enviados.length, parada: motivo });
   if (comErro) process.exitCode = 1;
+
+  // Toque no LinkedIn (2026-12-11): o t1 que acabou de sair vira tarefa no Hoje, com a
+  // mensagem da carta. Só store, depois do envio; falha aqui não afeta o que já saiu.
+  try {
+    const toques = await runExclusive("toques-previos", () => gerarToquesPreviosNoStore(openStore()));
+    console.log(
+      `  Toques no LinkedIn: ${toques.criados} tarefa(s) nova(s) (${toques.deCarta} com mensagem da carta), ${toques.abertos} aberta(s) no Hoje.`,
+    );
+    logger.info("outbound.toques.gerados", { ...toques, cartas: true });
+  } catch (err) {
+    console.error(`✖ toques no LinkedIn falharam (o envio não foi afetado): ${String(err)}`);
+  }
 }
 
 /* ─── agenda ──────────────────────────────────────────────────────────────── */

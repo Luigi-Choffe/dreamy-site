@@ -406,7 +406,14 @@ describe("gerarCarta", () => {
     expect(outputConfig.effort).toBe("high");
     expect(outputConfig.format.type).toBe("json_schema");
     expect(outputConfig.format.schema.additionalProperties).toBe(false);
-    expect(outputConfig.format.schema.required).toEqual(["semGancho", "estrategia", "motivo", "fatosUsados", "toques"]);
+    expect(outputConfig.format.schema.required).toEqual([
+      "semGancho",
+      "estrategia",
+      "motivo",
+      "fatosUsados",
+      "toques",
+      "linkedin",
+    ]);
     expect((body.system as Array<{ cache_control?: unknown }>)[0]?.cache_control).toEqual({ type: "ephemeral" });
     expect((body.messages as Array<{ role: string }>).map((m) => m.role)).toEqual(["user"]);
     // o corpo inteiro da requisição sai sem PII

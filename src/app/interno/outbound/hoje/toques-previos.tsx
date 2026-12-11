@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { janelaIdealLinkedin, rotuloJanela, rotuloQuando } from "@/lib/outbound/janela-linkedin";
+import { LIMITE_LINKEDIN } from "@/lib/outbound/linkedin-carta";
 import { mensagemConvite, type ToqueAberto } from "@/lib/outbound/toque-previo";
 import { CopiarConvite } from "./copiar-convite";
 import { gerarToquesPreviosAction, registrarToqueAction } from "../crm-actions";
@@ -10,7 +12,8 @@ import { Chip, MenuLinha, plural } from "../ui";
  * Seção "Toque no LinkedIn" do Hoje: uma fila de cliques. Cada linha é uma
  * pessoa que JÁ recebeu o E1 (regra do Luigi, 15/10): "Copiar e abrir" copia a
  * mensagem com o nome e abre o perfil (nova aba), o Luigi cola o convite e marca
- * "Convite enviado". Matéria da casa
+ * "Convite enviado". Tarefa de carta única (2026-12-11) mostra a mensagem
+ * personalizada da carta, com contador, e o botão copia ela. Matéria da casa
  * (vidro da lente, eyebrow verde, superfície rebaixada), zero fio a mais.
  */
 
@@ -42,6 +45,7 @@ export function ToquesPrevios({
   // Chip da campanha só quando a fila mistura campanhas (nada repete 17 vezes).
   const campanhas = new Set(fila.map((t) => t.campaignSlug).filter(Boolean));
   const mostrarChip = campanhas.size > 1;
+  const temCarta = fila.some((t) => t.mensagem);
 
   return (
     <section aria-labelledby="toques-title" className="aqua-glass relative overflow-hidden rounded-3xl p-5 lg:p-6">
@@ -64,8 +68,9 @@ export function ToquesPrevios({
             ) : null}
           </h2>
           <p className="mt-1 max-w-prose text-xs leading-relaxed text-foreground-muted">
-            Só para quem já recebeu o primeiro e-mail. &quot;Copiar e abrir&quot; copia a mensagem do convite com o nome
-            da pessoa e abre o perfil; cole no convite, envie e marque feito. O resultado fica na conta da pessoa.
+            Só para quem já recebeu o primeiro e-mail. &quot;Copiar e abrir&quot; copia a mensagem
+            {temCarta ? " (a da carta, quando a pessoa tem uma)" : " do convite com o nome da pessoa"} e abre o perfil;
+            cole, envie e marque feito. O resultado fica na conta da pessoa.
             {campanhas.size === 1 ? ` Hoje: ${[...campanhas][0]}.` : null}
           </p>
         </div>
@@ -101,8 +106,11 @@ export function ToquesPrevios({
         </p>
       ) : (
         <ol className="relative mt-4 divide-y divide-[rgb(11_11_12/0.06)] overflow-hidden rounded-2xl bg-white/65 shadow-[0_14px_34px_-20px_rgb(11_11_12/0.4)]">
-          {fila.map(({ task, contact, url, campaignSlug }) => {
+          {fila.map(({ task, contact, url, campaignSlug, mensagem, emailEm }) => {
             const nomeCompleto = [contact.nome, contact.sobrenome].filter(Boolean).join(" ");
+            const estourou = mensagem !== undefined && mensagem.length > LIMITE_LINKEDIN;
+            const agora = new Date();
+            const janela = emailEm ? janelaIdealLinkedin(new Date(emailEm), agora) : null;
             return (
               <li
                 key={task.id}
@@ -138,7 +146,12 @@ export function ToquesPrevios({
                 </span>
                 <span className="flex items-center gap-1.5 sm:justify-self-end">
                   {url ? (
-                    <CopiarConvite mensagem={mensagemConvite(contact)} url={url} className={BTN_GHOST} />
+                    <CopiarConvite
+                      mensagem={mensagem ?? mensagemConvite(contact)}
+                      url={url}
+                      className={BTN_GHOST}
+                      rotulo={mensagem ? "Copiar e abrir perfil" : "Copiar e abrir"}
+                    />
                   ) : (
                     <Chip tone="warning">sem perfil</Chip>
                   )}
@@ -147,7 +160,7 @@ export function ToquesPrevios({
                     <input type="hidden" name="resultado" value={url ? "enviado" : "sem-perfil"} />
                     {isDemo ? <input type="hidden" name="demo" value="1" /> : null}
                     <PendingPill className={BTN_PRIMARY} pendingLabel="Marcando…">
-                      {url ? "Convite enviado" : "Sem perfil"}
+                      {url ? (mensagem ? "Enviado" : "Convite enviado") : "Sem perfil"}
                     </PendingPill>
                   </form>
                   <MenuLinha rotulo={`Mais opções para ${nomeCompleto}`}>
@@ -169,6 +182,35 @@ export function ToquesPrevios({
                     </form>
                   </MenuLinha>
                 </span>
+                {mensagem ? (
+                  <figure className="w-full min-w-0 sm:col-span-2 sm:col-start-2">
+                    {janela ? (
+                      <p className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-foreground-muted">
+                        <span>E-mail saiu {rotuloQuando(janela.emailEm, agora)}.</span>
+                        <span className="font-semibold text-foreground">
+                          Ideal no LinkedIn: {rotuloJanela(janela, agora)}
+                        </span>
+                        {janela.estado === "cedo" ? (
+                          <Chip tone="warning">ainda cedo</Chip>
+                        ) : janela.estado === "agora" ? (
+                          <Chip tone="success">hora certa</Chip>
+                        ) : (
+                          <Chip tone="neutral">mande assim que puder</Chip>
+                        )}
+                      </p>
+                    ) : null}
+                    <blockquote className="rounded-xl border-l-2 border-brand-strong/60 bg-[rgb(11_11_12/0.035)] px-3 py-2 text-small leading-relaxed text-foreground">
+                      {mensagem}
+                    </blockquote>
+                    <figcaption className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[0.7rem] text-foreground-subtle">
+                      <span>Se já são conexões, envie como mensagem. Se não, Conectar &gt; Adicionar nota e cole.</span>
+                      <span className={`tabular-nums ${estourou ? "font-semibold text-error" : ""}`}>
+                        {mensagem.length}/{LIMITE_LINKEDIN}
+                        <span className="sr-only"> caracteres</span>
+                      </span>
+                    </figcaption>
+                  </figure>
+                ) : null}
               </li>
             );
           })}

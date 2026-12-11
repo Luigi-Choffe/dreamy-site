@@ -54,14 +54,19 @@ async function main() {
   if (cmd === "toques") {
     // main() já roda sob runExclusive (fim do arquivo): NÃO abrir um segundo lock aqui.
     const r = await gerarToquesPreviosNoStore(store);
-    const [tasks, contacts, enrollments] = await Promise.all([store.tasks(), store.contacts(), store.enrollments()]);
-    const fila = toquesAbertos(tasks, contacts, enrollments);
+    const [tasks, contacts, enrollments, letters] = await Promise.all([
+      store.tasks(),
+      store.contacts(),
+      store.enrollments(),
+      store.letters(),
+    ]);
+    const fila = toquesAbertos(tasks, contacts, enrollments, letters);
     console.log(
-      `Toques prévios no LinkedIn: ${r.candidatos} candidato(s), ${r.criados} tarefa(s) nova(s), ${fila.length} aberta(s).`,
+      `Toques prévios no LinkedIn: ${r.candidatos} candidato(s), ${r.criados} tarefa(s) nova(s) (${r.deCarta} com mensagem da carta), ${fila.length} aberta(s).`,
     );
     for (const t of fila) {
       console.log(
-        `  ${t.contact.nome} ${t.contact.sobrenome ?? ""} · ${t.contact.empresa ?? ""}${t.url ? "" : "  (sem perfil)"}`,
+        `  ${t.contact.nome} ${t.contact.sobrenome ?? ""} · ${t.contact.empresa ?? ""}${t.url ? "" : "  (sem perfil)"}${t.mensagem ? `  (mensagem da carta, ${t.mensagem.length} caracteres)` : ""}`,
       );
     }
     logger.info("outbound.toques.gerados", { ...r, cli: true });
