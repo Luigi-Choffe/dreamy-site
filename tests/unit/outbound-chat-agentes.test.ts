@@ -175,7 +175,7 @@ describe("contexto por agente", () => {
     const c = contextoDoAgente("verbo", d);
     semPii(c);
     expect(c).toContain("[carta:carta-reprovada]");
-    expect(c).toContain("passar de 120 reprova");
+    expect(c).toContain("passar de 130 reprova");
     expect(c).toContain("cartas reprovadas (ref para propor demanda): [carta:carta-reprovada]");
   });
 

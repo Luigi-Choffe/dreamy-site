@@ -117,6 +117,12 @@ import {
   PALAVRAS_FATO_FORTE,
   type Dossie,
 } from "../../src/lib/outbound/dossie";
+import {
+  compararEscolhas,
+  relatorioDaComparacaoDeEscolhas,
+  relatorioDasEscolhas,
+  resumoDasEscolhas,
+} from "../../src/lib/outbound/calibragem-escolhas";
 import { aberturaDe, relatorioDeMolde, revisar } from "../../src/lib/outbound/revisor";
 import { openStore, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
 import type { Company, Contact, Letter, Pesquisa, SolutionAnchor } from "../../src/lib/outbound/types";
@@ -420,7 +426,7 @@ async function cmdGerar(values: {
   }
   const guia = await carregarGuiaDeVoz();
   console.log(
-    `  modelo ${CARTA_MODEL} · guia de voz: ${guia.origem === "arquivo" ? (guia.arquivo ?? "arquivo") : "padrão embutido (GUIA-VOZ-V3.md e GUIA-VOZ-V2.md ainda não existem)"}`,
+    `  modelo ${CARTA_MODEL} · guia de voz: ${guia.origem === "arquivo" ? (guia.arquivo ?? "arquivo") : "padrão embutido (nenhum GUIA-VOZ-V4.md, V3 ou V2 encontrado)"}`,
   );
   const conhecidas = empresasConhecidas(base);
   let escritas = 0;
@@ -715,7 +721,11 @@ async function cmdAprender(values: { lote?: string; avaliador?: string; comparar
     const cp = temPares ? compararPares(doLote, [a, b], opts) : undefined;
     if (c.comparadas > 0 || !cp) console.log(relatorioDeComparacao(c));
     if (cp) console.log(relatorioDeComparacaoDePares(cp));
-    if (c.comparadas === 0 && (cp?.comparados ?? 0) === 0) {
+    // Guia v4: assunto que cada um abriria e ideia preferida (Calibrador, carta única).
+    const ce = compararEscolhas(doLote, [a, b]);
+    const textoCe = relatorioDaComparacaoDeEscolhas(ce, rotuloAvaliador);
+    if (textoCe) console.log(textoCe);
+    if (c.comparadas === 0 && (cp?.comparados ?? 0) === 0 && ce.assuntos.comparadas + ce.ideias.comparadas === 0) {
       console.log(`  Quem avaliou este lote até aqui: ${avaliadoresDe(doLote).join(", ") || "ninguém"}.`);
       return;
     }
@@ -724,7 +734,13 @@ async function cmdAprender(values: { lote?: string; avaliador?: string; comparar
     await fs.writeFile(
       arquivo,
       JSON.stringify(
-        { geradoEm: new Date().toISOString(), metodo: METODO_DA_LEITURA, ...c, ...(cp ? { pares: cp } : {}) },
+        {
+          geradoEm: new Date().toISOString(),
+          metodo: METODO_DA_LEITURA,
+          ...c,
+          ...(cp ? { pares: cp } : {}),
+          ...(ce.assuntos.comparadas + ce.ideias.comparadas > 0 ? { assuntoEIdeia: ce } : {}),
+        },
         null,
         2,
       ) + "\n",
@@ -741,11 +757,15 @@ async function cmdAprender(values: { lote?: string; avaliador?: string; comparar
   // Lote de pares sem nota carta a carta: só a leitura dos pares interessa.
   if (!lp || p.avaliadas > 0) console.log(relatorioDePreferencias(p));
   if (lp) console.log(relatorioDePares(lp));
+  // Guia v4: contagem por estilo de assunto e ideia preferida (Calibrador, carta única).
+  const escolhas = resumoDasEscolhas(doLote, avaliador);
+  const textoEscolhas = relatorioDasEscolhas(escolhas);
+  if (textoEscolhas) console.log(textoEscolhas);
   // Etapa 5 do Aquário: o que este avaliador ensinou pelo console, ao lado da calibragem.
   const ensinados = await openStore().ensinamentos();
   const secaoEnsinado = secaoEnsinadoPeloConsole(ensinados, avaliador);
   if (secaoEnsinado) console.log(secaoEnsinado);
-  if (p.avaliadas === 0 && (lp?.escolhidos ?? 0) === 0) {
+  if (p.avaliadas === 0 && (lp?.escolhidos ?? 0) === 0 && escolhas.assuntos.total + escolhas.ideias.total === 0) {
     console.log(`  Quem avaliou este lote até aqui: ${avaliadoresDe(doLote).join(", ") || "ninguém"}.`);
     if (avaliador !== "luigi") {
       console.log(
@@ -765,6 +785,7 @@ async function cmdAprender(values: { lote?: string; avaliador?: string; comparar
     metodo: METODO_DA_LEITURA,
     ...p,
     ...(lp ? { escolhasPorPares: lp } : {}),
+    ...(escolhas.assuntos.total + escolhas.ideias.total > 0 ? { assuntoEIdeia: escolhas } : {}),
     ensinadoPeloConsole: ensinados
       .filter((x) => x.ativo && x.por === avaliador)
       .map((x) => ({

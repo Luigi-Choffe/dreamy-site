@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { RegrasEfetivas } from "./ajustes-core";
-import { REGRAS_V3 } from "./regras-carta";
+import { REGRAS_CARTA } from "./regras-carta";
 import { RUBRICA_CRITICA, type ItemDaRubrica, type Letter, type LetterCritica, type RubricaGravada } from "./types";
 
 /**
@@ -56,15 +56,25 @@ const textoLimpo = z
   .min(1, "não pode ficar vazio")
   .refine((s) => !TRAVESSAO.test(s), "sem travessão");
 
+/**
+ * Itens que a MIRA pode deixar de fora sem a nota ser recusada: `ideia` (guia v4,
+ * 2026-12-11) só faz sentido em carta com ideia; a média fica sobre os presentes.
+ */
+const ITENS_OPCIONAIS: ReadonlySet<ItemDaRubrica> = new Set<ItemDaRubrica>(["ideia"]);
+
 const rubricaSchema = z.object(
-  Object.fromEntries(ITENS_DA_RUBRICA.map((item) => [item, nota])) as Record<ItemDaRubrica, typeof nota>,
-  { error: `rubrica com ${ITENS_DA_RUBRICA.join(", ")}` },
+  Object.fromEntries(
+    ITENS_DA_RUBRICA.map((item) => [item, ITENS_OPCIONAIS.has(item) ? nota.optional() : nota]),
+  ) as unknown as Record<ItemDaRubrica, z.ZodOptional<typeof nota>>,
+  {
+    error: `rubrica com ${ITENS_DA_RUBRICA.filter((i) => !ITENS_OPCIONAIS.has(i)).join(", ")} (e "ideia", no guia v4)`,
+  },
 );
 
 const reescritaSchema = z
   .array(
     z.object({
-      id: z.enum(REGRAS_V3.toques, { error: 'use "t1", "t2", "t3" ou "t4"' }),
+      id: z.enum(REGRAS_CARTA.toques, { error: 'use "t1", "t2", "t3" ou "t4"' }),
       assunto: textoLimpo,
       corpo: textoLimpo,
     }),
@@ -94,7 +104,7 @@ const arquivoSchema = z.object(
 export interface NotaDeEntrada {
   indice: number;
   letterId: string;
-  rubrica: Record<ItemDaRubrica, number>;
+  rubrica: RubricaGravada;
   apagaria?: string;
   comentario?: string;
   reescrita?: LetterCritica["reescrita"];
@@ -146,7 +156,7 @@ export function lerArquivoDeCritica(
       out.rejeitadas.push({ indice, letterId, erro: descrever(parsed.error) });
       return;
     }
-    const n = parsed.data;
+    const n = { ...parsed.data, rubrica: semIndefinidos(parsed.data.rubrica) };
     const final = notaDaRubrica(n.rubrica, regras?.pesosRubrica);
     if (final < corte && !n.reescrita) {
       out.rejeitadas.push({
@@ -183,6 +193,11 @@ export function lerArquivoDeCritica(
     });
   });
   return out;
+}
+
+/** Tira os itens opcionais que vieram vazios (a rubrica gravada não guarda `undefined`). */
+function semIndefinidos(rubrica: Record<string, number | undefined>): RubricaGravada {
+  return Object.fromEntries(Object.entries(rubrica).filter(([, v]) => typeof v === "number")) as RubricaGravada;
 }
 
 export interface ResultadoDaCritica {

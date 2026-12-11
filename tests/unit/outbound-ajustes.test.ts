@@ -18,7 +18,7 @@ import { planejarEnvioDeCartas, ritmoDoEnvio, type EntradaDoPlano } from "../../
 import { lerArquivoDeCritica, notaDaRubrica } from "../../src/lib/outbound/critica";
 import type { Dossie } from "../../src/lib/outbound/dossie";
 import { noticiaRecente } from "../../src/lib/outbound/pesquisa";
-import { REGRAS_V3, resumoDosLimites } from "../../src/lib/outbound/regras-carta";
+import { REGRAS_CARTA, resumoDosLimites } from "../../src/lib/outbound/regras-carta";
 import { checarFatos, humanidadeHeuristica } from "../../src/lib/outbound/revisor";
 import type { Contact, InboxItem, Letter, OutboundState } from "../../src/lib/outbound/types";
 
@@ -45,7 +45,7 @@ function carta(over: Partial<Letter> = {}): Letter {
     estrategia: "S1",
     motivo: "motivo inventado",
     fatosUsados: ["sobre"],
-    toques: [{ id: "t1", offsetDays: 0, assunto: "recebimento", corpo: `${palavras(105)}. Faz sentido?` }],
+    toques: [{ id: "t1", offsetDays: 0, assunto: "Recebimento", corpo: `${palavras(125)}. Faz sentido?` }],
     status: "draft",
     model: "sessao",
     dossieHash: "h",
@@ -76,10 +76,10 @@ const DOSSIE: Dossie = {
 };
 
 describe("regrasEfetivas", () => {
-  it("sem ajuste gravado é idêntico ao padrão de REGRAS_V3", () => {
+  it("sem ajuste gravado é idêntico ao padrão de REGRAS_CARTA", () => {
     const r = regrasEfetivas(undefined);
     expect(r).toEqual(regrasEfetivas({ valores: {} }));
-    expect(r.palavras).toEqual(REGRAS_V3.palavras);
+    expect(r.palavras).toEqual(REGRAS_CARTA.palavras);
     expect(r.corteCritica).toBe(7);
     expect(Object.values(r.pesosRubrica).every((p) => p === 1)).toBe(true);
     expect(r.mesesNoticia).toBe(12);
@@ -93,13 +93,16 @@ describe("regrasEfetivas", () => {
     const r = regrasEfetivas(
       ajustar({ verbo: { t1Max: 110, t1Aviso: 130 }, mira: { corte: 8 }, garimpo: { mesesNoticia: 6 } }),
     );
-    expect(r.palavras.t1).toEqual({ min: 30, aviso: 110, max: 110 });
+    expect(r.palavras.t1).toEqual({ min: 80, aviso: 110, max: 110 });
     expect(r.corteCritica).toBe(8);
     expect(r.mesesNoticia).toBe(6);
     expect(r.ajustado).toBe(true);
     const fora = valoresValidos({ verbo: { t1Max: 400, tom: "gritado" }, mork: { teto: 2, dias: [] } });
     expect(fora).toEqual({});
-    expect(regrasEfetivas({ valores: { verbo: { t1Max: 400 } } } as AjustesDoTime).palavras.t1.max).toBe(120);
+    expect(regrasEfetivas({ valores: { verbo: { t1Max: 400 } } } as AjustesDoTime).palavras.t1.max).toBe(130);
+    // Guia v4: aviso salvo no v3 abaixo do mínimo novo (80) não quebra nada: vale o padrão.
+    const doV3 = regrasEfetivas({ valores: { verbo: { t1Aviso: 70, t1Max: 120 } } } as AjustesDoTime);
+    expect(doV3.palavras.t1).toEqual({ min: 80, aviso: 120, max: 120 });
   });
 
   it("teto efetivo é o menor entre .env.local e console", () => {
@@ -156,9 +159,9 @@ describe("revisor com as regras efetivas", () => {
     const c = carta();
     const padrao = humanidadeHeuristica(c, DOSSIE);
     expect(humanidadeHeuristica(c, DOSSIE, REGRAS_PADRAO)).toEqual(padrao);
-    expect(padrao.avisos.some((a) => a.includes("ideal até 100"))).toBe(true);
-    const curto = humanidadeHeuristica(c, DOSSIE, regrasEfetivas(ajustar({ verbo: { t1Max: 100, t1Aviso: 80 } })));
-    expect(curto.problemas.some((p) => p.includes("máx. 100"))).toBe(true);
+    expect(padrao.avisos.some((a) => a.includes("ideal até 120"))).toBe(true);
+    const curto = humanidadeHeuristica(c, DOSSIE, regrasEfetivas(ajustar({ verbo: { t1Max: 110, t1Aviso: 90 } })));
+    expect(curto.problemas.some((p) => p.includes("máx. 110"))).toBe(true);
   });
 
   it("caso desligado citado e forma de pedido desligada reprovam", () => {
@@ -188,7 +191,7 @@ describe("prompt, fila e crítica com as regras efetivas", () => {
     expect(ajustado.system).toContain("passar de 110 reprova");
     expect(ajustado.system).toContain("Tom preferido: direto");
     expect(ajustado.system).toContain("Não cite estes casos (desligados nos ajustes): portal-compras");
-    expect(resumoDosLimites()).toBe(resumoDosLimites(REGRAS_V3.palavras));
+    expect(resumoDosLimites()).toBe(resumoDosLimites(REGRAS_CARTA.palavras));
   });
 
   it("crítica: pesos mudam a média e o corte muda quem precisa de reescrita", () => {

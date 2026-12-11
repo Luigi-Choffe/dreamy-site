@@ -198,7 +198,7 @@ describe("lote-core: etapa de cada lead e próximo passo", () => {
     expect(texto).not.toContain("@");
     expect(texto).not.toContain("https://");
     const instrucoes = pacotes[0]?.instrucoes.join("\n") ?? "";
-    expect(instrucoes).toContain("src/content/outbound/GUIA-VOZ-V3.md");
+    expect(instrucoes).toContain("src/content/outbound/GUIA-VOZ-V4.md");
     expect(instrucoes).toContain("Papel do t4");
     expect(instrucoes).toContain(".outbound/casos/casos.md");
     expect(instrucoes).toContain("estamos desenhando");

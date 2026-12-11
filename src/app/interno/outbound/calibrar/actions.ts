@@ -8,6 +8,11 @@ import {
   validarOperacoes,
   type OperacaoDeAvaliacao,
 } from "@/lib/outbound/calibragem";
+import {
+  aplicarEscolhaRapida,
+  validarOperacaoDeEscolha,
+  type OperacaoDeEscolha,
+} from "@/lib/outbound/calibragem-escolhas";
 import { aplicarEscolhasDePar, validarOperacoesDePar, type OperacaoDePar } from "@/lib/outbound/calibragem-pares";
 import { openStore, runExclusive } from "@/lib/outbound/store";
 import { demoDir } from "../data";
@@ -211,5 +216,61 @@ export async function gravarParesAction(formData: FormData): Promise<ResultadoDo
       error: err instanceof Error ? err.message : "Não deu para gravar agora. Tente de novo.",
       ...vazio,
     };
+  }
+}
+
+export interface ResultadoDaEscolha {
+  ok: boolean;
+  /** Mensagem acionável em pt-BR quando `ok` é false. */
+  error?: string;
+}
+
+/**
+ * Grava (ou desfaz) uma escolha rápida do modo carta única (guia v4): qual
+ * assunto a pessoa abriria e qual ideia preferiria. `operacao` é um JSON
+ * `{ letterId, campo: "assunto" | "ideia", valor }`. Mesmo contrato das outras:
+ * sessão antes do lock, mutação curta, sem revalidar, erro no retorno. Só toca
+ * `escolhasRapidas[avaliador]`.
+ */
+export async function gravarEscolhaRapidaAction(formData: FormData): Promise<ResultadoDaEscolha> {
+  const session = await requireSession();
+  let operacao: OperacaoDeEscolha;
+  let avaliador: string;
+  try {
+    const bruto = formData.get("avaliador");
+    avaliador = validarAvaliador(typeof bruto === "string" ? bruto : undefined);
+    let json: unknown;
+    try {
+      json = JSON.parse(requiredString(formData, "operacao"));
+    } catch (err) {
+      if (err instanceof SyntaxError) throw new Error("A escolha chegou fora do formato. Recarregue a página.");
+      throw err;
+    }
+    operacao = validarOperacaoDeEscolha(json);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "A escolha chegou fora do formato." };
+  }
+  try {
+    const isDemo = formData.get("demo") === "1";
+    const dir = isDemo ? demoDir() : undefined;
+    await runExclusive(
+      "calibrar",
+      async () => {
+        const store = dir ? openStore(dir) : openStore();
+        const { rows } = aplicarEscolhaRapida(await store.letters(), operacao, {
+          avaliador,
+          por: session.email,
+          em: new Date().toISOString(),
+        });
+        await store.saveLetters(rows);
+      },
+      dir,
+    );
+    logger.info("outbound.calibrar.escolha", { isDemo, campo: operacao.campo });
+    return { ok: true };
+  } catch (err) {
+    if (isNextControlFlow(err)) throw err;
+    logger.warn("outbound.calibrar.escolha_falhou", { error: err instanceof Error ? err.message : String(err) });
+    return { ok: false, error: err instanceof Error ? err.message : "Não deu para gravar a escolha. Tente de novo." };
   }
 }

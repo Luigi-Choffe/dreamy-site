@@ -56,7 +56,7 @@ const ABERTURA = "li que você centralizou o recebimento dos três armazéns e c
 const CORPO_MARINA = [
   "Oi Marina,",
   `${ABERTURA} Fiquei curioso com uma coisa: a conferência hoje roda em sistema ou ainda depende de planilha passando de mão em mão?`,
-  "Pergunto porque é o tipo de processo que a gente costuma tirar do papel aqui na Dreamy, construindo o sistema em volta da operação.",
+  "Pergunto porque é o tipo de processo que a gente costuma tirar do papel aqui na Dreamy, construindo o sistema em volta da operação, do jeito que ela já funciona hoje.",
   "Consegue quinta às 10h ou sexta às 15h para eu te mostrar como?",
   "Abraço",
 ].join("\n\n");
@@ -71,7 +71,7 @@ const CORPO_ROGERIO = [
 ].join("\n\n");
 
 function toque(corpo: string, over: Partial<LetterToque> = {}): LetterToque {
-  return { id: "t1", offsetDays: 0, assunto: "recebimento nos três armazéns", corpo, ...over };
+  return { id: "t1", offsetDays: 0, assunto: "Recebimento nos três armazéns", corpo, ...over };
 }
 
 function carta(over: Partial<Letter> = {}): Letter {
@@ -95,7 +95,7 @@ const CARTA_ROGERIO = carta({
   id: "l-rogerio",
   contactId: "c-rogerio",
   motivo: "Atendimento a cliente depende de alguém parar para responder.",
-  toques: [toque(CORPO_ROGERIO, { assunto: "posição de carga por telefone" })],
+  toques: [toque(CORPO_ROGERIO, { assunto: "Posição de carga por telefone" })],
   dossieHash: "hash-rogerio",
 });
 
@@ -262,7 +262,7 @@ describe("humanidadeHeuristica", () => {
 /** Lições da rodada 1 de calibragem (GUIA-VOZ-V2.md). Textos inventados. */
 describe("humanidadeHeuristica: lições da rodada 1", () => {
   const CURTA =
-    "Fala Marina, tudo bem?\n\nSou o Luigi, da Dreamy. Vi no seu LinkedIn que você centralizou o recebimento dos três armazéns. Aí pensei que dá para o cliente acompanhar a carga sozinho.\n\nPodemos falar uns 30 minutos sobre isso?";
+    "Fala Marina, tudo bem?\n\nSou o Luigi, da Dreamy. Vi no seu LinkedIn que você centralizou o recebimento dos três armazéns. Aí pensei que dá para o cliente acompanhar a carga sozinho. Quando a operação cresce desse jeito, a conferência costuma pedir mais gente, e um aplicativo simples para o próprio cliente ver onde está a carga pode tirar boa parte das ligações do caminho da equipe. Isso também costuma deixar o atendimento mais tranquilo nos dias de pico, quando todo mundo quer saber da entrega ao mesmo tempo.\n\nPodemos falar uns 30 minutos sobre isso?";
   const com = (trecho: string, over: Partial<LetterToque> = {}) =>
     humanidadeHeuristica(carta({ toques: [toque(CURTA.replace("Aí pensei", `${trecho} Aí pensei`), over)] }), dossie());
   const reprova = (r: ReturnType<typeof humanidadeHeuristica>, motivo: RegExp) => {
@@ -342,9 +342,11 @@ describe("humanidadeHeuristica: lições da rodada 1", () => {
   it("hipótese declarada sobre a rotina reprova; suposição leve só avisa", () => {
     reprova(com("Meu palpite é que a conferência ainda é manual."), /hipótese sobre a rotina/);
     reprova(com("Minha hipótese sobre o seu mês: tudo fecha tarde."), /hipótese sobre a rotina/);
-    const leve = com("Imagino que cada armazém tenha o próprio controle.");
+    const leve = com("Aposto que cada armazém tenha o próprio controle.");
     expect(leve.problemas).toEqual([]);
-    expect(leve.avisos).toEqual(['t1: suposição sobre a rotina do leitor ("Imagino que cada armazém tenha")']);
+    expect(leve.avisos).toEqual(['t1: suposição sobre a rotina do leitor ("Aposto que cada armazém tenha")']);
+    // Guia v4: "imagino" é linguagem de possibilidade, a forma recomendada ("Imagino o tamanho desse passo").
+    expect(com("Imagino que cada armazém tenha o próprio controle.").avisos).toEqual([]);
   });
 
   it("termo técnico avisa um a um e reprova a partir de três", () => {
@@ -376,20 +378,26 @@ describe("humanidadeHeuristica: lições da rodada 1", () => {
     }
   });
 
-  it("t1 acima de 100 palavras avisa; acima de 120, reprova (REGRAS_V3, provisório)", () => {
+  it("guia v4: t1 de 80 a 130; acima de 120 avisa, acima de 130 reprova, abaixo de 80 avisa (provisório)", () => {
     const extra = (n: number) => " palavra".repeat(n);
     const base = contar(CURTA);
-    const r100 = humanidadeHeuristica(carta({ toques: [toque(`${CURTA}${extra(100 - base)}`)] }));
-    expect(r100.avisos).toEqual([]);
-    const r101 = humanidadeHeuristica(carta({ toques: [toque(`${CURTA}${extra(101 - base)}`)] }));
-    expect(r101.problemas).toEqual([]);
-    expect(r101.avisos).toEqual(["t1: primeiro e-mail com 101 palavras (ideal até 100)"]);
+    expect(base).toBeGreaterThanOrEqual(80);
+    const r120 = humanidadeHeuristica(carta({ toques: [toque(`${CURTA}${extra(120 - base)}`)] }));
+    expect(r120.avisos).toEqual([]);
     const r121 = humanidadeHeuristica(carta({ toques: [toque(`${CURTA}${extra(121 - base)}`)] }));
-    reprova(r121, /primeiro e-mail com 121 palavras \(máx\. 120\)/);
+    expect(r121.problemas).toEqual([]);
+    expect(r121.avisos).toEqual(["t1: primeiro e-mail com 121 palavras (ideal até 120)"]);
+    const r131 = humanidadeHeuristica(carta({ toques: [toque(`${CURTA}${extra(131 - base)}`)] }));
+    reprova(r131, /primeiro e-mail com 131 palavras \(máx\. 130\)/);
+    const curto = humanidadeHeuristica(
+      carta({ toques: [toque("Oi Marina, tudo bem? Topa conversar sobre a conferência dos armazéns?")] }),
+    );
+    expect(curto.avisos.some((a) => /mínimo 80 no t1/.test(a))).toBe(true);
     // cada toque tem o seu teto: no t2, 60
+    const T2 = "Marina, um detalhe que ficou de fora: o cliente veria a carga pelo celular. Faz sentido?";
     const t2 = (n: number) =>
       humanidadeHeuristica(
-        carta({ toques: [toque(CURTA), toque(`${CURTA}${extra(n - base)}`, { id: "t2", offsetDays: 3 })] }),
+        carta({ toques: [toque(CURTA), toque(`${T2}${extra(n - contar(T2))}`, { id: "t2", offsetDays: 3 })] }),
       );
     expect(t2(60).problemas).toEqual([]);
     expect(t2(61).problemas).toEqual(["t2: corpo com 61 palavras (máx. 60 no t2)"]);
@@ -670,8 +678,12 @@ describe("exemplos do guia de voz v2 (fictícios)", () => {
 
 /** Regras v3 (PRD-PROSPECT §16, 2026-12-10), provisórias até a calibragem final. Textos inventados. */
 describe("revisor v3: apresentação, anúncio e o t4", () => {
+  // Guia v4: t1 com 80 palavras ou mais e sem caso direto ("Para um X, construímos Y").
+  const SOU = "Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo.";
+  const CASO =
+    "Já fizemos para um cliente parecido um sistema em que a conferência nasce na própria doca, sem papel indo e voltando entre as equipes.";
   const APRESENTA =
-    "Oi Marina, tudo bem?\n\nLi que você centralizou o recebimento dos três armazéns. Quando a operação cresce assim, a conferência costuma virar o gargalo. Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo. Fiz para um operador de galpão um sistema em que a conferência nasce na doca.\n\nFaz sentido conversar sobre isso?";
+    "Oi Marina, tudo bem?\n\nLi que você centralizou o recebimento dos três armazéns. Imagino o trabalho que isso deu para a equipe inteira. Quando a operação cresce assim, a conferência costuma virar o gargalo, e por isso pensei numa coisa que pode ajudar vocês no dia a dia. Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo. Já fizemos para um cliente parecido um sistema em que a conferência nasce na própria doca, sem papel indo e voltando entre as equipes. Ficou simples para quem confere e para quem cobra o prazo.\n\nFaz sentido conversar sobre isso?";
 
   it("t1 que se apresenta antes do caso passa sem aviso de apresentação", () => {
     const r = humanidadeHeuristica(carta({ toques: [toque(APRESENTA)] }), dossie());
@@ -680,17 +692,14 @@ describe("revisor v3: apresentação, anúncio e o t4", () => {
   });
 
   it("apresentação depois do caso avisa, sem reprovar", () => {
-    const depois = APRESENTA.replace(
-      "Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo. Fiz para um operador de galpão um sistema em que a conferência nasce na doca.",
-      "Fiz para um operador de galpão um sistema em que a conferência nasce na doca. Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo.",
-    );
+    const depois = APRESENTA.replace(`${SOU} ${CASO}`, `${CASO} ${SOU}`);
     const r = humanidadeHeuristica(carta({ toques: [toque(depois)] }), dossie());
     expect(r.problemas).toEqual([]);
     expect(r.avisos).toEqual(["t1: apresentação depois do caso"]);
   });
 
   it("t1 sem dizer quem escreve avisa; os outros toques não são cobrados", () => {
-    const sem = APRESENTA.replace("Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo. ", "");
+    const sem = APRESENTA.replace(`${SOU} `, "");
     const r = humanidadeHeuristica(
       carta({
         toques: [
@@ -708,7 +717,6 @@ describe("revisor v3: apresentação, anúncio e o t4", () => {
 
   it.each([
     ["Dá para ver tudo numa tela só.", "numa tela só"],
-    ["Me veio uma ideia lendo isso.", "Me veio uma ideia"],
     ["Só passando para retomar o assunto.", "Só passando"],
     ["Vira receita nova para a marca.", "receita nova para a marca"],
   ])('linguagem de anúncio desconta e cita o achado: "%s"', (frase, achado) => {
@@ -720,8 +728,24 @@ describe("revisor v3: apresentação, anúncio e o t4", () => {
     expect(r.problemas[0]).toContain(achado);
   });
 
+  it('guia v4: "tive uma ideia" e "me veio uma ideia" não descontam mais (o Luigi pediu)', () => {
+    for (const frase of [
+      "Tive uma ideia lendo isso.",
+      "Me veio uma ideia lendo isso.",
+      "Me veio à cabeça uma coisa.",
+    ]) {
+      const corpo = APRESENTA.replace("Faz sentido", `${frase} Faz sentido`);
+      const r = humanidadeHeuristica(carta({ toques: [toque(corpo)] }), dossie());
+      expect(r.nota).toBe(10);
+      expect(r.problemas).toEqual([]);
+    }
+  });
+
   it("duas frases de anúncio reprovam", () => {
-    const corpo = APRESENTA.replace("Faz sentido", "Tive uma ideia: tudo numa tela só. Faz sentido");
+    const corpo = APRESENTA.replace(
+      "Faz sentido",
+      "Dá para ver numa tela só e vira receita nova para a marca. Faz sentido",
+    );
     expect(humanidadeHeuristica(carta({ toques: [toque(corpo)] }), dossie()).nota).toBeLessThan(8);
   });
 

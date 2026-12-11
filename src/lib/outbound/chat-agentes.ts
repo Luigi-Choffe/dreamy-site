@@ -144,7 +144,7 @@ function contextoDaMira(d: DadosDoChat): string[] {
     .map(([k, v]) => `${k} ${String(v).replace(".", ",")}`)
     .join(", ");
   return [
-    `Rubrica: gente, especifico, fato, pedido, apagaria, corrido (0 a 10). Pesos: ${pesos}. Nota de corte: ${String(regras.corteCritica).replace(".", ",")}.`,
+    `Rubrica: gente, especifico, fato, pedido, apagaria, corrido, ideia (0 a 10). Pesos: ${pesos}. Nota de corte: ${String(regras.corteCritica).replace(".", ",")}.`,
     `Números: ${numeros(mira.numeros)}.`,
     mira.lote
       ? `Cartas do lote ${mira.lote}, da menor nota para a maior (id curto, para citar):\n` +

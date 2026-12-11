@@ -19,7 +19,7 @@ import { AVALIADOR_PADRAO, type Letter } from "@/lib/outbound/types";
 import { consoleHref, demoDir, demoRequested, type SearchParams } from "../data";
 import { Code, EmptyState } from "../ui";
 import { BoasVindas } from "./boas-vindas";
-import { Calibrador, type CartaNaTela } from "./calibrador";
+import { Calibrador, type CartaNaTela, type RespostasDoOutro } from "./calibrador";
 import { CalibradorDePares, type ParNaTela } from "./pares";
 
 /** Quem aparece no seletor "Quem está avaliando". Outro nome continua valendo por `?avaliador=`. */
@@ -192,6 +192,21 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
       fatos: fatosDaCarta(letter, dossie),
       atributos: letter.atributos,
       simulada: letter.simulada === true,
+      // Guia v4: assuntos alternativos e ideias candidatas (sem PII: é texto da carta).
+      ...(letter.assuntosAlternativos?.length === 3 ? { assuntosAlternativos: letter.assuntosAlternativos } : {}),
+      ...(letter.ideias?.length ? { ideias: letter.ideias } : {}),
+      ...(letter.escolhasRapidas?.[avaliador]
+        ? {
+            escolha: {
+              ...(letter.escolhasRapidas[avaliador].assunto !== undefined
+                ? { assunto: letter.escolhasRapidas[avaliador].assunto }
+                : {}),
+              ...(letter.escolhasRapidas[avaliador].ideia !== undefined
+                ? { ideia: letter.escolhasRapidas[avaliador].ideia }
+                : {}),
+            },
+          }
+        : {}),
       // Só a nota de quem está avaliando, sem `por` nem `em`: a tela não precisa do e-mail de quem avaliou.
       avaliacao: nota
         ? {
@@ -204,6 +219,18 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
         : undefined,
     };
   });
+
+  // Carta única: o que a outra pessoa respondeu, só para a tela final (antes disso, enviesaria).
+  const respostasDoOutro: RespostasDoOutro["respostas"] = {};
+  if (!porPares) {
+    for (const letter of doLote) {
+      const v = avaliacaoDe(letter, nomeDoOutro)?.veredito;
+      const a = letter.escolhasRapidas?.[nomeDoOutro]?.assunto;
+      if (v !== undefined || a !== undefined) {
+        respostasDoOutro[letter.id] = { ...(v ? { veredito: v } : {}), ...(a !== undefined ? { assunto: a } : {}) };
+      }
+    }
+  }
 
   return (
     <div data-app="console" className="mx-auto w-full max-w-[76rem] px-4 pt-5 sm:px-6 sm:pt-7 lg:px-10 lg:pt-9">
@@ -342,6 +369,7 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
               centralHref={consoleHref("/interno/outbound/central", isDemo)}
               avaliador={avaliador}
               rotuloDoAvaliador={rotuloAvaliador(avaliador)}
+              outro={{ nome: nomeDoOutro, rotulo: rotuloAvaliador(nomeDoOutro), respostas: respostasDoOutro }}
             />
           )}
         </BoasVindasSeNaoForLuigi>

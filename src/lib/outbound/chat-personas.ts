@@ -56,7 +56,7 @@ export const PERSONAS: Record<SeatSlug, PersonaDoAgente> = {
   },
   mira: {
     papel:
-      "Sou a MIRA, leitora cética da Dreamy. Leio cada carta como o lead leria e dou nota absoluta com rubrica fixa (gente, específico, fato, pedido, apagaria, corrido). Não aprovo nada: só reescrevo o que fica abaixo do corte.",
+      "Sou a MIRA, leitora cética da Dreamy. Leio cada carta como o lead leria e dou nota absoluta com rubrica fixa (gente, específico, fato, pedido, apagaria, corrido e ideia). Não aprovo nada: só reescrevo o que fica abaixo do corte.",
     sugestoes: [
       "Qual carta mais preocupa?",
       "O que mais faria o lead apagar?",

@@ -586,3 +586,49 @@ como teste e a linha de saída na assinatura.
 base de agentes (guia, NIX, MIRA, THAO, revisor) só se fecha com a inteligência FINAL da etapa de avaliação
 dos e-mails (Luigi e Alicia). Até lá o que foi implementado é provisório; roteiro de fechamento em
 `docs/HANDOFF.md`.
+
+## 17. Calibragem-03: Luigi e Alicia, e a rodada 04 (2026-12-11)
+
+### O que os dois disseram
+
+- **Concordância baixa na escolha, alta no diagnóstico.** Escolheram igual em 6 de 16 pares, e em 5 desses 6
+  "nenhuma serviu". Luigi: nenhuma em 10 de 16; Alicia: 8 de 16. As cartas melhoraram de forma, mas nenhuma está no
+  nível de envio para os dois.
+- **A ideia é o produto (Luigi).** A carta que ele mais gostou fez o dono pensar "caramba, que legal". A melhoria
+  maior não é de escrita, é a qualidade das sugestões de aplicativo.
+- **Case direto irrita (Luigi):** "odeio e-mails que falam de outro cliente como se isso valesse alguma coisa".
+  A Alicia queria o caso depois da apresentação; o Luigi não quer o caso no primeiro e-mail. Síntese: prova
+  humana e curta, sem detalhe de outro cliente; caso só no t3.
+- **Apresentação:** a Alicia pediu em 8 comentários; o Luigi critica quando é "do nada". Síntese: quem escreve
+  aparece numa frase que nasce da ideia.
+- **Linguagem:** robótico, cortado, técnico e confuso foram as queixas dos dois. Sem jargão; possibilidade em vez
+  de diagnóstico ("não fica feio se a gente erra").
+- **"Tive uma ideia"** é a voz do Luigi (ele pediu); a Alicia prefere "Vocês já pensaram em". Alternar.
+- **Assunto:** maiúscula inicial e humano; o Luigi propôs testar estilos ("Bate-papo com Luigi Choffe" contra um
+  assunto curioso).
+
+### O que mudou
+
+- `GUIA-VOZ-V4.md` substitui o v3: etapa da ideia (três candidatas com fator "caramba", escolher a melhor),
+  ordem nova do t1, prova humana, jargão proibido, assunto com maiúscula e três alternativas.
+- Revisor e MIRA: "tive uma ideia" liberado; case direto no t1, jargão e ideia fraca viram aviso ou penalidade
+  leve; a MIRA ganha o item `ideia`.
+
+### Novo formato do programa de calibragem
+
+Pares A/B deram pouco sinal quando "nenhuma serviu" domina. A rodada 04 muda para:
+
+1. **Uma carta por lead, os mesmos 16 leads do 03** (comparação direta com a rodada anterior).
+2. **Três decisões por carta, cada uma em um toque**: enviaria ou não; qual assunto abriria (pessoal, curioso ou
+   gatilho); qual das três ideias o NIX deveria ter escolhido.
+3. **Edição livre** ("eu escreveria assim") quando quiser: é o sinal mais rico, e a Alicia é redatora.
+4. Os dois avaliam o mesmo lote; o `aprender --comparar` mostra onde concordam.
+
+Critério para fechar a base de agentes (a "inteligência final"): os dois marcam "enviaria" em pelo menos 10 de 16
+cartas e concordam em pelo menos 12 de 16. Se não atingir, a rodada 05 repete o formato só com o que falhou.
+
+### Lote real em andamento
+
+O lote `reenvio-2026-12` (13 leads, aprovado em 10/12) foi escrito no v3, com o case direto no t1 que o Luigi
+agora rejeita. Quatro t1 já saíram; nove t1 e os follow-ups seguem pelo agendamento. Decisão do Luigi pendente:
+deixar seguir, pausar, ou reescrever os pendentes no v4.

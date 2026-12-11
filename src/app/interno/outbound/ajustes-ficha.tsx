@@ -51,7 +51,7 @@ const CAMPOS_DA_FICHA: Record<AgenteAjustavel, Campo[]> = {
     {
       campo: "t1Aviso",
       ajuda: "acima disso o t1 leva aviso",
-      controle: { tipo: "numero", min: 60, max: 150, passo: 5, unidade: "palavras" },
+      controle: { tipo: "numero", min: 80, max: 150, passo: 5, unidade: "palavras" },
     },
     {
       campo: "pedidos",

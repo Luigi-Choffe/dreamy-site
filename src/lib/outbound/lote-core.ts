@@ -5,7 +5,7 @@ import { exemplosParaPrompt, type Ensinamento } from "./ensinar-core";
 import { dossieFraco, type Dossie } from "./dossie";
 import { INSTRUCAO_LINKEDIN } from "./linkedin-carta";
 import { dominioDoContato, pesquisaDoContato } from "./pesquisa";
-import { papeisDosToques, REGRA_DOS_CASOS, REGRAS_V3, resumoDaCadencia, resumoDosLimites } from "./regras-carta";
+import { papeisDosToques, REGRA_DOS_CASOS, REGRAS_CARTA, resumoDaCadencia, resumoDosLimites } from "./regras-carta";
 import type { Company, Contact, Enrollment, ImportBatch, InboxItem, Letter, LoteMeta, Pesquisa, Reply } from "./types";
 import { RUBRICA_CRITICA } from "./types";
 
@@ -83,7 +83,7 @@ export interface EntradaDoLote {
   enrollments: readonly Enrollment[];
   replies: readonly Reply[];
   inbox?: readonly InboxItem[];
-  /** Regras efetivas (ajustes do console). Ausente = REGRAS_V3 e corte 7, como antes. */
+  /** Regras efetivas (ajustes do console). Ausente = REGRAS_CARTA e corte 7, como antes. */
   regras?: RegrasEfetivas;
   /** Ensinamentos do console (etapa 5): exemplos na fila de redação (NIX) e na crítica (MIRA). */
   ensinamentos?: readonly Ensinamento[];
@@ -496,17 +496,20 @@ export function pacotesDeRedacao(estado: EstadoDoLote, input: EntradaDoLote): Pa
       model: "sessao",
       segmento,
       instrucoes: [
-        `Uma carta por lead, até 4 toques, seguindo ${REGRAS_V3.guiaDeVoz} (regras provisórias até a calibragem final, PRD-PROSPECT §16).`,
+        `Uma carta por lead, até 4 toques, seguindo ${REGRAS_CARTA.guiaDeVoz} (regras provisórias até a calibragem final, PRD-PROSPECT §16).`,
         ...papeisDosToques().map((p) => `Papel do ${p}.`),
         resumoDaCadencia(),
         `${resumoDosLimites(input.regras?.palavras)} Português corrido, com conectivo; nada telegráfico.`,
-        "No t1, quem escreve se apresenta em uma frase ANTES do caso; pergunta de interesse no fim; sem link de agenda no primeiro toque; sem travessão.",
-        `Sem linguagem de anúncio: ${REGRAS_V3.frasesDeAnuncio.map((f) => `"${f}"`).join(", ")}.`,
+        `Antes de escrever, invente três ideias candidatas para a empresa (oQue, paraQuem, porQueAgora, caramba de 0 a 10) e escolha a de maior "caramba" que a Dreamy constrói (mínimo ${REGRAS_CARTA.carambaMinimo}); estratégia "${REGRAS_CARTA.estrategiaDaIdeia}". Ideia genérica reprova.`,
+        'No t1, na ordem: saudação, gatilho com uma reação curta, "Tive uma ideia" (ou "Vocês já pensaram em...") e a ideia, quem escreve nascendo da ideia, convite leve. Sem link de agenda no primeiro toque; sem travessão.',
+        'Case direto é proibido no t1 ("Para um X, construímos Y"): o caso só entra no t3, contado de forma humana. Palavras simples, sem jargão (debênture, FP&A, M&A, pricing, property management, white label, microsserviço, KPI, dashboard).',
+        `Assunto começa com letra maiúscula. Em "assuntosAlternativos", três opções nesta ordem de estilo: ${REGRAS_CARTA.estilosDeAssunto.join(", ")}.`,
+        `Sem linguagem de anúncio: ${REGRAS_CARTA.frasesDeAnuncio.map((f) => `"${f}"`).join(", ")}.`,
         `Fato sobre o lead só do dossiê abaixo (é a única fonte); cite os ids em fatosUsados. ${REGRA_DOS_CASOS} Caso citado entra em fatosUsados como "caso: <rótulo curto>".`,
         "Colegas da mesma empresa: motivos e aberturas diferentes. Nenhuma frase igual a outra carta deste pacote.",
         'Em "reescrever": corrija os motivos do revisor e mantenha a MESMA estratégia (assim a carta nova substitui a anterior).',
         `Em "linkedin": ${INSTRUCAO_LINKEDIN} O Luigi envia à mão pelo Hoje, depois que o t1 sai.`,
-        'Formato de cada item em "cartas": { "contactId", "estrategia", "motivo", "fatosUsados": [ids], "toques": [{ "id": "t1", "offsetDays": 0, "assunto", "corpo" }, ... até o t4], "linkedin": "...", "atributos": {...} }.',
+        'Formato de cada item em "cartas": { "contactId", "estrategia": "S4", "motivo", "fatosUsados": [ids], "ideias": [{ "oQue", "paraQuem", "porQueAgora", "caramba", "escolhida": true }, ... 3 ideias, uma escolhida], "assuntosAlternativos": ["pessoal", "curioso", "gatilho"], "toques": [{ "id": "t1", "offsetDays": 0, "assunto", "corpo" }, ... até o t4], "linkedin": "...", "atributos": {...} }.',
         ...linhasDosAjustes(input.regras ?? REGRAS_PADRAO),
         ...exemplosParaPrompt(input.ensinamentos ?? [], ["verbo"]),
         "Depois: pnpm outbound:cartas importar --file <pasta da fila> --dry-run e sem --dry-run.",
@@ -524,6 +527,8 @@ export interface CartaParaCritica {
   fatosUsados: string[];
   notaDoRevisor?: number;
   toques: Array<{ id: string; assunto: string; corpo: string }>;
+  /** Guia v4: as ideias que o NIX considerou (a escolhida é a que a carta conta). */
+  ideias?: Letter["ideias"];
 }
 
 export interface PacoteDeCritica {
@@ -558,6 +563,7 @@ export function pacoteDeCritica(estado: EstadoDoLote, input: EntradaDoLote): Pac
       fatosUsados: lead.letter.fatosUsados,
       ...(lead.letter.notaFinal !== undefined ? { notaDoRevisor: lead.letter.notaFinal } : {}),
       toques: lead.letter.toques.map((t) => ({ id: t.id, assunto: t.assunto, corpo: t.corpo })),
+      ...(lead.letter.ideias ? { ideias: lead.letter.ideias } : {}),
     });
   }
   return {
@@ -567,9 +573,10 @@ export function pacoteDeCritica(estado: EstadoDoLote, input: EntradaDoLote): Pac
     instrucoes: [
       "Leia cada carta como a pessoa leria, sozinha, sem comparar com as outras. Nota ABSOLUTA de 0 a 10 em cada item da rubrica.",
       `A nota da carta é a média (o código calcula). Abaixo de ${input.regras?.corteCritica ?? NOTA_MINIMA_CRITICA}, reescreva os toques fracos em "reescrita"; a partir de ${input.regras?.corteCritica ?? NOTA_MINIMA_CRITICA}, não reescreva.`,
-      'Formato de cada item em "notas": { "letterId", "rubrica": { "gente", "especifico", "fato", "pedido", "apagaria", "corrido" }, "apagaria": "o que a faria apagar", "comentario": "...", "reescrita": [{ "id": "t1", "assunto", "corpo" }] }.',
+      'Formato de cada item em "notas": { "letterId", "rubrica": { "gente", "especifico", "fato", "pedido", "apagaria", "corrido", "ideia" }, "apagaria": "o que a faria apagar", "comentario": "...", "reescrita": [{ "id": "t1", "assunto", "corpo" }] }.',
       "Fato fora do dossiê derruba a nota de fato. Você não aprova nada: só dá nota.",
       'Em "corrido": nota baixa para texto telegráfico, sem conectivo, ou t1 que conta o caso antes de dizer quem escreve.',
+      `Em "ideia" (guia v4): ${RUBRICA_CRITICA.ideia} Ideia genérica, que serviria para qualquer empresa, tira nota baixa; carta sem ideia nenhuma pode deixar o item de fora. Case citado de forma direta no t1 também derruba "gente".`,
       ...exemplosParaPrompt(input.ensinamentos ?? [], ["mira", "verbo"]),
       `Depois: pnpm outbound:cartas criticar --lote ${estado.lote} --file <este arquivo> --dry-run e sem --dry-run.`,
     ],

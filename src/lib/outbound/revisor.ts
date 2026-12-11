@@ -2,7 +2,7 @@ import { problemasDosAjustes, REGRAS_PADRAO, type RegrasEfetivas } from "./ajust
 import { contarPalavras, dossieFraco, resolverFato, type Dossie } from "./dossie";
 import { avisosDasRegras, type RegraEnsinada } from "./ensinar-core";
 import { normalizeEmpresa } from "./ops-core";
-import { REGRAS_V3, type PalavrasDoToque } from "./regras-carta";
+import { REGRAS_CARTA, type PalavrasDoToque } from "./regras-carta";
 import { lintLinkedin } from "./linkedin-carta";
 import { lintEmail } from "./render";
 import type { Letter, LetterNotas, LetterToqueId } from "./types";
@@ -478,7 +478,7 @@ export interface OpcoesDeRevisao {
   molde?: MoldeDoLote;
   /**
    * Regras efetivas (padrão + ajustes do console, ajustes-core.ts). Ausente = o
-   * padrão de REGRAS_V3, idêntico ao comportamento de antes dos ajustes.
+   * padrão de REGRAS_CARTA, idêntico ao comportamento de antes dos ajustes.
    */
   regras?: RegrasEfetivas;
   /** Regras ensinadas no console ("nunca diga X"): viram aviso leve, nunca reprovam (provisório). */
@@ -555,11 +555,11 @@ export interface Humanidade {
 
 /**
  * t1 acima disto ganha aviso; acima de PALAVRAS_MAX_T1, reprova. Os números
- * moram em REGRAS_V3 (regras-carta.ts), provisórios até a calibragem final.
+ * moram em REGRAS_CARTA (regras-carta.ts), provisórios até a calibragem final.
  */
 /** Padrões (sem ajuste); o efetivo vem de `RegrasEfetivas.palavras.t1`. */
-export const PALAVRAS_AVISO_T1 = REGRAS_V3.palavras.t1.aviso;
-export const PALAVRAS_MAX_T1 = REGRAS_V3.palavras.t1.max;
+export const PALAVRAS_AVISO_T1 = REGRAS_CARTA.palavras.t1.aviso;
+export const PALAVRAS_MAX_T1 = REGRAS_CARTA.palavras.t1.max;
 /** Termos técnicos distintos na carta a partir dos quais ela reprova (lição 5). */
 export const MAX_JARGOES = 3;
 
@@ -611,8 +611,12 @@ const SUBSTITUICAO: ReadonlyArray<RegExp> = [
 
 /** Lição 3: hipótese declarada sobre a rotina do leitor ("meu palpite", "meu chute"). */
 const HIPOTESE_RE = /\b(?:meu|um) (?:palpite|chute)\b|\b(?:minha|uma) hipotese\b/;
-/** Suposição mais leve ("aposto", "imagino", "arrisco"): só aviso, aparece também em cartas aprovadas. */
-const SUPOSICAO_RE = /\b(?:aposto|imagino|arrisco dizer)\b/;
+/**
+ * Suposição mais leve ("aposto", "arrisco"): só aviso, aparece também em cartas
+ * aprovadas. "Imagino" saiu no guia v4: é a linguagem de possibilidade que ele
+ * recomenda ("Imagino o tamanho desse passo para vocês").
+ */
+const SUPOSICAO_RE = /\b(?:aposto|arrisco dizer)\b/;
 
 /**
  * Lição 5: termos que soaram técnicos nas cartas reprovadas da rodada 1. Cada um
@@ -638,10 +642,66 @@ export const JARGOES: ReadonlyArray<{ termo: string; re: RegExp }> = [
   { termo: "arquitetura", re: /\barquitetura\b/ },
   { termo: "requisito", re: /\brequisitos?\b/ },
   { termo: "implantação", re: /\bimplantac(?:ao|oes)\b/ },
+  // Guia v4 ("Como soar"): os que ainda não estavam na lista.
+  ...REGRAS_CARTA.jargaoV4.filter((j) => !["KPI", "dashboard"].includes(j.termo)),
 ];
 
-/** PRD-PROSPECT §16: linguagem de anúncio ou de IA (lista em REGRAS_V3, provisória). */
-const FRASES_DE_ANUNCIO: ReadonlyArray<{ frase: string; re: RegExp }> = REGRAS_V3.frasesDeAnuncio.map((frase) => ({
+/** Começa com letra maiúscula (aspas e pontuação do começo não contam; número vale). */
+export function comecaComMaiuscula(texto: string): boolean {
+  const primeiro = texto.trim().match(/[\p{L}\p{N}]/u)?.[0];
+  if (!primeiro) return false;
+  if (/\p{N}/u.test(primeiro)) return true;
+  return primeiro === primeiro.toLocaleUpperCase("pt-BR") && primeiro !== primeiro.toLocaleLowerCase("pt-BR");
+}
+
+/** Guia v4: "Para um X, construímos Y" no t1. Devolve o trecho achado (como está na carta) ou undefined. */
+export function caseDiretoNoT1(corpo: string): string | undefined {
+  const mapa = comMapa(corpo);
+  for (const re of REGRAS_CARTA.caseDiretoNoT1) {
+    const m = re.exec(mapa.texto);
+    if (m) return trechoEm(mapa, m.index);
+  }
+  return undefined;
+}
+
+/**
+ * Guia v4: avisos que não reprovam sobre assunto, ideias e alternativas. Carta S4
+ * sem `ideias`, ou com a ideia escolhida abaixo do fator "caramba" mínimo, avisa;
+ * assunto do t1 e alternativas começam com letra maiúscula.
+ */
+export function avisosDoGuiaV4(
+  letter: Pick<Letter, "toques"> & Partial<Pick<Letter, "estrategia" | "ideias" | "assuntosAlternativos">>,
+): string[] {
+  const avisos: string[] = [];
+  const t1 = letter.toques.find((t) => t.id === "t1");
+  if (t1 && t1.assunto.trim() !== "" && !comecaComMaiuscula(t1.assunto)) {
+    avisos.push(
+      `t1: assunto começa com minúscula ("${t1.assunto.trim().slice(0, 40)}"); no guia v4 ele começa com maiúscula`,
+    );
+  }
+  for (const [i, alt] of (letter.assuntosAlternativos ?? []).entries()) {
+    if (!comecaComMaiuscula(alt)) {
+      avisos.push(`assunto alternativo ${i + 1} começa com minúscula ("${alt.trim().slice(0, 40)}")`);
+    }
+  }
+  if (letter.estrategia === REGRAS_CARTA.estrategiaDaIdeia) {
+    const ideias = letter.ideias ?? [];
+    const escolhida = ideias.find((i) => i.escolhida);
+    if (ideias.length === 0) {
+      avisos.push(`ideia: carta ${REGRAS_CARTA.estrategiaDaIdeia} sem as ideias candidatas (campo "ideias")`);
+    } else if (!escolhida) {
+      avisos.push("ideia: nenhuma das ideias está marcada como escolhida");
+    } else if (escolhida.caramba < REGRAS_CARTA.carambaMinimo) {
+      avisos.push(
+        `ideia: a escolhida tem fator "caramba" ${escolhida.caramba} (mínimo ${REGRAS_CARTA.carambaMinimo}); ache uma ideia que faça o dono pensar "que legal"`,
+      );
+    }
+  }
+  return avisos;
+}
+
+/** PRD-PROSPECT §16: linguagem de anúncio ou de IA (lista em REGRAS_CARTA, provisória). */
+const FRASES_DE_ANUNCIO: ReadonlyArray<{ frase: string; re: RegExp }> = REGRAS_CARTA.frasesDeAnuncio.map((frase) => ({
   frase,
   re: new RegExp(`(?<![a-z0-9])${chave(frase).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`),
 }));
@@ -662,9 +722,9 @@ function primeiroIndice(texto: string, padroes: readonly RegExp[]): number {
  */
 export function ordemDaApresentacao(corpo: string): "ok" | "sem" | "depois" {
   const texto = chave(corpo);
-  const apresentacao = primeiroIndice(texto, REGRAS_V3.apresentacao);
+  const apresentacao = primeiroIndice(texto, REGRAS_CARTA.apresentacao);
   if (apresentacao === -1) return "sem";
-  const caso = primeiroIndice(texto, REGRAS_V3.mencaoDeCaso);
+  const caso = primeiroIndice(texto, REGRAS_CARTA.mencaoDeCaso);
   return caso !== -1 && caso < apresentacao ? "depois" : "ok";
 }
 
@@ -733,7 +793,8 @@ function temNoticiaRecente(fatosUsados: readonly string[], dossie: Dossie | unde
  * permite aceitar "vi um post seu" quando a carta usa um fato de post ou notícia.
  */
 export function humanidadeHeuristica(
-  letter: Pick<Letter, "toques"> & Partial<Pick<Letter, "fatosUsados">>,
+  letter: Pick<Letter, "toques"> &
+    Partial<Pick<Letter, "fatosUsados" | "estrategia" | "ideias" | "assuntosAlternativos">>,
   dossie?: Dossie,
   regras: RegrasEfetivas = REGRAS_PADRAO,
 ): Humanidade {
@@ -764,11 +825,11 @@ export function humanidadeHeuristica(
     const limite = limiteDo(t.id);
     if (t.id === "t1" && palavras > limite.max) {
       penalizar(
-        REGRAS_V3.peso.t1Longo,
+        REGRAS_CARTA.peso.t1Longo,
         `${t.id}: primeiro e-mail com ${palavras} palavras (máx. ${limite.max}): corte o que não ajuda a pessoa a responder`,
       );
     } else if (palavras > limite.max) {
-      penalizar(REGRAS_V3.peso.longo, `${t.id}: corpo com ${palavras} palavras (máx. ${limite.max} no ${t.id})`);
+      penalizar(REGRAS_CARTA.peso.longo, `${t.id}: corpo com ${palavras} palavras (máx. ${limite.max} no ${t.id})`);
     } else if (limite.aviso !== undefined && palavras > limite.aviso) {
       avisos.push(`${t.id}: primeiro e-mail com ${palavras} palavras (ideal até ${limite.aviso})`);
     } else if (palavras < limite.min) {
@@ -801,7 +862,7 @@ export function humanidadeHeuristica(
       const m = frase.re.exec(texto);
       if (m) {
         penalizar(
-          REGRAS_V3.peso.anuncio,
+          REGRAS_CARTA.peso.anuncio,
           `${t.id}: linguagem de anúncio ou de IA ("${trechoEm(mapa, m.index)}"); diga com as suas palavras`,
         );
       }
@@ -841,7 +902,15 @@ export function humanidadeHeuristica(
     const ordem = ordemDaApresentacao(t1.corpo);
     if (ordem === "sem") avisos.push("t1: não diz quem escreve antes do caso");
     else if (ordem === "depois") avisos.push("t1: apresentação depois do caso");
+    const direto = caseDiretoNoT1(t1.corpo);
+    if (direto) {
+      const achado = `t1: case direto no t1 (o Luigi pediu o caso só no t3, de forma humana): "${direto}"`;
+      penalizar(REGRAS_CARTA.peso.caseDireto, achado);
+      // Penalidade leve não reprova sozinha: o achado também vai para os avisos, para aparecer no lint.
+      avisos.push(achado);
+    }
   }
+  avisos.push(...avisosDoGuiaV4(letter));
   if (jargoes.size >= MAX_JARGOES) {
     penalizar(3, `termos técnicos demais (${[...jargoes.keys()].join(", ")}); escreva como se fala`);
   } else {

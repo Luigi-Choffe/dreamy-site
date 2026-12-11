@@ -162,7 +162,7 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
       letters.push(
         carta(id, lote, contato.id, "enviada", new Date(agora.getTime() - (diasAtras + 3) * DIA).toISOString(), n),
       );
-      // Dia 0, 3, 8 e 15 em dias úteis (REGRAS_V3.cadencia), aproximados em dias corridos.
+      // Dia 0, 3, 8 e 15 em dias úteis (REGRAS_CARTA.cadencia), aproximados em dias corridos.
       const passos: Array<[string, number]> = [
         ["t1", inicio],
         ["t2", inicio - 4],
@@ -354,6 +354,151 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
         toques: [{ id: "t1", offsetDays: 0, assunto: eixo.assunto[k], corpo: corpos[k] }],
       });
     }
+  }
+
+  // Rodada 04 (guia v4, GUIA-VOZ-V4.md): carta única S4 com as ideias candidatas e
+  // três assuntos alternativos. O Luigi avaliou as 8; a Alicia, 5. Texto inventado.
+  const V4: Array<{
+    assuntos: (n: string, e: string) => [string, string, string];
+    ideias: Array<{ oQue: string; paraQuem: string; porQueAgora: string; caramba: number }>;
+    corpo: (n: string, e: string) => string;
+  }> = [
+    {
+      assuntos: (n, e) => [
+        "Bate-papo com Luigi Choffe",
+        `Uma ideia para os clientes da ${e}`,
+        "O novo centro de distribuição",
+      ],
+      ideias: [
+        {
+          oQue: "um aplicativo da própria empresa em que cada cliente vê o estoque dele e pede a entrega pelo celular",
+          paraQuem: "os clientes que guardam mercadoria no centro de distribuição",
+          porQueAgora: "a abertura do centro novo dobra o número de clientes atendidos",
+          caramba: 8,
+        },
+        {
+          oQue: "um painel simples para a equipe ver os pedidos atrasados do dia",
+          paraQuem: "a equipe de expedição",
+          porQueAgora: "mais um centro aumenta o volume de pedidos",
+          caramba: 5,
+        },
+        {
+          oQue: "um agente que responde no WhatsApp onde está cada entrega",
+          paraQuem: "o atendimento ao cliente",
+          porQueAgora: "com dois centros, a pergunta sobre a entrega aumenta",
+          caramba: 6,
+        },
+      ],
+      corpo: (n, e) =>
+        `Oi ${n}, tudo bem?\n\nVi a notícia de que a ${e} abriu um centro de distribuição novo. Imagino o tamanho desse passo para vocês.\n\nTive uma ideia: um aplicativo da própria ${e} em que cada cliente vê o estoque dele em tempo real e pede a entrega pelo celular. Com mais um centro, é comum o cliente querer acompanhar tudo de perto, e um aplicativo assim ainda pode virar uma receita nova, porque o cliente paga pelo acesso.\n\nSou o Luigi, cofundador da Dreamy, uma software house de São Paulo, e esse é o tipo de coisa que a gente constrói.\n\nSe fizer sentido para você, vamos marcar um bate-papo?\n\nAbraços!`,
+    },
+    {
+      assuntos: (n) => [`Uma conversa rápida, ${n}?`, "Pensei em algo para a obra nova", "A obra de Campinas"],
+      ideias: [
+        {
+          oQue: "um aplicativo em que cada comprador acompanha a obra do próprio apartamento com fotos da semana",
+          paraQuem: "quem comprou na planta",
+          porQueAgora: "o lançamento novo vai vender na planta durante a obra inteira",
+          caramba: 9,
+        },
+        {
+          oQue: "um sistema para o engenheiro registrar o diário de obra pelo celular",
+          paraQuem: "os engenheiros de campo",
+          porQueAgora: "mais uma obra ao mesmo tempo",
+          caramba: 5,
+        },
+        {
+          oQue: "um agente que separa as dúvidas dos compradores por assunto",
+          paraQuem: "o relacionamento com o cliente",
+          porQueAgora: "o lançamento aumenta o volume de perguntas",
+          caramba: 6,
+        },
+      ],
+      corpo: (n, e) =>
+        `Fala ${n}, como vai?\n\nVi que a ${e} lançou a obra nova em Campinas. Imagino a correria desse começo.\n\nVocês já pensaram em um aplicativo em que cada comprador acompanha a obra do próprio apartamento, com as fotos da semana e o andamento de cada etapa? Quem compra na planta costuma querer ver de perto, e isso pode virar um diferencial na hora de vender as próximas unidades.\n\nSou o Luigi, cofundador da Dreamy, uma software house de São Paulo, e estamos desenhando algo parecido para um cliente agora.\n\nPosso te contar mais sobre essa ideia?`,
+    },
+    {
+      assuntos: () => ["Bate-papo com Luigi Choffe", "Uma ideia para as franquias", "As 12 lojas novas"],
+      ideias: [
+        {
+          oQue: "um aplicativo em que cada franqueado faz o pedido de reposição e vê quando chega",
+          paraQuem: "os franqueados",
+          porQueAgora: "a rede anunciou 12 lojas novas no ano",
+          caramba: 6,
+        },
+        {
+          oQue: "um programa de pontos próprio da rede, em que o cliente de qualquer loja junta e troca",
+          paraQuem: "os clientes das lojas",
+          porQueAgora: "com mais lojas, o cliente passa a encontrar a marca em mais lugares",
+          caramba: 8,
+        },
+      ],
+      corpo: (n, e) =>
+        `Oi ${n}, tudo bem?\n\nVi que a ${e} anunciou doze lojas novas para este ano. Que fase boa para vocês.\n\nTive uma ideia: um programa de pontos da própria rede, em que o cliente junta em qualquer loja e troca onde quiser, tudo pelo celular. Com mais lojas, o cliente encontra a marca em mais lugares, e um programa assim costuma fazer ele voltar.\n\nSou o Luigi, cofundador da Dreamy, uma software house de São Paulo, e esse é o tipo de coisa que a gente constrói.\n\nTopa conversar sobre isso?`,
+    },
+    {
+      assuntos: (n) => [`Uma conversa rápida, ${n}?`, "Uma ideia para os seus pacientes", "A clínica nova"],
+      ideias: [
+        {
+          oQue: "um aplicativo em que o paciente marca o retorno, recebe o lembrete e vê as orientações do médico",
+          paraQuem: "os pacientes das clínicas",
+          porQueAgora: "a clínica nova vai receber pacientes de outra cidade",
+          caramba: 6,
+        },
+        {
+          oQue: "um sistema para a recepção confirmar as consultas do dia seguinte",
+          paraQuem: "a recepção",
+          porQueAgora: "mais uma unidade",
+          caramba: 4,
+        },
+        {
+          oQue: "uma central para o paciente ver todos os exames num lugar",
+          paraQuem: "os pacientes",
+          porQueAgora: "a unidade nova faz exames que a antiga não fazia",
+          caramba: 5,
+        },
+      ],
+      corpo: (n, e) =>
+        `Oi ${n}, tudo bem?\n\nVi que a ${e} abriu uma clínica nova no interior. Imagino que esteja sendo um ano cheio.\n\nTive uma ideia: um aplicativo em que o paciente marca o retorno, recebe o lembrete e vê as orientações do médico depois da consulta. Com uma unidade em outra cidade, é comum o paciente precisar de mais apoio entre uma consulta e outra.\n\nSou o Luigi, cofundador da Dreamy, uma software house de São Paulo, e esse é o tipo de coisa que a gente constrói.\n\nSe fizer sentido para você, vamos marcar um bate-papo?`,
+    },
+  ];
+  for (let i = 0; i < 8; i += 1) {
+    const contato = antigos[(i * 5 + 2) % antigos.length] as Contact;
+    const modelo = V4[i % V4.length] as (typeof V4)[number];
+    const nome = contato.nome;
+    const empresa = contato.empresa ?? "empresa";
+    const base = carta(
+      `demo-letter-calibragem-04-${i}`,
+      "calibragem-04",
+      contato.id,
+      "draft",
+      new Date(agora.getTime() - 2 * 3_600_000 + i * 1000).toISOString(),
+      i,
+    );
+    const assuntos = modelo.assuntos(nome, empresa);
+    const escolhida = modelo.ideias.reduce((m, x, k, a) => (x.caramba > (a[m] as typeof x).caramba ? k : m), 0);
+    const avaliacoes: Record<string, LetterAvaliacao> = {
+      luigi: nota(i % 4 === 3 ? "nao_enviaria" : "enviaria", "luigi", em(0.05)),
+    };
+    if (i < 5) avaliacoes.alicia = nota(i % 3 === 2 ? "nao_enviaria" : "enviaria", "alicia", em(0.04));
+    letters.push({
+      ...base,
+      estrategia: "S4",
+      simulada: true,
+      motivo: "O gatilho da notícia e a ideia escolhida, em uma frase (demonstração).",
+      toques: [
+        { id: "t1", offsetDays: 0, assunto: assuntos[1], corpo: modelo.corpo(nome, empresa) },
+        ...toques(i).slice(1),
+      ],
+      ideias: modelo.ideias.map((x, k) => ({ ...x, escolhida: k === escolhida })),
+      assuntosAlternativos: [...assuntos],
+      avaliacoes,
+      avaliacao: avaliacoes.luigi,
+      escolhasRapidas: {
+        luigi: { assunto: ([1, 0, 1, 2] as const)[i % 4], ideia: escolhida, em: em(0.05), por: "luigi" },
+        ...(i < 5 ? { alicia: { assunto: ([1, 1, 0, 2, 1] as const)[i], em: em(0.04), por: "alicia" } } : {}),
+      },
+    });
   }
 
   // Respostas lidas pelo vigia (texto genérico, sem e-mail de ninguém).

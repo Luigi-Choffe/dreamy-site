@@ -95,7 +95,11 @@ export function BoasVindas({
             <li>
               Marque os motivos que quiser e, se der vontade, reescreva do seu jeito em &quot;Eu escreveria assim&quot;.
             </li>
-            <li>Siga para a próxima. Dá para desfazer.</li>
+            <li>
+              Quando a carta trouxer, toque no <strong>assunto que você abriria</strong> (ou em &quot;nenhum&quot;) e,
+              se quiser, abra <strong>as ideias que o NIX considerou</strong> e marque a que você preferiria.
+            </li>
+            <li>Siga para a próxima. Dá para desfazer. No fim, você vê onde concordou com o Luigi.</li>
           </ol>
         )}
         {porPares ? (

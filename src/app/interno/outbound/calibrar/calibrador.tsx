@@ -30,11 +30,14 @@ import {
   TOQUES_SEGUINTES,
   type LetterStatus,
   type LetterToque,
+  type LetterIdeia,
   type LetterToqueSeguinte,
   type LetterVeredito,
 } from "@/lib/outbound/types";
+import { concordanciaDaRodada } from "@/lib/outbound/calibragem-escolhas";
 import { cn } from "@/lib/utils/cn";
 import { EnsinarDaSelecao } from "../ensinar-ficha";
+import { EscolhasDaCarta, type EscolhaNaTela } from "./escolhas-carta";
 import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
 import { fluxoInicial, passo, type Acao, type Fluxo } from "./fluxo";
 import { LeituraCalibragem, PlacarDaCalibragem } from "./leitura";
@@ -69,6 +72,19 @@ export interface CartaNaTela {
   atributos?: Record<string, string>;
   simulada: boolean;
   avaliacao?: AvaliacaoEntrada;
+  /** Guia v4: os três assuntos alternativos (pessoal, curioso, gatilho, nesta ordem). */
+  assuntosAlternativos?: string[];
+  /** Guia v4: as ideias que o NIX considerou. */
+  ideias?: LetterIdeia[];
+  /** A escolha rápida de quem está avaliando (assunto e ideia). */
+  escolha?: EscolhaNaTela;
+}
+
+/** O que a outra pessoa do seletor respondeu, por carta: só a tela final usa (antes, enviesaria). */
+export interface RespostasDoOutro {
+  nome: string;
+  rotulo: string;
+  respostas: Record<string, { veredito?: LetterVeredito; assunto?: EscolhaNaTela["assunto"] }>;
 }
 
 interface LoteNoSeletor {
@@ -563,12 +579,18 @@ function Resumo({
   lote,
   cartas,
   fluxo,
+  escolhas,
+  outro,
+  rotuloDoAvaliador,
   aoRever,
   aoVoltar,
 }: {
   lote: string;
   cartas: CartaNaTela[];
   fluxo: Fluxo;
+  escolhas: Record<string, EscolhaNaTela>;
+  outro?: RespostasDoOutro;
+  rotuloDoAvaliador: string;
   aoRever: (id: string) => void;
   aoVoltar: () => void;
 }) {
@@ -620,6 +642,13 @@ function Resumo({
       ) : null}
 
       <PlacarDaCalibragem p={leitura} />
+      <VoceEOutro
+        cartas={cartas}
+        fluxo={fluxo}
+        escolhas={escolhas}
+        outro={outro}
+        rotuloDoAvaliador={rotuloDoAvaliador}
+      />
       <LeituraCalibragem p={leitura} />
 
       {avaliadas.length > 0 ? (
@@ -691,6 +720,74 @@ function Resumo({
         </p>
       </section>
     </div>
+  );
+}
+
+/**
+ * Tela final: a concordância entre quem avalia e a outra pessoa do seletor, em
+ * veredito e em assunto, só nas cartas que os dois já avaliaram. Aparece no fim
+ * (antes disso, ver a resposta do outro enviesaria).
+ */
+function VoceEOutro({
+  cartas,
+  fluxo,
+  escolhas,
+  outro,
+  rotuloDoAvaliador,
+}: {
+  cartas: CartaNaTela[];
+  fluxo: Fluxo;
+  escolhas: Record<string, EscolhaNaTela>;
+  outro?: RespostasDoOutro;
+  rotuloDoAvaliador: string;
+}) {
+  if (!outro) return null;
+  const c = concordanciaDaRodada(
+    cartas.map((carta) => ({
+      id: carta.id,
+      meu: { veredito: fluxo.avaliacoes[carta.id]?.veredito, assunto: escolhas[carta.id]?.assunto },
+      outro: outro.respostas[carta.id],
+    })),
+  );
+  const pct = (n: number, d: number) => `${Math.round((n / d) * 100)}%`;
+  const blocos = [
+    { rotulo: "No veredito", ...c.vereditos, unidade: "cartas" },
+    { rotulo: "No assunto que abririam", ...c.assuntos, unidade: "cartas" },
+  ];
+  return (
+    <section aria-labelledby="voce-e-outro" className="rounded-2xl border border-border bg-surface px-5 py-4 shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+        <h2 id="voce-e-outro" className="font-display text-h4 font-bold">
+          {rotuloDoAvaliador} e {outro.rotulo}
+        </h2>
+        <p className="text-xs text-foreground-subtle">só nas cartas que os dois já avaliaram</p>
+      </div>
+      {c.vereditos.comparadas === 0 && c.assuntos.comparadas === 0 ? (
+        <p className="mt-2 text-small text-foreground-muted">
+          {outro.rotulo} ainda não avaliou estas cartas. Quando avaliar, a concordância entre os dois aparece aqui.
+        </p>
+      ) : (
+        <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {blocos.map((b) => (
+            <div key={b.rotulo} className="rounded-xl border border-border bg-white px-4 py-3">
+              <dt className="text-xs font-semibold text-foreground-muted">{b.rotulo}</dt>
+              {b.comparadas === 0 ? (
+                <dd className="mt-1 text-small text-foreground-subtle">sem cartas em comum ainda</dd>
+              ) : (
+                <>
+                  <dd className="mt-0.5 font-display text-h3 font-bold text-foreground tabular-nums">
+                    {pct(b.concordam, b.comparadas)}
+                  </dd>
+                  <dd className="text-xs text-foreground-muted tabular-nums">
+                    concordaram em {b.concordam} de {b.comparadas} {b.unidade}
+                  </dd>
+                </>
+              )}
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
   );
 }
 
@@ -785,6 +882,7 @@ export function Calibrador({
   centralHref,
   avaliador,
   rotuloDoAvaliador,
+  outro,
 }: {
   lote: string;
   lotes: LoteNoSeletor[];
@@ -797,6 +895,8 @@ export function Calibrador({
   /** Quem está avaliando ("luigi", "alicia"): as notas desta tela são só dele. */
   avaliador: string;
   rotuloDoAvaliador: string;
+  /** A outra pessoa do seletor: a tela final mostra a concordância entre os dois. */
+  outro?: RespostasDoOutro;
 }) {
   const id = useId();
   const router = useRouter();
@@ -804,6 +904,10 @@ export function Calibrador({
   const [fluxo, setFluxo] = useState(() => fluxoInicial(cartas, abrirNoResumo));
   const [porQueAberto, setPorQueAberto] = useState(false);
   const [aviso, setAviso] = useState("");
+  // Guia v4: assunto e ideia escolhidos (gravados na hora, um toque cada).
+  const [escolhas, setEscolhas] = useState<Record<string, EscolhaNaTela>>(() =>
+    Object.fromEntries(cartas.filter((c) => c.escolha).map((c) => [c.id, c.escolha as EscolhaNaTela])),
+  );
   const { sincronia, enfileirar, tentarAgora } = useCaixaDeSaida(isDemo, avaliador);
 
   const porId = useMemo(() => new Map(cartas.map((c) => [c.id, c])), [cartas]);
@@ -1073,6 +1177,9 @@ export function Calibrador({
           lote={lote}
           cartas={cartas}
           fluxo={fluxo}
+          escolhas={escolhas}
+          outro={outro}
+          rotuloDoAvaliador={rotuloDoAvaliador}
           aoRever={(cartaId) => despachar({ tipo: "rever", id: cartaId })}
           aoVoltar={() => despachar({ tipo: "resumo", aberto: false })}
         />
@@ -1099,6 +1206,17 @@ export function Calibrador({
                   veredito={rascunho.veredito}
                   aoDecidir={decidir}
                   tituloRef={tituloRef}
+                />
+                {/* Guia v4: qual assunto abriria e qual ideia preferiria (um toque, gravado na hora). */}
+                <EscolhasDaCarta
+                  key={`${atual.id}-escolhas`}
+                  letterId={atual.id}
+                  assuntos={atual.assuntosAlternativos}
+                  ideias={atual.ideias}
+                  escolha={escolhas[atual.id] ?? {}}
+                  aoMudar={(nova) => setEscolhas((e) => ({ ...e, [atual.id]: nova }))}
+                  avaliador={avaliador}
+                  isDemo={isDemo}
                 />
                 {/* Etapa 5 do Aquário: selecione uma frase da carta e ensine ao NIX (boa, ruim ou regra). */}
                 <EnsinarDaSelecao

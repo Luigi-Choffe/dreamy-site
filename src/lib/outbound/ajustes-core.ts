@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { REGRAS_V3, type PalavrasDoToque } from "./regras-carta";
+import { REGRAS_CARTA, type PalavrasDoToque } from "./regras-carta";
 import {
   LETTER_ATRIBUTOS,
   RUBRICA_CRITICA,
@@ -12,7 +12,7 @@ import {
 
 /**
  * AJUSTES DE CADA AGENTE (docs/AQUARIO-INTERATIVO.md, etapa 3): a camada que o
- * console grava por cima dos padrões de `REGRAS_V3` e do ritmo de envio. Fica
+ * console grava por cima dos padrões de `REGRAS_CARTA` e do ritmo de envio. Fica
  * em `OutboundState.ajustes` (o singleton de estado, relido sob o lock por quem
  * grava). Módulo PURO.
  *
@@ -24,12 +24,12 @@ import {
  * - Cada mudança entra no histórico ({em, por, agente, campo, antes, depois})
  *   e pode ser desfeita (voltar a um valor anterior ou restaurar o padrão).
  *
- * PROVISÓRIO até a calibragem final (Luigi e Alicia), como o próprio REGRAS_V3.
+ * PROVISÓRIO até a calibragem final (Luigi e Alicia), como o próprio REGRAS_CARTA.
  */
 
 export type AgenteAjustavel = "verbo" | "mira" | "garimpo" | "trato" | "mork";
 
-/** Casos citáveis (tabela "Os casos, já sem nome de cliente" do GUIA-VOZ-V3). */
+/** Casos citáveis (tabela "Os casos, já sem nome de cliente" do GUIA-VOZ-V3; o v4 usa os mesmos). */
 export const CASOS_CITAVEIS = [
   "galpão",
   "calculadora-fretes",
@@ -66,7 +66,7 @@ export const ajustesSchema = z.object({
   verbo: z
     .object({
       t1Max: z.number().int().min(80).max(150).optional(),
-      t1Aviso: z.number().int().min(60).max(150).optional(),
+      t1Aviso: z.number().int().min(80).max(150).optional(),
       pedidos: z.array(z.enum(FORMAS_DE_PEDIDO)).min(1).optional(),
       casosDesligados: z.array(z.enum(CASOS_CITAVEIS)).optional(),
       tom: z.enum(TONS).optional(),
@@ -157,7 +157,7 @@ export interface RegrasEfetivas {
 }
 
 function palavrasPadrao(): Record<LetterToqueId, PalavrasDoToque> {
-  const p = REGRAS_V3.palavras;
+  const p = REGRAS_CARTA.palavras;
   return { t1: { ...p.t1 }, t2: { ...p.t2 }, t3: { ...p.t3 }, t4: { ...p.t4 } };
 }
 
@@ -198,7 +198,10 @@ export function regrasEfetivas(ajustes?: Pick<AjustesDoTime, "valores"> | null):
   const v = valoresValidos(ajustes?.valores);
   const palavras = palavrasPadrao();
   const t1Max = v.verbo?.t1Max ?? palavras.t1.max;
-  const t1Aviso = Math.min(v.verbo?.t1Aviso ?? palavras.t1.aviso ?? t1Max, t1Max);
+  // Guia v4 (t1 de 80 a 130): um aviso salvo no v3 abaixo do mínimo novo deixa de valer (vale o padrão).
+  const avisoSalvo = v.verbo?.t1Aviso;
+  const avisoValido = avisoSalvo !== undefined && avisoSalvo >= palavras.t1.min ? avisoSalvo : undefined;
+  const t1Aviso = Math.min(avisoValido ?? palavras.t1.aviso ?? t1Max, t1Max);
   palavras.t1 = { ...palavras.t1, max: t1Max, aviso: t1Aviso };
 
   let janelas: JanelaEfetiva[] | undefined;

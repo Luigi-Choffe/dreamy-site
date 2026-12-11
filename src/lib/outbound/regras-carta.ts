@@ -1,7 +1,8 @@
 import type { LetterToqueId } from "./types";
 
 /**
- * Regras da carta única, versão 3 (PRD-PROSPECT §16, decisão do Luigi em 2026-12-10).
+ * Regras da carta única. Versão 4 desde 2026-12-11 (GUIA-VOZ-V4.md, a partir da
+ * rodada do Luigi e da Alicia no calibragem-03); a 3 era de 2026-12-10 (PRD-PROSPECT §16).
  *
  * PROVISÓRIO até a calibragem final (PRD-PROSPECT §16): tetos de palavras,
  * cadência, frases de anúncio e padrões de apresentação ainda vão passar pela
@@ -12,9 +13,11 @@ import type { LetterToqueId } from "./types";
  * Padrões em `RegExp` rodam no texto em minúsculas e sem acento (como o revisor
  * normaliza), então escreva "e" para "é", "construi" para "construí".
  */
-export const REGRAS_V3 = {
-  /** Guia de voz que manda na redação (escrito em paralelo; sem ele, carta.ts cai no V2 e depois no padrão embutido). */
-  guiaDeVoz: "src/content/outbound/GUIA-VOZ-V3.md",
+export const REGRAS_CARTA = {
+  /** Versão do guia (aparece nas instruções e no `aprender`). */
+  versao: 4,
+  /** Guia de voz que manda na redação (sem ele, carta.ts cai no V3, no V2 e depois no padrão embutido). */
+  guiaDeVoz: "src/content/outbound/GUIA-VOZ-V4.md",
   /** Casos reais que a carta pode citar, sempre sem nomear o cliente. */
   casos: ".outbound/casos/casos.md",
 
@@ -29,7 +32,7 @@ export const REGRAS_V3 = {
    * (`peso.t1Longo` no t1, que reprova sozinha; `peso.longo` nos outros). Abaixo de `min`: aviso.
    */
   palavras: {
-    t1: { min: 30, aviso: 100, max: 120 },
+    t1: { min: 80, aviso: 120, max: 130 },
     t2: { min: 30, max: 60 },
     t3: { min: 30, max: 100 },
     t4: { min: 12, max: 45 },
@@ -37,11 +40,20 @@ export const REGRAS_V3 = {
 
   /** O papel de cada toque: vai para o prompt da API e para as instruções da fila de redação. */
   papeis: {
-    t1: "gatilho, depois o que isso costuma trazer para a empresa (a dor), depois quem escreve (Luigi, cofundador da Dreamy, uma software house) ANTES do caso, um caso parecido e uma pergunta de interesse",
-    t2: 'resposta curta na mesma conversa, 2 a 3 frases, com um detalhe novo do caso ou um fato novo; nada de "só passando" ou "subindo isso"',
-    t3: "o melhor e-mail da sequência: outro ângulo ou outro caso, escrito como se fosse o primeiro",
-    t4: 'despedida de duas linhas, sem pressão ("faz sentido retomar no próximo trimestre?"), com saída fácil',
+    t1: 'na ordem: saudação de gente ("Oi <primeiro nome>, tudo bem?"); o gatilho dizendo onde viu, com UMA reação humana curta; "Tive uma ideia" (ou "Vocês já pensaram em...") e a ideia contada com calma, em linguagem de dono, como possibilidade e nunca como diagnóstico; quem escreve em uma frase que nasce da ideia ("Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo, e esse é o tipo de coisa que a gente constrói"); convite leve para um bate-papo. Nenhum caso citado de forma direta ("Para um X, construímos Y") no t1',
+    t2: 'resposta curta na mesma conversa: um detalhe da ideia que ficou de fora e a deixa mais concreta; nada de "só passando" ou "subindo isso"',
+    t3: "outro ângulo da mesma ideia, ou uma segunda das ideias candidatas; aqui pode entrar um caso, contado de forma humana e curta, sem nome e sem resultado inventado",
+    t4: 'despedida curta, sem pressão ("se fizer mais sentido no próximo trimestre, me avisa que eu retomo?"), com saída fácil',
   } as const satisfies Record<LetterToqueId, string>,
+
+  /** Estratégias com código aceitas no guia v4 (rótulo livre continua valendo para cartas antigas). */
+  estrategias: ["S1", "S2", "S3", "S4"] as const,
+  /** A estratégia do guia v4: uma ideia de verdade, com `ideias` e `assuntosAlternativos` na carta. */
+  estrategiaDaIdeia: "S4",
+  /** Ideia escolhida abaixo disto (fator "caramba", 0 a 10) gera aviso. */
+  carambaMinimo: 7,
+  /** Estilos dos três `assuntosAlternativos`, na ordem do array. */
+  estilosDeAssunto: ["pessoal", "curioso", "gatilho"] as const,
 
   /** Linguagem de anúncio ou de IA: penalidade leve (`peso.anuncio`) por frase achada, citada no motivo. */
   frasesDeAnuncio: [
@@ -49,9 +61,7 @@ export const REGRAS_V3 = {
     "em uma tela só",
     "tela única",
     "receita nova para a marca",
-    "me veio uma ideia",
-    "me veio à cabeça",
-    "tive uma ideia",
+    // Guia v4: "tive uma ideia" é a voz do Luigi (ele pediu); "me veio uma ideia" e "me veio à cabeça" saíram junto.
     "só passando",
     "subindo isso",
     "passando para lembrar",
@@ -76,6 +86,28 @@ export const REGRAS_V3 = {
     /\b(?:um|uma) (?:cliente|clientes) (?:meu|minha|nosso|nossa|meus|nossos)\b/,
   ] as readonly RegExp[],
 
+  /**
+   * Guia v4: caso citado de forma direta no t1 ("Para um operador de galpão, construímos...",
+   * "fiz para um..."). O Luigi pediu o caso só no t3, de forma humana. Penalidade leve.
+   */
+  caseDiretoNoT1: [
+    /\bpara (?:um|uma)\b(?: \S+){0,6}?,? (?:fiz|construimos|construi|estamos construindo|estamos desenhando)\b/,
+    /\b(?:fiz|construi)\b para (?:um|uma)\b/,
+  ] as readonly RegExp[],
+
+  /** Guia v4, "Como soar": palavras de consultor que o Luigi não usa. Cada uma vira aviso. */
+  jargaoV4: [
+    { termo: "debênture", re: /\bdebentures?\b/ },
+    { termo: "FP&A", re: /\bfp ?& ?a\b/ },
+    { termo: "M&A", re: /\bm ?& ?a\b/ },
+    { termo: "pricing", re: /\bpricing\b/ },
+    { termo: "property management", re: /\bproperty management\b/ },
+    { termo: "white label", re: /\bwhite[ -]label\b/ },
+    { termo: "microsserviço", re: /\bmicro-?s?servicos?\b/ },
+    { termo: "KPI", re: /\bkpis?\b/ },
+    { termo: "dashboard", re: /\bdashboards?\b/ },
+  ] as ReadonlyArray<{ termo: string; re: RegExp }>,
+
   /** Pontos tirados da nota de humanidade (10 = nada a apontar; abaixo de 8 reprova). */
   peso: {
     /** t1 acima de `palavras.t1.max`: reprova sozinho. */
@@ -84,40 +116,45 @@ export const REGRAS_V3 = {
     longo: 2,
     /** Cada frase de anúncio achada. */
     anuncio: 2,
+    /** Guia v4: caso citado de forma direta no t1. */
+    caseDireto: 1,
   },
 } as const;
+
+/** Nome antigo (guia v3). Mantido para quem ainda importa por ele; o conteúdo é o atual. */
+export const REGRAS_V3 = REGRAS_CARTA;
 
 export type PalavrasDoToque = { min: number; aviso?: number; max: number };
 
 /** Limites de palavras de um toque (id desconhecido cai nos do t3). */
 export function palavrasDoToque(id: string): PalavrasDoToque {
-  const p = REGRAS_V3.palavras as Record<string, PalavrasDoToque>;
-  return p[id] ?? REGRAS_V3.palavras.t3;
+  const p = REGRAS_CARTA.palavras as Record<string, PalavrasDoToque>;
+  return p[id] ?? REGRAS_CARTA.palavras.t3;
 }
 
 /** Dias úteis padrão depois do toque anterior (t1 = 0). */
 export function cadenciaPadrao(id: LetterToqueId): number {
-  return REGRAS_V3.cadencia[id];
+  return REGRAS_CARTA.cadencia[id];
 }
 
 /**
  * Os limites em uma linha, para prompt e instruções de fila. `palavras` vem das
- * regras efetivas (ajustes do console); ausente = REGRAS_V3.
+ * regras efetivas (ajustes do console); ausente = REGRAS_CARTA.
  */
-export function resumoDosLimites(palavras: Record<LetterToqueId, PalavrasDoToque> = REGRAS_V3.palavras): string {
+export function resumoDosLimites(palavras: Record<LetterToqueId, PalavrasDoToque> = REGRAS_CARTA.palavras): string {
   const { t1, t2, t3, t4 } = palavras;
   return `Corpo, em palavras: t1 de ${t1.min} a ${t1.aviso} (passar de ${t1.max} reprova), t2 até ${t2.max}, t3 até ${t3.max}, t4 de ${t4.min} a ${t4.max}; os outros toques com pelo menos ${t2.min}.`;
 }
 
 /** A cadência em uma linha. */
 export function resumoDaCadencia(): string {
-  const c = REGRAS_V3.cadencia;
+  const c = REGRAS_CARTA.cadencia;
   return `offsetDays em dias úteis depois do toque anterior: t1 ${c.t1}, t2 ${c.t2}, t3 ${c.t3}, t4 ${c.t4} (dia 0, ${c.t2}, ${c.t2 + c.t3}, ${c.t2 + c.t3 + c.t4}).`;
 }
 
 /** Os papéis em linhas "tN: papel". */
 export function papeisDosToques(): string[] {
-  return REGRAS_V3.toques.map((id) => `${id}: ${REGRAS_V3.papeis[id]}`);
+  return REGRAS_CARTA.toques.map((id) => `${id}: ${REGRAS_CARTA.papeis[id]}`);
 }
 
-export const REGRA_DOS_CASOS = `Todos os casos de ${REGRAS_V3.casos} podem ser citados sem nomear o cliente, só quando têm a ver com o lead e sem inventar resultado; proposta em andamento se escreve "estamos desenhando".`;
+export const REGRA_DOS_CASOS = `Todos os casos de ${REGRAS_CARTA.casos} podem ser citados sem nomear o cliente, só quando têm a ver com o lead e sem inventar resultado; proposta em andamento se escreve "estamos desenhando".`;

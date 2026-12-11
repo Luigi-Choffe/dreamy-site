@@ -7,7 +7,7 @@ import { linhasDosAjustes, type RegrasEfetivas } from "./ajustes-core";
 import { dossieFraco, normalizarFatosUsados, type Dossie } from "./dossie";
 import { fetchResiliente } from "./http";
 import { INSTRUCAO_LINKEDIN } from "./linkedin-carta";
-import { papeisDosToques, REGRA_DOS_CASOS, REGRAS_V3, resumoDaCadencia, resumoDosLimites } from "./regras-carta";
+import { papeisDosToques, REGRA_DOS_CASOS, REGRAS_CARTA, resumoDaCadencia, resumoDosLimites } from "./regras-carta";
 import { SIGNATURE } from "./signature";
 import { LETTER_ATRIBUTOS, type Letter, type LetterAtributo, type SolutionAnchor } from "./types";
 
@@ -34,14 +34,18 @@ const MAX_TOKENS = 16_000;
 /** Uma carta leva de segundos a poucos minutos; acima disto algo travou. */
 const TIMEOUT_MS = 5 * 60_000;
 const BETA_FALLBACK = "server-side-fallback-2026-07-01";
-/** O guia v3 manda (PRD-PROSPECT §16); enquanto ele não existir, vale o v2. */
-const GUIA_VOZ_ARQUIVOS = [REGRAS_V3.guiaDeVoz, path.join("src", "content", "outbound", "GUIA-VOZ-V2.md")];
+/** O guia v4 manda (2026-12-11); enquanto ele não existir, vale o v3 e depois o v2. */
+const GUIA_VOZ_ARQUIVOS = [
+  REGRAS_CARTA.guiaDeVoz,
+  path.join("src", "content", "outbound", "GUIA-VOZ-V3.md"),
+  path.join("src", "content", "outbound", "GUIA-VOZ-V2.md"),
+];
 
 export type CartaEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /* ─── Guia de voz e oferta ────────────────────────────────────────────────── */
 
-/** Usado enquanto nem `GUIA-VOZ-V3.md` nem `GUIA-VOZ-V2.md` existirem. */
+/** Usado enquanto nenhum guia versionado (`GUIA-VOZ-V4.md`, V3 ou V2) existir. */
 export const GUIA_VOZ_PADRAO = [
   `${SIGNATURE.nome} é sócio fundador da Dreamy e escreve como fala: frases curtas, vocabulário de quem toca empresa, zero pose.`,
   "Ele escreve de dono para gestor, como quem manda um e-mail entre duas reuniões. Vai direto ao ponto, sem pedir licença, e no primeiro e-mail diz em uma frase quem é antes de contar um caso.",
@@ -58,7 +62,7 @@ export interface GuiaDeVoz {
   arquivo?: string;
 }
 
-/** Lê o guia versionado (v3, senão v2) se existir; senão devolve o padrão embutido. */
+/** Lê o guia versionado (v4, senão v3, senão v2) se existir; senão devolve o padrão embutido. */
 export async function carregarGuiaDeVoz(baseDir: string = process.cwd()): Promise<GuiaDeVoz> {
   for (const arquivo of GUIA_VOZ_ARQUIVOS) {
     try {
@@ -103,16 +107,18 @@ function regrasDaCarta(regras?: RegrasEfetivas): string[] {
   return [
     "Primeira pessoa do singular. É uma pessoa ocupada escrevendo para outra pessoa ocupada, não uma empresa falando com um lead.",
     "UM motivo real para escrever para esta pessoa, tirado do dossiê: algo que só quem leu o perfil saberia e que liga a pessoa à oferta. Cargo e nome da empresa, sozinhos, não são motivo: é o que qualquer mala direta escreve.",
+    `ANTES de escrever, invente três ideias candidatas para esta empresa (o que é, para quem, por que agora, fator "caramba" de 0 a 10) e escolha a de maior "caramba" que a Dreamy consegue construir. A ideia é o produto: genérica ("um sistema para acompanhar tudo num lugar só") reprova. Use a estratégia "${REGRAS_CARTA.estrategiaDaIdeia}".`,
     "Uma ideia por e-mail. Nada de lista de serviços nem de parágrafo institucional.",
-    "Um pedido fácil de responder em uma linha. No t1, uma pergunta de interesse; o guia de voz diz quando sugerir dias para a conversa.",
+    "Um convite fácil de responder em uma linha. No t1, um convite leve para um bate-papo; o guia de voz diz quando sugerir dias para a conversa.",
     `Até 4 toques, cada um com um papel. ${papeisDosToques().join(". ")}. Nenhum toque é lembrete do anterior. Assunto, primeira frase e despedida variam: não existe espinha fixa.`,
-    `No t1, quem escreve se apresenta em uma frase ANTES do caso (por exemplo "Sou o Luigi, cofundador da Dreamy, uma software house de São Paulo").`,
+    'No t1, NUNCA cite um caso de forma direta ("Para um operador de galpão, construímos..."): a dor de cada cliente é única. Prova, se entrar, é humana e sem detalhe de outro cliente; o caso contado vai para o t3.',
+    'Palavras de dono, sem jargão (nada de debênture, FP&A, M&A, pricing, property management, white label, microsserviço, KPI, dashboard). Possibilidade, não diagnóstico: "pode", "costuma", "imagino que".',
     `${resumoDosLimites(regras?.palavras)} Português corrido, com frase completa e conectivo: tamanho não é desculpa para texto telegráfico.`,
-    `Sem linguagem de anúncio nem de IA: ${REGRAS_V3.frasesDeAnuncio.map((f) => `"${f}"`).join(", ")}.`,
+    `Sem linguagem de anúncio nem de IA: ${REGRAS_CARTA.frasesDeAnuncio.map((f) => `"${f}"`).join(", ")}.`,
     "Texto puro: sem markdown, sem HTML, sem lista, sem emoji, sem link. Não escreva assinatura: ela é acrescentada no envio.",
     "Nunca use travessão (o traço longo) nem meia-risca. Use ponto, vírgula ou dois-pontos.",
     'Sem frases-carimbo: "espero que esteja bem", "meu nome é", "estou entrando em contato", "gostaria de apresentar", "venho por meio", "cada vez mais", "fico à disposição", "aguardo seu retorno", "atenciosamente" e parecidas.',
-    'Não abra com "vi que você é [cargo] na [empresa]". O assunto nunca segue o padrão "[empresa] e Dreamy": é curto, em minúsculas e específico desta pessoa.',
+    'Não abra com "vi que você é [cargo] na [empresa]". O assunto nunca segue o padrão "[empresa] e Dreamy": é curto, começa com letra maiúscula e soa como uma pessoa escrevendo.',
     "Só afirme sobre a pessoa ou a empresa o que está nos fatos do dossiê. Se o dossiê não diz, a carta não diz. Suposição só entra declarada como suposição (pergunta ou palpite), nunca como fato.",
     `${REGRA_DOS_CASOS} Caso, só do jeito que o guia de voz descreve. Fora dos casos, proibido cliente, métrica, número ou resultado, e sempre proibido percentual ou valor em dinheiro. Se nenhum caso encaixa, a carta vai sem caso.`,
     "Não cite empresa, pessoa, cidade ou ferramenta pelo nome se o nome não estiver no dossiê (o caso da casa, sem o nome do cliente, é a única exceção).",
@@ -131,6 +137,8 @@ const FORMATO_DA_SAIDA = [
   '- "fatosUsados": o campo "id" de cada fato do dossiê que sustenta a carta (por exemplo "sobre", "perfil-2"). Só ids que existem no dossiê. Se citar um caso da casa, acrescente "caso: <rótulo curto>" (por exemplo "caso: galpão").',
   `- "toques": de 1 a 4 itens, em ordem, com "id" ("t1", "t2", "t3", "t4"), "offsetDays", "assunto" e "corpo". ${resumoDaCadencia()}`,
   `- "linkedin": ${INSTRUCAO_LINKEDIN}`,
+  '- "ideias": as três ideias candidatas, cada uma com "oQue", "paraQuem", "porQueAgora", "caramba" (0 a 10) e "escolhida" (true em exatamente uma, a que a carta conta).',
+  `- "assuntosAlternativos": três assuntos de estilos diferentes, nesta ordem: ${REGRAS_CARTA.estilosDeAssunto.join(", ")}. Todos começam com letra maiúscula; o assunto do t1 é o que você acha melhor.`,
 ].join("\n");
 
 function listar(itens: string[]): string {
@@ -208,7 +216,7 @@ const texto = () => z.string({ error: "texto obrigatório" }).trim().min(1, "nã
 
 const toqueSchema = z.object(
   {
-    id: z.enum(REGRAS_V3.toques, { error: 'use "t1", "t2", "t3" ou "t4"' }),
+    id: z.enum(REGRAS_CARTA.toques, { error: 'use "t1", "t2", "t3" ou "t4"' }),
     offsetDays: z
       .number({ error: "número de dias obrigatório" })
       .int("precisa ser número inteiro de dias")
@@ -220,6 +228,34 @@ const toqueSchema = z.object(
   { error: "cada toque é um objeto com id, offsetDays, assunto e corpo" },
 );
 
+const ideiaSchema = z.object(
+  {
+    oQue: texto(),
+    paraQuem: texto(),
+    porQueAgora: texto(),
+    caramba: z
+      .number({ error: 'fator "caramba" de 0 a 10 obrigatório' })
+      .min(0, 'o fator "caramba" vai de 0 a 10')
+      .max(10, 'o fator "caramba" vai de 0 a 10'),
+    escolhida: z.boolean({ error: "escolhida é true ou false" }).optional(),
+  },
+  { error: "cada ideia é um objeto com oQue, paraQuem, porQueAgora e caramba" },
+);
+
+/** Guia v4: de 1 a 3 ideias candidatas, exatamente uma escolhida. */
+export const ideiasSchema = z
+  .array(ideiaSchema, { error: "ideias é uma lista" })
+  .min(1, "ao menos 1 ideia")
+  .max(3, "no máximo 3 ideias")
+  .refine((ideias) => ideias.filter((i) => i.escolhida === true).length === 1, {
+    message: 'marque exatamente uma ideia com "escolhida": true',
+  });
+
+/** Guia v4: três assuntos de estilos diferentes (pessoal, curioso, gatilho), na ordem. */
+export const assuntosAlternativosSchema = z
+  .array(texto(), { error: "assuntosAlternativos é uma lista de textos" })
+  .length(3, "assuntosAlternativos traz exatamente 3 assuntos (pessoal, curioso, gatilho)");
+
 const conteudoShape = {
   estrategia: texto(),
   motivo: texto(),
@@ -227,12 +263,15 @@ const conteudoShape = {
   toques: z
     .array(toqueSchema, { error: "lista de toques obrigatória" })
     .min(1, "precisa de ao menos 1 toque")
-    .max(REGRAS_V3.toques.length, `no máximo ${REGRAS_V3.toques.length} toques`),
+    .max(REGRAS_CARTA.toques.length, `no máximo ${REGRAS_CARTA.toques.length} toques`),
   /** Opcional: o tamanho e o lint quem confere é o revisor (reprova acima de 200). */
   linkedin: z.string({ error: "linkedin é um texto" }).trim().optional(),
+  /** Guia v4 (opcionais: cartas antigas não têm). Fora do texto aprovado e de qualquer hash. */
+  ideias: ideiasSchema.optional(),
+  assuntosAlternativos: assuntosAlternativosSchema.optional(),
 };
 
-const ORDEM_DOS_TOQUES = REGRAS_V3.toques;
+const ORDEM_DOS_TOQUES = REGRAS_CARTA.toques;
 
 function conferirToques(
   valor: { toques: Array<{ id: string; offsetDays: number }> },
@@ -344,7 +383,7 @@ const CARTA_JSON_SCHEMA = {
       items: {
         type: "object",
         properties: {
-          id: { type: "string", enum: [...REGRAS_V3.toques] },
+          id: { type: "string", enum: [...REGRAS_CARTA.toques] },
           offsetDays: { type: "integer" },
           assunto: { type: "string" },
           corpo: { type: "string" },
@@ -354,8 +393,33 @@ const CARTA_JSON_SCHEMA = {
       },
     },
     linkedin: { type: "string" },
+    ideias: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          oQue: { type: "string" },
+          paraQuem: { type: "string" },
+          porQueAgora: { type: "string" },
+          caramba: { type: "number" },
+          escolhida: { type: "boolean" },
+        },
+        required: ["oQue", "paraQuem", "porQueAgora", "caramba", "escolhida"],
+        additionalProperties: false,
+      },
+    },
+    assuntosAlternativos: { type: "array", items: { type: "string" } },
   },
-  required: ["semGancho", "estrategia", "motivo", "fatosUsados", "toques", "linkedin"],
+  required: [
+    "semGancho",
+    "estrategia",
+    "motivo",
+    "fatosUsados",
+    "toques",
+    "linkedin",
+    "ideias",
+    "assuntosAlternativos",
+  ],
   additionalProperties: false,
 } as const;
 
@@ -391,7 +455,12 @@ export function parseCartaResposta(raw: string): CartaConteudo {
     const motivo = (json as { motivo?: unknown }).motivo;
     throw new CartaSemGanchoError(typeof motivo === "string" ? motivo.trim() : "");
   }
-  const parsed = cartaConteudoSchema.safeParse(json);
+  // A saída estruturada exige as listas do v4; vazias equivalem a ausentes.
+  const limpo = { ...(json as Record<string, unknown>) };
+  for (const campo of ["ideias", "assuntosAlternativos"]) {
+    if (Array.isArray(limpo[campo]) && (limpo[campo] as unknown[]).length === 0) delete limpo[campo];
+  }
+  const parsed = cartaConteudoSchema.safeParse(limpo);
   if (!parsed.success) {
     throw new Error(
       `A resposta da IA veio fora do formato da carta (${descreverErros(parsed.error)}): carta descartada.`,
@@ -537,6 +606,8 @@ export function montarLetter(
     fatosUsados: conteudo.fatosUsados,
     toques: conteudo.toques,
     ...(conteudo.linkedin ? { linkedin: conteudo.linkedin.replace(/\s+/g, " ") } : {}),
+    ...(conteudo.ideias && conteudo.ideias.length > 0 ? { ideias: conteudo.ideias } : {}),
+    ...(conteudo.assuntosAlternativos ? { assuntosAlternativos: conteudo.assuntosAlternativos } : {}),
     status: "draft",
     model: meta.model,
     dossieHash: meta.dossieHash,

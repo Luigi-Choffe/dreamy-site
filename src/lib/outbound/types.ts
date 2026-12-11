@@ -267,7 +267,7 @@ export interface OutboundState {
   cartasPausadas?: { em: string; por: string; motivo: string };
   /**
    * Ajustes de cada agente feitos no console (ficha viva, etapa 3), por cima de
-   * REGRAS_V3 e do ritmo de envio. Lidos por `regrasEfetivas` (ajustes-core.ts).
+   * REGRAS_CARTA e do ritmo de envio. Lidos por `regrasEfetivas` (ajustes-core.ts).
    * Provisórios até a calibragem final.
    */
   ajustes?: import("./ajustes-core").AjustesDoTime;
@@ -656,6 +656,42 @@ export interface Letter {
    * `status`: o crítico não aprova nem reprova, só dá nota e sugere reescrita.
    */
   critica?: LetterCritica;
+  /**
+   * Guia v4: as ideias candidatas (1 a 3, exatamente uma escolhida). Fora do texto
+   * aprovado: não entram no hash da crítica nem no da aprovação.
+   */
+  ideias?: LetterIdeia[];
+  /** Guia v4: três assuntos de estilos diferentes (pessoal, curioso, gatilho), para o teste do Calibrador. */
+  assuntosAlternativos?: string[];
+  /** Escolhas rápidas do Calibrador por avaliador (chave = nome, ver AVALIADOR_RE). */
+  escolhasRapidas?: Record<string, LetterEscolhaRapida>;
+}
+
+/** Uma ideia candidata do guia v4 (GUIA-VOZ-V4.md, "A ideia"): o NIX escreve três e escolhe uma. */
+export interface LetterIdeia {
+  /** O que é, em uma frase que um dono entende. */
+  oQue: string;
+  /** Para quem, dentro da empresa ou entre os clientes dela. */
+  paraQuem: string;
+  /** Por que agora, ligada ao gatilho do dossiê. */
+  porQueAgora: string;
+  /** Fator "caramba" de 0 a 10: o dono pensaria "que legal, ninguém tinha me mostrado isso"? */
+  caramba: number;
+  /** A ideia que a carta conta (exatamente uma por carta). */
+  escolhida?: boolean;
+}
+
+/**
+ * Escolhas de um toque no Calibrador, modo carta única (calibragem-04): qual
+ * assunto a pessoa abriria (índice em `assuntosAlternativos`, ou "nenhum") e
+ * qual das ideias ela preferiria (índice em `ideias`). Uma por avaliador.
+ */
+export interface LetterEscolhaRapida {
+  assunto?: 0 | 1 | 2 | "nenhum";
+  ideia?: number;
+  em: string;
+  /** E-mail da sessão do console. */
+  por: string;
 }
 
 /** Rubrica fixa do leitor cético: cada item de 0 a 10, maior é melhor. */
@@ -667,12 +703,14 @@ export const RUBRICA_CRITICA = {
   apagaria: "nada que a faria apagar (10 = nada)",
   /** PRD-PROSPECT §16 (2026-12-10). */
   corrido: "o texto se lê em português corrido, com conectivos, e fica claro quem escreve antes do caso?",
+  /** Guia v4 (2026-12-11): a ideia é o produto. */
+  ideia: "a ideia é específica desta empresa e faria o dono pensar 'caramba, que legal'?",
 } as const;
 
 export type ItemDaRubrica = keyof typeof RUBRICA_CRITICA;
 
-/** Itens que entraram depois (2026-12-10): crítica gravada antes deles não os tem. */
-export type ItemNovoDaRubrica = "corrido";
+/** Itens que entraram depois (`corrido` em 2026-12-10, `ideia` em 2026-12-11): crítica gravada antes deles não os tem. */
+export type ItemNovoDaRubrica = "corrido" | "ideia";
 
 /** Rubrica gravada: os itens novos podem faltar em crítica antiga. */
 export type RubricaGravada = Record<Exclude<ItemDaRubrica, ItemNovoDaRubrica>, number> &

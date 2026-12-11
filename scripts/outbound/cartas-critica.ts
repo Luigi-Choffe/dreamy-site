@@ -27,13 +27,13 @@ function falhar(mensagem: string): never {
 
 function imprimir(aplicadas: Letter[], rejeitadas: RejeicaoDeCritica[]): void {
   if (aplicadas.length > 0)
-    console.log(`  ${"carta".padEnd(8)}  nota  gente espec. fato pedido apagaria corrido  reescrita`);
+    console.log(`  ${"carta".padEnd(8)}  nota  gente espec. fato pedido apagaria corrido ideia  reescrita`);
   for (const l of aplicadas) {
     const c = l.critica;
     if (!c) continue;
     const r = c.rubrica;
     console.log(
-      `  ${l.id.slice(0, 8)}  ${c.nota.toFixed(1).padStart(4)}  ${String(r.gente).padStart(5)} ${String(r.especifico).padStart(6)} ${String(r.fato).padStart(4)} ${String(r.pedido).padStart(6)} ${String(r.apagaria).padStart(8)} ${String(r.corrido ?? "-").padStart(7)}  ${c.reescrita ? c.reescrita.map((t) => t.id).join(",") : "-"}`,
+      `  ${l.id.slice(0, 8)}  ${c.nota.toFixed(1).padStart(4)}  ${String(r.gente).padStart(5)} ${String(r.especifico).padStart(6)} ${String(r.fato).padStart(4)} ${String(r.pedido).padStart(6)} ${String(r.apagaria).padStart(8)} ${String(r.corrido ?? "-").padStart(7)} ${String(r.ideia ?? "-").padStart(5)}  ${c.reescrita ? c.reescrita.map((t) => t.id).join(",") : "-"}`,
     );
   }
   for (const r of rejeitadas) {

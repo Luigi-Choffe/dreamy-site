@@ -75,14 +75,14 @@ const OFERTA: OfertaCarta = {
 const DOSSIE = buildDossie(contato(), EMPRESA, [contato({ id: "c-rogerio", nome: "Rogério", sobrenome: "Pacheco" })]);
 
 const CORPO_T1 =
-  "Oi Marina,\n\nli que você centralizou o recebimento dos três armazéns. A conferência hoje roda em sistema ou ainda depende de planilha passando de mão em mão?\n\nSou o Luigi, cofundador da Dreamy, e pergunto porque é o tipo de processo que a gente costuma tirar do papel.\n\nConsegue quinta às 10h para eu te mostrar como?\n\nAbraço";
+  "Oi Marina,\n\nli que você centralizou o recebimento dos três armazéns. A conferência hoje roda em sistema ou ainda depende de planilha passando de mão em mão? Quando a operação cresce desse jeito, a conferência costuma pedir mais gente, e um aplicativo simples pode deixar o recebimento mais tranquilo para a equipe inteira, mesmo nos dias de pico.\n\nSou o Luigi, cofundador da Dreamy, e pergunto porque é o tipo de processo que a gente costuma tirar do papel.\n\nConsegue quinta às 10h para eu te mostrar como?\n\nAbraço";
 
 const CONTEUDO = {
   estrategia: "S1",
   motivo: "Centralizou o recebimento de três armazéns.",
   fatosUsados: ["sobre"],
   toques: [
-    { id: "t1", offsetDays: 0, assunto: "recebimento nos três armazéns", corpo: CORPO_T1 },
+    { id: "t1", offsetDays: 0, assunto: "Recebimento nos três armazéns", corpo: CORPO_T1 },
     {
       id: "t2",
       offsetDays: 4,
@@ -160,11 +160,19 @@ describe("buildCartaPrompt", () => {
       "pessoa ocupada escrevendo para outra pessoa ocupada",
       "UM motivo real",
       "Uma ideia por e-mail",
-      "pedido fácil de responder",
+      "convite fácil de responder",
       "Até 4 toques, cada um com um papel",
-      "t4: despedida de duas linhas",
-      "quem escreve se apresenta em uma frase ANTES do caso",
-      "t1 de 30 a 100 (passar de 120 reprova)",
+      "t4: despedida curta, sem pressão",
+      "quem escreve em uma frase que nasce da ideia",
+      "t1 de 80 a 120 (passar de 130 reprova)",
+      // Guia v4 (2026-12-11).
+      "invente três ideias candidatas",
+      'Use a estratégia "S4"',
+      "NUNCA cite um caso de forma direta",
+      "sem jargão",
+      "começa com letra maiúscula",
+      '"assuntosAlternativos": três assuntos de estilos diferentes, nesta ordem: pessoal, curioso, gatilho',
+      '"ideias": as três ideias candidatas',
       '"numa tela só"',
       "dias úteis",
       "Texto puro",
@@ -413,6 +421,8 @@ describe("gerarCarta", () => {
       "fatosUsados",
       "toques",
       "linkedin",
+      "ideias",
+      "assuntosAlternativos",
     ]);
     expect((body.system as Array<{ cache_control?: unknown }>)[0]?.cache_control).toEqual({ type: "ephemeral" });
     expect((body.messages as Array<{ role: string }>).map((m) => m.role)).toEqual(["user"]);
