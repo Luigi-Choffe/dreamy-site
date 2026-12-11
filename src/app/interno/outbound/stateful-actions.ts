@@ -1,6 +1,6 @@
 "use server";
 
-import { registerReplyAction } from "./actions";
+import { pausarEnvioDeCartasAction, registerReplyAction } from "./actions";
 import { saveSettingsAction } from "./crm-actions";
 import { createDemandAction } from "./demandas/actions";
 
@@ -79,4 +79,39 @@ export async function salvarConfiguracaoComEstado(_prev: EstadoForm | null, form
 
 export async function registrarRespostaComEstado(_prev: EstadoForm | null, formData: FormData): Promise<EstadoForm> {
   return executa(() => registerReplyAction(formData), "Resposta registrada.");
+}
+
+/** Ficha do MORK: puxa a trava do envio de cartas (só pausar; retomar é na CLI). */
+export async function pausarCartasComEstado(_prev: EstadoForm | null, formData: FormData): Promise<EstadoForm> {
+  return executa(
+    () => pausarEnvioDeCartasAction(formData),
+    "Envio de cartas pausado. Nada sai até pnpm outbound:cartas retomar --confirm.",
+  );
+}
+
+/**
+ * Ficha viva: "Abrir demanda para <agente>". O pedido vira demanda na fila da
+ * cadeira (tipo pela especialidade; a MIRA, sem fila própria, entra como copy),
+ * com o nome do agente no título para quem lê a fila.
+ */
+export async function abrirDemandaParaAgenteComEstado(
+  _prev: EstadoForm | null,
+  formData: FormData,
+): Promise<EstadoForm> {
+  return executa(async () => {
+    const slug = formData.get("seat");
+    const pedido = formData.get("pedido");
+    if (typeof pedido !== "string" || pedido.trim() === "") throw new Error("Escreva o que o agente deve fazer.");
+    const { TEAM } = await import("@/lib/outbound/team");
+    const seat = TEAM.find((s) => s.slug === slug && s.hired);
+    if (!seat) throw new Error("Agente não encontrado.");
+    const resumo = pedido.trim().replace(/\s+/g, " ");
+    const composto = new FormData();
+    composto.set("title", `${seat.nome}: ${resumo.length > 90 ? `${resumo.slice(0, 89).trimEnd()}…` : resumo}`);
+    composto.set("kind", seat.kinds[0] ?? "copy");
+    if (formData.get("priority") === "alta") composto.set("priority", "alta");
+    composto.set("details", `${resumo}\n\n(Aberta pela ficha do ${seat.nome} no Aquário.)`);
+    if (formData.get("demo") === "1") composto.set("demo", "1");
+    await createDemandAction(composto);
+  }, "Demanda aberta. Ela entrou na fila do agente e aparece na ficha.");
 }

@@ -259,6 +259,12 @@ export interface OutboundState {
    */
   caixaPausadaAte?: string;
   caixaPausadaMotivo?: string;
+  /**
+   * Trava do envio de CARTAS puxada à mão (ficha do MORK no Aquário). Enquanto
+   * existir, o plano das cartas não libera nada, nem no dry-run. Pelo console só
+   * se PAUSA; retomar é na CLI: `pnpm outbound:cartas retomar --confirm`.
+   */
+  cartasPausadas?: { em: string; por: string; motivo: string };
 }
 
 /** Item do plano do dia (saída de `outbound:plan`, entrada de `outbound:send`). */

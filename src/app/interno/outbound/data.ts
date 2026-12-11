@@ -7,6 +7,7 @@ import type {
   CampaignDefinition,
   CampaignRuntime,
   CaixaEstado,
+  Company,
   Contact,
   CrmNote,
   CrmTask,
@@ -18,6 +19,7 @@ import type {
   Letter,
   OutboundEvent,
   OutboundState,
+  Pesquisa,
   Reply,
   SendRecord,
   Suppression,
@@ -106,6 +108,10 @@ export interface DashboardData {
   inbox: InboxItem[];
   /** Singleton (0 ou 1 documento) com cursores e a última leitura do vigia. */
   caixa: CaixaEstado[];
+  /** Empresas do Clay (join por domínio). Só leitura: ficha do THAO no Aquário. */
+  companies: Company[];
+  /** Pesquisa por empresa (THAO). Só leitura: ficha do THAO no Aquário. */
+  pesquisas: Pesquisa[];
 }
 
 export async function loadDashboardData(isDemo: boolean): Promise<DashboardData> {
@@ -130,6 +136,8 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     letters,
     inbox,
     caixa,
+    companies,
+    pesquisas,
   ] = await Promise.all([
     store.contacts(),
     store.enrollments(),
@@ -150,6 +158,8 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     store.letters(),
     store.inbox(),
     store.caixaEstado(),
+    store.companies(),
+    store.pesquisas(),
   ]);
   return {
     isDemo,
@@ -173,5 +183,7 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
     letters,
     inbox,
     caixa,
+    companies,
+    pesquisas,
   };
 }

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
 import { getOutboundEnv } from "@/lib/outbound/config";
 import { dailyCap, usedTodayCount } from "@/lib/outbound/engine";
@@ -9,6 +9,8 @@ import { AquarioChat } from "./aquario-chat";
 import { AtalhosDoConsole } from "./atalhos";
 import { MaterialRoot } from "./material-root";
 import { consoleHref, type DashboardData } from "./data";
+import { montarFichas } from "./ficha-dados";
+import { FichaViva } from "./ficha-viva";
 import { Code, fmtDateTime, fmtInt, fmtPct, plural } from "./ui";
 
 /**
@@ -142,6 +144,11 @@ export function ConsoleShell({
       <AtalhosDoConsole hrefs={TABS_COM_ATALHO.map((tab) => consoleHref(tab.href, data.isDemo))} />
       {/* Toasts (portal fora deste wrapper) herdam o vidro do console (P2 #10). */}
       <MaterialRoot />
+      {/* FICHA VIVA (docs/AQUARIO-INTERATIVO.md, etapa 1): um painel por página,
+          aberto por ?agente=<slug> a partir de qualquer Aquário (sala ou aba MORK). */}
+      <Suspense fallback={null}>
+        <FichaViva fichas={montarFichas(data, now)} isDemo={data.isDemo} />
+      </Suspense>
       {/* Luz ambiente do app (decorativa): dá matéria para o vidro fosco desfocar. */}
       <div
         aria-hidden

@@ -1,6 +1,7 @@
 import { seatFalas, seatStatus, TEAM, teamGraph, type SeatStatus, type TeamSeat } from "@/lib/outbound/team";
 import { AgenteCorpo } from "./agentes-corpo";
 import { AquarioRede } from "./aquario-rede";
+import { AbrirFicha } from "./ficha-viva";
 import { MorkCrt } from "./mork-crt";
 import type { DashboardData } from "./data";
 import { plural } from "./ui";
@@ -84,7 +85,7 @@ const GLASS_CSS = `
 const FICHA_CSS = TEAM.map(
   (seat) =>
     `.aqua-stage:has(li[data-seat="${seat.slug}"]:hover) [data-ficha="${seat.slug}"], ` +
-    `.aqua-stage:has(li[data-seat="${seat.slug}"]:focus-visible) [data-ficha="${seat.slug}"] ` +
+    `.aqua-stage:has(li[data-seat="${seat.slug}"] :focus-visible) [data-ficha="${seat.slug}"] ` +
     `{ opacity: 1; visibility: visible; transform: none; }`,
 ).join("\n");
 
@@ -154,63 +155,68 @@ function NoDaRede({
   const estado = estadoDoNo(seat, status);
   return (
     <li
-      tabIndex={0}
       data-seat={seat.slug}
       // Hover/foco acende o rosto do agente (agentes-corpo.module.css) enquanto a ficha está aberta.
       data-acorda=""
-      aria-describedby={`ficha-${seat.slug}`}
-      aria-label={`${seat.hired ? seat.nome : "vaga aberta"}, ${estado.texto}: ${seat.cargo}`}
       // O CENTRO do avatar fica no ponto do grafo (o canvas desenha halos e sinapses ali);
       // o crachá do nome pendura embaixo.
       style={{ left: `${x}%`, top: `calc(${y}% - ${lado / 2}px)` }}
-      className="group absolute -translate-x-1/2 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[#46eb7e]/70 focus-visible:ring-offset-4 focus-visible:ring-offset-transparent"
+      className="group absolute -translate-x-1/2"
     >
-      <span
-        className="aqua-corpo relative flex flex-col items-center"
-        style={{ animationDuration: `${10.5 + fase * 1.1}s`, animationDelay: `${fase * -2.3}s` }}
+      {/* Clique, Enter ou Espaço abre a FICHA VIVA (ficha-viva.tsx); hover/foco mostra o resumo. */}
+      <AbrirFicha
+        slug={seat.slug}
+        rotulo={`${seat.hired ? seat.nome : "vaga aberta"}, ${estado.texto}: ${seat.cargo}. Abrir a ficha`}
+        descritoPor={`ficha-${seat.slug}`}
+        className="block cursor-pointer rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[#46eb7e]/70 focus-visible:ring-offset-4 focus-visible:ring-offset-transparent"
       >
-        {isMork ? (
-          // O MORK em pessoa (mork-crt.tsx): o monitor de tubo.
-          <span aria-hidden data-corpo="" className="relative inline-flex shrink-0">
-            <MorkCrt tamanho="sm" px={lado} estado={status.live ? "ok" : "dormindo"} />
-          </span>
-        ) : seat.hired && seat.slug !== "mork" ? (
-          // Cada agente no próprio corpo (agentes-corpo.tsx), da família do MORK.
-          <span aria-hidden data-corpo="" className="relative inline-flex shrink-0">
-            <AgenteCorpo slug={seat.slug} ativo={status.live} px={lado} fase={fase} />
-          </span>
-        ) : (
+        <span
+          className="aqua-corpo relative flex flex-col items-center"
+          style={{ animationDuration: `${10.5 + fase * 1.1}s`, animationDelay: `${fase * -2.3}s` }}
+        >
+          {isMork ? (
+            // O MORK em pessoa (mork-crt.tsx): o monitor de tubo.
+            <span aria-hidden data-corpo="" className="relative inline-flex shrink-0">
+              <MorkCrt tamanho="sm" px={lado} estado={status.live ? "ok" : "dormindo"} />
+            </span>
+          ) : seat.hired && seat.slug !== "mork" ? (
+            // Cada agente no próprio corpo (agentes-corpo.tsx), da família do MORK.
+            <span aria-hidden data-corpo="" className="relative inline-flex shrink-0">
+              <AgenteCorpo slug={seat.slug} ativo={status.live} px={lado} fase={fase} />
+            </span>
+          ) : (
+            <span
+              aria-hidden
+              className="inline-flex shrink-0 items-center justify-center rounded-full border border-dashed border-border-strong bg-white/50 text-foreground-subtle"
+              style={{ width: lado, height: lado }}
+            >
+              <CadeiraIcon />
+            </span>
+          )}
+          {/* Crachá: vidro claro atrás do texto, para nenhuma sinapse cruzar o nome. */}
           <span
             aria-hidden
-            className="inline-flex shrink-0 items-center justify-center rounded-full border border-dashed border-border-strong bg-white/50 text-foreground-subtle"
-            style={{ width: lado, height: lado }}
+            className="aqua-cracha pointer-events-none mt-1 flex flex-col items-center rounded-lg px-1.5 pt-0.5 pb-1 text-center whitespace-nowrap"
           >
-            <CadeiraIcon />
-          </span>
-        )}
-        {/* Crachá: vidro claro atrás do texto, para nenhuma sinapse cruzar o nome. */}
-        <span
-          aria-hidden
-          className="aqua-cracha pointer-events-none mt-1 flex flex-col items-center rounded-lg px-1.5 pt-0.5 pb-1 text-center whitespace-nowrap"
-        >
-          <span className="block font-display text-[0.64rem] leading-tight font-bold tracking-[0.08em] text-foreground">
-            {seat.hired ? seat.nome : "VAGA"}
-          </span>
-          <span
-            className={`mt-px flex items-center gap-1 text-[0.54rem] leading-none font-semibold ${
-              estado.vivo ? "text-brand-strong" : "text-foreground-subtle"
-            }`}
-          >
+            <span className="block font-display text-[0.64rem] leading-tight font-bold tracking-[0.08em] text-foreground">
+              {seat.hired ? seat.nome : "VAGA"}
+            </span>
             <span
-              className={`aqua-dot inline-block size-1.5 rounded-full ${
-                estado.vivo ? "aqua-viva bg-[#46eb7e]" : "border border-border-strong"
+              className={`mt-px flex items-center gap-1 text-[0.54rem] leading-none font-semibold ${
+                estado.vivo ? "text-brand-strong" : "text-foreground-subtle"
               }`}
-              style={{ animationDelay: `${fase * -1.9}s` }}
-            />
-            {estado.texto}
+            >
+              <span
+                className={`aqua-dot inline-block size-1.5 rounded-full ${
+                  estado.vivo ? "aqua-viva bg-[#46eb7e]" : "border border-border-strong"
+                }`}
+                style={{ animationDelay: `${fase * -1.9}s` }}
+              />
+              {estado.texto}
+            </span>
           </span>
         </span>
-      </span>
+      </AbrirFicha>
     </li>
   );
 }

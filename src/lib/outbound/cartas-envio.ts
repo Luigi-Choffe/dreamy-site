@@ -562,6 +562,40 @@ export interface PlanoDeCartas {
   bloqueio?: string;
 }
 
+/* ─── Trava de pausa do console (ficha do MORK) ──────────────────────────── */
+
+export type PausaDasCartas = NonNullable<OutboundState["cartasPausadas"]>;
+
+export const COMANDO_RETOMAR = "pnpm outbound:cartas retomar --confirm";
+
+/** A trava do console está puxada? (`OutboundState.cartasPausadas`.) */
+export function pausaDasCartas(state: Pick<OutboundState, "cartasPausadas">): PausaDasCartas | undefined {
+  const p = state.cartasPausadas;
+  return p && p.em ? p : undefined;
+}
+
+/** Puxa a trava. Idempotente: se já está pausado, mantém quem pausou primeiro. */
+export function pausarCartas(state: OutboundState, quem: { por: string; motivo: string; agora: Date }): OutboundState {
+  if (pausaDasCartas(state)) return state;
+  const motivo = quem.motivo.trim() || "pausa pelo console";
+  return { ...state, cartasPausadas: { em: quem.agora.toISOString(), por: quem.por, motivo } };
+}
+
+/** Solta a trava (só a CLI chama). */
+export function retomarCartas(state: OutboundState): OutboundState {
+  if (!pausaDasCartas(state)) return state;
+  const resto = { ...state };
+  delete resto.cartasPausadas;
+  return resto;
+}
+
+/** Motivo legível da trava, como aparece no dry-run, no log e na execução. */
+export function motivoDaPausa(state: Pick<OutboundState, "cartasPausadas">): string | undefined {
+  const p = pausaDasCartas(state);
+  if (!p) return undefined;
+  return `envio de cartas pausado em ${p.em} por ${p.por} (${p.motivo}): nada sai até ${COMANDO_RETOMAR}`;
+}
+
 /** O canal da caixa está parado (`OutboundState.caixaPausadaAte` no futuro)? Devolve o motivo legível. */
 export function caixaPausada(state: OutboundState, now: Date): string | undefined {
   const ate = state.caixaPausadaAte ? Date.parse(state.caixaPausadaAte) : NaN;
@@ -646,6 +680,9 @@ function bloqueioGlobal(input: EntradaDoPlano, teto: TetoDoDia, ritmo: RitmoAgor
   if (state.breakerTrippedAt) {
     return `circuit breaker global disparado em ${state.breakerTrippedAt} (${state.breakerReason ?? "sem motivo registrado"}). Religar exige outbound:arm reset-breaker --confirm`;
   }
+  // Trava puxada à mão no console (ficha do MORK): vem logo depois do breaker.
+  const pausaManual = motivoDaPausa(state);
+  if (pausaManual) return pausaManual;
   const pausa = caixaPausada(state, now);
   if (pausa) return pausa;
   const pendentes = input.sends.filter((s) => s.status === "pending");

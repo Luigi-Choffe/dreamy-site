@@ -388,10 +388,13 @@ export function AgenteCorpo({
   px = 56,
   rotulo,
   fase = 0,
+  acordado = false,
   className,
 }: {
   slug: SlugDoAgente;
   ativo: boolean;
+  /** Rosto sempre aceso (ficha viva), sem mudar o resto do estado (bandeira, brilho). */
+  acordado?: boolean;
   px?: number;
   /** Nome para leitor de tela; sem ele o avatar é decorativo (o nó já se apresenta). */
   rotulo?: string;
@@ -407,6 +410,7 @@ export function AgenteCorpo({
       className={`${a.raiz} ${corpoClasse} ${className ?? ""}`}
       data-agente={slug}
       data-estado={ativo ? "ativo" : "dormindo"}
+      data-acordado={acordado ? "" : undefined}
       style={estilo}
       {...(rotulo ? { role: "img", "aria-label": rotulo } : { "aria-hidden": true })}
     >

@@ -20,6 +20,9 @@
  *   pendentes [--resolver sent|failed]
  *       lista os envios "pending" da caixa (execução interrompida) e, depois da
  *       conferência na pasta Enviados, resolve.
+ *   retomar [--confirm]
+ *       solta a trava de pausa puxada no console (ficha do MORK no Aquário). Sem
+ *       --confirm só mostra quem pausou e quando. Pelo console só se pausa.
  *
  * Um e-mail por seção crítica: plano, write-ahead, SMTP e registro final ficam sob
  * `runExclusive`; a espera do gotejamento fica FORA do lock (ele expira em 10 minutos
@@ -43,7 +46,9 @@ import {
   MAILBOX_CAP_MAXIMO,
   MAX_POR_EXECUCAO_PADRAO,
   maxDoGatilho,
+  pausaDasCartas,
   planejarEnvioDeCartas,
+  retomarCartas,
   resolverPendentesDaCaixa,
   tetoConfigurado,
   type JanelaDeCartas,
@@ -279,6 +284,10 @@ export async function cmdEnviar(values: {
     `Cartas pela caixa própria · janela ${fmtMin(env.window.startMin)} a ${fmtMin(env.window.endMin)} (${env.utcOffset}) · janelas de cartas ${descreverJanelas(janelas)} · até ${max} por execução${automatico ? " (auto)" : ""}`,
   );
   imprimirPlano(plano, contatos, teto, semPii);
+  const pausa = pausaDasCartas(state);
+  // Trava do console: aparece no log do agendamento (só data e quem; sem PII de lead).
+  if (pausa)
+    logger.info("outbound.cartas.enviar.pausado", { em: pausa.em, por: pausa.por, confirm: Boolean(values.confirm) });
   if (plano.bloqueio) console.log(`\n  Nada sai agora: ${plano.bloqueio}.`);
   else if (vigia && plano.itens.length > 0) console.log(`\n  Nada sai agora: ${vigia.motivo}.`);
 
@@ -428,4 +437,32 @@ export async function cmdPendentes(values: { resolver?: string }): Promise<void>
       ? `✓ ${resolvidos} pending(s) marcados como enviados (o Message-ID já estava gravado).`
       : `✓ ${resolvidos} pending(s) marcados como failed: o toque volta a ser elegível.`,
   );
+}
+
+/** `retomar [--confirm]`: solta a trava de pausa do console. Gravação curta, sob o lock. */
+export async function cmdRetomar(values: { confirm?: boolean }): Promise<void> {
+  const store = openStore();
+  const atual = pausaDasCartas(await store.state());
+  if (!atual) {
+    console.log("O envio de cartas não está pausado: nada a retomar.");
+    return;
+  }
+  console.log(`Envio de cartas pausado em ${atual.em} por ${atual.por} (${atual.motivo}).`);
+  if (!values.confirm) {
+    console.log("Dry-run: nada mudou. Para soltar a trava: pnpm outbound:cartas retomar --confirm");
+    return;
+  }
+  await runExclusive("cartas-retomar", async () => {
+    const state = await store.state();
+    const pausa = pausaDasCartas(state);
+    if (!pausa) return;
+    await store.saveState(retomarCartas(state));
+    await logAgentActivity(store, {
+      actor: "mork",
+      kind: "observacao",
+      summary: `Envio de cartas retomado pela CLI (estava pausado desde ${pausa.em.slice(0, 16).replace("T", " ")} por ${pausa.por}).`,
+    });
+    logger.info("outbound.cartas.retomar", { pausadoEm: pausa.em });
+  });
+  console.log("✓ Trava solta: o próximo gatilho das cartas volta a seguir o plano (teto, janelas, vigia).");
 }

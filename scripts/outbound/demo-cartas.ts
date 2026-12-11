@@ -191,18 +191,39 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
   };
   enviarLote("lote-2026-11-a", 1, 50, 36);
   enviarLote("lote-2026-12-b", 51, 90, 13);
+  // Nota do leitor cético (MIRA) no lote mais novo: texto inventado, sem nome de lead.
+  const APAGARIA = [
+    "abertura genérica, parece mala direta",
+    "pede reunião cedo demais",
+    "abertura genérica, parece mala direta",
+    "não fica claro quem escreve antes do caso",
+    "",
+  ];
   for (let n = 91; n <= 120; n += 1) {
     const status: LetterStatus = n <= 112 ? "draft" : n <= 117 ? "reprovada" : "aprovada";
-    letters.push(
-      carta(
-        `demo-letter-lote-2026-12-c-${n}`,
-        "lote-2026-12-c",
-        (novos[n - 1] as Contact).id,
-        status,
-        agora.toISOString(),
-        n,
-      ),
+    const base = carta(
+      `demo-letter-lote-2026-12-c-${n}`,
+      "lote-2026-12-c",
+      (novos[n - 1] as Contact).id,
+      status,
+      agora.toISOString(),
+      n,
     );
+    const g = 6 + (n % 4);
+    const rubrica = { gente: g, especifico: g + (n % 2), fato: 9, pedido: 7 + (n % 3), apagaria: g - 1, corrido: 8 };
+    const media = Math.round((Object.values(rubrica).reduce((a, b) => a + b, 0) / 6) * 10) / 10;
+    const apagaria = APAGARIA[n % APAGARIA.length] as string;
+    letters.push({
+      ...base,
+      critica: {
+        nota: media,
+        rubrica,
+        ...(apagaria ? { apagaria } : {}),
+        textoHash: `demo-critica-${n}`,
+        por: "critico",
+        em: new Date(agora.getTime() - 2 * 3_600_000).toISOString(),
+      },
+    });
   }
   // Leads 121 a 132: sem carta ainda (base que sobra para o próximo lote).
 

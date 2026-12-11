@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { campaigns } from "@/content/outbound";
 import { logger } from "@/lib/observability/logger";
 import { requireSession } from "@/lib/outbound/auth";
+import { logAgentActivity } from "@/lib/outbound/agent-log";
 import { cancelScheduledSends } from "@/lib/outbound/cancel";
+import { pausaDasCartas, pausarCartas } from "@/lib/outbound/cartas-envio";
 import { getOutboundEnv } from "@/lib/outbound/config";
 import { ensureFollowUpTask, reconcileDeals } from "@/lib/outbound/crm-core";
 import { bounceCheckpointNow } from "@/lib/outbound/guardrails";
@@ -287,4 +289,43 @@ export async function disarmAction(formData: FormData): Promise<void> {
     await store.saveState(state);
     logger.info("outbound.console.disarm", { isDemo });
   });
+}
+
+/**
+ * PAUSA do envio de cartas (ficha do MORK no Aquário). Direção segura: pelo
+ * console só se pausa; retomar é na CLI (`pnpm outbound:cartas retomar --confirm`).
+ * Exige o campo `confirmar=pausar` (o painel pede a confirmação antes). Grava a
+ * trava em `OutboundState.cartasPausadas` (lida pelo plano das cartas) e registra
+ * no diário quem pausou e quando.
+ */
+export async function pausarEnvioDeCartasAction(formData: FormData): Promise<void> {
+  // Sessão ANTES do lock: sem sessão, redirect para o login.
+  const session = await requireSession();
+  if (formData.get("confirmar") !== "pausar") {
+    throw new Error("Confirme a pausa: marque a confirmação e envie de novo.");
+  }
+  const motivo = String(formData.get("motivo") ?? "")
+    .trim()
+    .slice(0, 140);
+  const isDemo = formData.get("demo") === "1";
+  const dir = isDemo ? demoDir() : undefined;
+  await runExclusive(
+    "console-pausar-cartas",
+    async () => {
+      const store = dir ? openStore(dir) : openStore();
+      const state = await store.state();
+      if (pausaDasCartas(state)) return;
+      const agora = new Date();
+      await store.saveState(pausarCartas(state, { por: session.email, motivo: motivo || "pausa pelo console", agora }));
+      // Diário: quem e quando (só o usuário da sessão, nunca e-mail de contato).
+      await logAgentActivity(store, {
+        actor: "console",
+        kind: "observacao",
+        summary: `Envio de cartas pausado pelo console (${session.email.split("@")[0]})${motivo ? `: ${motivo}` : ""}. Retomar: pnpm outbound:cartas retomar --confirm`,
+      });
+      logger.info("outbound.console.cartas-pausadas", { isDemo });
+      revalidatePath("/interno/outbound", "layout");
+    },
+    dir,
+  );
 }

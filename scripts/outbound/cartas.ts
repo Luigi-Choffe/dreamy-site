@@ -1,5 +1,5 @@
 /**
- * `pnpm outbound:cartas <dossie|gerar|importar|revisar|listar|aprender|aprovar|enviar|pendentes|agenda>`:
+ * `pnpm outbound:cartas <dossie|gerar|importar|revisar|listar|aprender|aprovar|enviar|pendentes|retomar|agenda>`:
  * carta única por lead (PRD-PROSPECT §6.2 a §6.5). Escrever, importar e revisar NÃO enviam
  * e-mail e não tocam enrollments nem sends: carta em "draft" espera a amostra do Luigi.
  * Aprovar, enviar pela caixa própria e resolver pendências moram em `cartas-enviar.ts`
@@ -114,7 +114,7 @@ import { openStore, runExclusive, type OutboundStore } from "../../src/lib/outbo
 import type { Company, Contact, Letter, Pesquisa, SolutionAnchor } from "../../src/lib/outbound/types";
 import { cmdCriticar } from "./cartas-critica";
 import { cmdLinkedin } from "./cartas-linkedin";
-import { cmdAgenda, cmdAprovar, cmdEnviar, cmdPendentes } from "./cartas-enviar";
+import { cmdAgenda, cmdAprovar, cmdEnviar, cmdPendentes, cmdRetomar } from "./cartas-enviar";
 import { cmdPesquisa } from "./cartas-pesquisa";
 
 const ANCORA_PARA_SLUG: Record<SolutionAnchor, string> = {
@@ -152,6 +152,7 @@ function uso(): never {
       "  enviar [--dry-run|--confirm] [--max n|auto] [--yes]",
       "  agenda   (gatilhos sorteados para o LaunchAgent das cartas; só imprime)",
       "  pendentes [--resolver sent|failed]",
+      "  retomar [--confirm]   (solta a pausa do envio de cartas puxada no console)",
       "  pesquisa listar [--sem-pesquisa] [--segmento <s>] | gravar --file <json> [--confirm] | ver --dominio <d>",
       "  criticar --lote <nome> --file <json> [--dry-run]   (nota do leitor cético; não aprova nada)",
       "  linkedin --lote <nome> --file <json> [--confirm]   (mensagem do LinkedIn em cartas existentes; dry-run sem --confirm)",
@@ -766,6 +767,7 @@ async function main(): Promise<void> {
   if (cmd === "aprovar") return cmdAprovar(values);
   if (cmd === "enviar") return cmdEnviar(values);
   if (cmd === "pendentes") return cmdPendentes(values);
+  if (cmd === "retomar") return cmdRetomar(values);
   if (cmd === "agenda") return cmdAgenda();
   if (cmd === "pesquisa") return cmdPesquisa(positionals[1], values);
   if (cmd === "criticar") return cmdCriticar(values);

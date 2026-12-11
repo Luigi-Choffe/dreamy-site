@@ -54,12 +54,14 @@
 
 /* O nó do Aquário acorda o agente no hover/foco (só o rosto; o estado real segue no resto). */
 :global([data-acorda]:hover) .raiz[data-estado="dormindo"] .acordado,
-:global([data-acorda]:focus-visible) .raiz[data-estado="dormindo"] .acordado {
+:global([data-acorda]:focus-within) .raiz[data-estado="dormindo"] .acordado,
+.raiz[data-acordado][data-estado="dormindo"] .acordado {
   display: inline;
 }
 
 :global([data-acorda]:hover) .raiz[data-estado="dormindo"] .sono,
-:global([data-acorda]:focus-visible) .raiz[data-estado="dormindo"] .sono {
+:global([data-acorda]:focus-within) .raiz[data-estado="dormindo"] .sono,
+.raiz[data-acordado][data-estado="dormindo"] .sono {
   display: none;
 }
 
