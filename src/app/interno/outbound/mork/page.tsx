@@ -80,8 +80,8 @@ export default async function MorkPage({ searchParams }: { searchParams: Promise
             Como o time trabalha
           </h2>
           <p className="mt-1 max-w-2xl text-small text-foreground-muted">
-            Dados entram, a rede decide, ações saem. Passe o mouse num agente para a ficha; os balões de conversa citam
-            o que ficou registrado no diário.
+            Dados entram, a rede decide, ações saem. Passe o mouse ou o foco num agente para a ficha; a legenda no pé da
+            rede cita o que ficou registrado no diário.
           </p>
           <div className="mt-5">
             <FluxoDoAgente

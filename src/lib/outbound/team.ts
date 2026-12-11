@@ -207,13 +207,18 @@ export interface TeamGraphLink {
   active: boolean;
 }
 
+/**
+ * Grade equilibrada (Aquário v5): MORK no topo, duas fileiras simétricas e a
+ * MIRA fechando embaixo. Respiro mínimo de ~110 px entre corpos na lente de
+ * 22rem, e a faixa de baixo do palco fica livre para a legenda das conversas.
+ */
 const NODE_POS: Record<SeatSlug, { x: number; y: number }> = {
-  mork: { x: 50, y: 12 },
-  verbo: { x: 24, y: 31 },
-  garimpo: { x: 76, y: 39 },
-  trato: { x: 27, y: 56 },
-  forja: { x: 73, y: 67 },
-  mira: { x: 47, y: 80 },
+  mork: { x: 50, y: 11 },
+  verbo: { x: 22, y: 35 },
+  garimpo: { x: 78, y: 35 },
+  trato: { x: 22, y: 60 },
+  forja: { x: 78, y: 60 },
+  mira: { x: 50, y: 77 },
 };
 
 /**

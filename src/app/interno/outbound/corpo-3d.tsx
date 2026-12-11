@@ -224,14 +224,17 @@ export function Tambor({
   className?: string;
 }) {
   const passo = (ate - de) / n;
-  const corda = 2 * raio * Math.sin(((passo / 2) * Math.PI) / 180) * 1.06;
+  // Arredonda a 4 casas: Math.cos/sin do servidor e do navegador divergem no último dígito
+  // e o React acusaria diferença de hidratação no style.
+  const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
+  const corda = r4(2 * raio * Math.sin(((passo / 2) * Math.PI) / 180) * 1.06);
   const r = raio - espessura / 2;
   const gomos = Array.from({ length: n }, (_, i) => {
     const teta = de + (i + 0.5) * passo;
     const rad = (teta * Math.PI) / 180;
     // Lâmpada a 125 graus (alto, à esquerda): gomo virado para ela acende.
     const luz = 0.5 + 0.5 * Math.cos(rad - (125 * Math.PI) / 180);
-    return { teta, gx: r * Math.cos(rad), gy: -r * Math.sin(rad), luz };
+    return { teta: r4(teta), gx: r4(r * Math.cos(rad)), gy: r4(-r * Math.sin(rad)), luz };
   });
   return (
     <Grupo x={pos.x} y={pos.y} z={pos.z}>
@@ -243,7 +246,7 @@ export function Tambor({
           d={comprimento}
           x={g.gx}
           y={g.gy}
-          rz={90 - g.teta}
+          rz={r4(90 - g.teta)}
           className={`${c.gomo} ${className ?? ""}`}
           style={{ "--luz": g.luz.toFixed(3) } as CSSProperties}
         />

@@ -1,38 +1,48 @@
 "use client";
 
-import { Database, Zap } from "lucide-react";
 import { LazyMotion, domAnimation, m, useInView, useReducedMotion, useSpring, useTransform } from "motion/react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { EnvelopeDeSaida, PilhaDeDados } from "./objetos-fluxo";
 
 /**
  * O NÚCLEO (aba MORK): o motor de inteligência do projeto como UMA máquina só.
- * Fim das três ilhas: um único vaso de vidro contém entrada → cérebro → ações;
- * as ARTÉRIAS são caminhos contínuos desenhados de ponta a ponta ATRÁS do
- * conteúdo (emergem de sob o painel, mergulham sob a lente — conexão de
- * verdade, não fiapo no vão), e a luz do núcleo irradia do centro. Painéis
- * internos são superfícies do próprio vaso, não cartões soltos. Números REAIS,
- * contadores com mola, tudo motion-safe. Sem PII: só agregados.
+ * Um vaso de vidro contém entrada, cérebro (o Aquário) e ações. v2 (pedido do
+ * Luigi, 2026-12-11): nada de "artérias" soltas. Cada conector é um traço de
+ * circuito que SAI DA BORDA de um painel e TERMINA ANCORADO no corpo do MORK,
+ * medido na hora (getBoundingClientRect + ResizeObserver): entrada chega ao
+ * MORK pela esquerda, ações saem dele pela direita. O traço corre pelo vão
+ * entre painel e lente e entra na altura do MORK, acima da primeira fileira de
+ * agentes, sem cruzar corpo nem crachá. Encaixes visíveis nas duas pontas,
+ * partículas no sentido do fluxo (paradas com movimento reduzido). Empilhado
+ * (abaixo de lg), vira um conector vertical curto entre os blocos. Números
+ * REAIS, contadores com mola. Sem PII: só agregados.
  */
 
 const fmtInt = new Intl.NumberFormat("pt-BR").format;
 
+const VERDE = "rgb(70 235 126";
+
 const FLUXO_CSS = `
-.fluxo-arteria {
-  stroke: rgb(70 235 126 / 0.5);
-  stroke-width: 2;
-  stroke-dasharray: 6 10;
+.fluxo-traco {
+  fill: none;
+  stroke: ${VERDE} / 0.55);
+  stroke-width: 1.6;
   stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
 }
-.fluxo-arteria-brilho {
-  stroke: rgb(70 235 126 / 0.14);
-  stroke-width: 8;
+.fluxo-traco-halo {
+  fill: none;
+  stroke: ${VERDE} / 0.14);
+  stroke-width: 7;
   stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
 }
-@media (prefers-reduced-motion: no-preference) {
-  @keyframes fluxo-dash { to { stroke-dashoffset: -32; } }
-  .fluxo-arteria, .fluxo-duto { animation: fluxo-dash 1.8s linear infinite; }
+.fluxo-particula {
+  fill: #46eb7e;
+  filter: drop-shadow(0 0 3px rgb(70 235 126 / 0.9));
+}
+@media (prefers-reduced-motion: reduce) {
+  .fluxo-particula { display: none; }
 }
 `;
 
@@ -56,34 +66,55 @@ function Contador({ valor }: { valor: number }) {
   );
 }
 
-/** No empilhado (abaixo de lg) o fluxo continua legível — seta vertical discreta. */
-function DutoVertical() {
+/** Encaixe de ponta: anel claro com miolo verde, a "porta" onde o traço se conecta. */
+function Encaixe({ x, y }: { x: number; y: number }) {
   return (
-    <svg viewBox="0 0 24 40" className="mx-auto h-10 w-6 lg:hidden" aria-hidden focusable="false">
-      <path
-        d="M12 2 v26"
-        fill="none"
-        stroke="rgb(70 235 126 / 0.5)"
-        strokeWidth="1.6"
-        strokeDasharray="4 8"
-        strokeLinecap="round"
-        className="fluxo-duto"
-      />
-      <path
-        d="M7 30 l5 6 5 -6"
-        fill="none"
-        stroke="rgb(70 235 126 / 0.7)"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <g>
+      <circle cx={x} cy={y} r={6.5} fill="rgb(255 255 255 / 0.95)" stroke="rgb(11 11 12 / 0.08)" />
+      <circle cx={x} cy={y} r={3.2} fill="#46eb7e" />
+      <circle cx={x - 1} cy={y - 1} r={1} fill="rgb(255 255 255 / 0.8)" />
+    </g>
+  );
+}
+
+/** Partículas no sentido do traço (SMIL: leve, sem JS por quadro). */
+function Particulas({ d, dur }: { d: string; dur: number }) {
+  return (
+    <>
+      {[0, 1, 2].map((k) => (
+        <circle key={k} r={2.4} className="fluxo-particula" opacity={0}>
+          <animateMotion dur={`${dur}s`} repeatCount="indefinite" begin={`${(k * dur) / 3}s`} path={d} />
+          <animate
+            attributeName="opacity"
+            dur={`${dur}s`}
+            repeatCount="indefinite"
+            begin={`${(k * dur) / 3}s`}
+            values="0;1;1;0"
+            keyTimes="0;0.12;0.85;1"
+          />
+        </circle>
+      ))}
+    </>
+  );
+}
+
+/** Empilhado (abaixo de lg): conector vertical curto, de encaixe a encaixe, sem curva solta. */
+function DutoVertical() {
+  const d = "M12 8 V48";
+  return (
+    <svg viewBox="0 0 24 56" className="mx-auto -my-2 h-14 w-6 lg:hidden" aria-hidden focusable="false">
+      <path d={d} className="fluxo-traco-halo" />
+      <path d={d} className="fluxo-traco" />
+      <Particulas d={d} dur={1.8} />
+      <Encaixe x={12} y={6} />
+      <Encaixe x={12} y={50} />
     </svg>
   );
 }
 
 /**
- * Painel interno do vaso: superfície da própria máquina (não um cartão solto),
- * com o rótulo da zona DENTRO, ícone e contadores de mola.
+ * Painel do núcleo: superfície com o acabamento dos agentes (luz de cima,
+ * filete claro no topo, sombra de contato), ícone 3D, contadores de mola.
  */
 function PainelDoNucleo({
   zona,
@@ -92,6 +123,7 @@ function PainelDoNucleo({
   legenda,
   linhas,
   lado,
+  painelRef,
 }: {
   zona: string;
   icone: ReactNode;
@@ -99,45 +131,138 @@ function PainelDoNucleo({
   legenda: string;
   linhas: Array<{ label: string; valor: number }>;
   lado: "esquerda" | "direita";
+  painelRef: RefObject<HTMLDivElement | null>;
 }) {
   const reduce = useReducedMotion();
   return (
-    <m.div
-      initial={reduce ? false : { opacity: 0, y: 14 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: "-60px" }}
-      transition={{ type: "spring", stiffness: 120, damping: 20, delay: lado === "esquerda" ? 0 : 0.12 }}
-      className="relative w-full rounded-2xl bg-white/65 p-5 shadow-[0_14px_34px_-20px_rgb(11_11_12/0.4)] backdrop-blur-sm"
-    >
-      <p className="text-[0.58rem] font-bold tracking-[0.26em] text-brand-strong uppercase">{zona}</p>
-      <div className="mt-2.5 flex items-center gap-2.5">
-        <span
-          aria-hidden
-          className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-[#052012]"
-          style={{
-            background: "linear-gradient(135deg, #46eb7e 0%, #bff5d1 100%)",
-            boxShadow: "0 0 12px rgb(70 235 126 / 0.3)",
-          }}
-        >
-          {icone}
-        </span>
-        <h3 className="font-display text-sm font-bold text-foreground">{titulo}</h3>
-      </div>
-      <dl className="mt-4 flex flex-col divide-y divide-[rgb(11_11_12/0.05)]">
-        {linhas.map((linha) => (
-          <div key={linha.label} className="flex items-baseline justify-between gap-3 py-2 first:pt-0 last:pb-0">
-            <dt className="text-[0.74rem] text-foreground-muted">{linha.label}</dt>
-            <dd className="font-display text-lg font-bold text-foreground tabular-nums">
-              <Contador valor={linha.valor} />
-            </dd>
+    <div ref={painelRef} className="relative w-full">
+      <m.div
+        initial={reduce ? false : { opacity: 0, y: 14 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, margin: "-60px" }}
+        transition={{ type: "spring", stiffness: 120, damping: 20, delay: lado === "esquerda" ? 0 : 0.12 }}
+        className="relative w-full rounded-2xl border border-white/80 p-5 backdrop-blur-sm"
+        style={{
+          background: "linear-gradient(180deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.66))",
+          boxShadow:
+            "inset 0 1px 0 rgb(255 255 255 / 0.95), 0 1px 2px rgb(11 11 12 / 0.05), 0 22px 40px -26px rgb(11 11 12 / 0.45)",
+        }}
+      >
+        <div className="flex items-center gap-3">
+          <span className="-my-2 -ml-2 shrink-0">{icone}</span>
+          <div className="min-w-0">
+            <p className="text-[0.58rem] font-bold tracking-[0.26em] text-brand-strong uppercase">{zona}</p>
+            <h3 className="mt-0.5 font-display text-sm font-bold text-foreground">{titulo}</h3>
           </div>
-        ))}
-      </dl>
-      <p className="mt-3 border-t border-[rgb(11_11_12/0.06)] pt-2.5 text-[0.68rem] leading-snug text-foreground-subtle">
-        {legenda}
-      </p>
-    </m.div>
+        </div>
+        <dl className="mt-4 flex flex-col divide-y divide-[rgb(11_11_12/0.05)]">
+          {linhas.map((linha) => (
+            <div key={linha.label} className="flex items-baseline justify-between gap-3 py-2 first:pt-0 last:pb-0">
+              <dt className="text-[0.74rem] text-foreground-muted">{linha.label}</dt>
+              <dd className="font-display text-lg font-bold text-foreground tabular-nums">
+                <Contador valor={linha.valor} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-3 border-t border-[rgb(11_11_12/0.06)] pt-2.5 text-[0.68rem] leading-snug text-foreground-subtle">
+          {legenda}
+        </p>
+      </m.div>
+    </div>
   );
+}
+
+interface Tracos {
+  w: number;
+  h: number;
+  entrada: { d: string; a: [number, number]; b: [number, number] };
+  saida: { d: string; a: [number, number]; b: [number, number] };
+}
+
+/** Traço de circuito com cantos arredondados: horizontal, vertical no vão, horizontal até o alvo. */
+function tracoEmL(a: [number, number], xVao: number, b: [number, number]): string {
+  const [ax, ay] = a;
+  const [bx, by] = b;
+  const dy = by - ay;
+  if (Math.abs(dy) < 2) return `M${ax} ${ay} H${bx}`;
+  const r = Math.min(14, Math.abs(dy) / 2, Math.abs(xVao - ax), Math.abs(bx - xVao));
+  const sx1 = Math.sign(xVao - ax);
+  const sy = Math.sign(dy);
+  const sx2 = Math.sign(bx - xVao);
+  return [
+    `M${ax} ${ay}`,
+    `H${xVao - sx1 * r}`,
+    `Q${xVao} ${ay} ${xVao} ${ay + sy * r}`,
+    `V${by - sy * r}`,
+    `Q${xVao} ${by} ${xVao + sx2 * r} ${by}`,
+    `H${bx}`,
+  ].join(" ");
+}
+
+/**
+ * Mede painéis, lente e o corpo do MORK e devolve os dois traços. Nulo quando
+ * o layout não está lado a lado (empilhado: os conectores verticais assumem).
+ */
+function useTracos(
+  vaso: RefObject<HTMLDivElement | null>,
+  entrada: RefObject<HTMLDivElement | null>,
+  lente: RefObject<HTMLDivElement | null>,
+  saida: RefObject<HTMLDivElement | null>,
+): Tracos | null {
+  const [tracos, setTracos] = useState<Tracos | null>(null);
+  useEffect(() => {
+    const v = vaso.current;
+    const e = entrada.current;
+    const l = lente.current;
+    const s = saida.current;
+    if (!v || !e || !l || !s) return;
+    let quadro = 0;
+    const medir = () => {
+      cancelAnimationFrame(quadro);
+      quadro = requestAnimationFrame(() => {
+        const rv = v.getBoundingClientRect();
+        const re = e.getBoundingClientRect();
+        const rl = l.getBoundingClientRect();
+        const rs = s.getBoundingClientRect();
+        const mork = l.querySelector('li[data-seat="mork"] [data-corpo]');
+        const lado = re.right <= rl.left && rl.right <= rs.left;
+        if (!mork || !lado) {
+          setTracos(null);
+          return;
+        }
+        const rm = mork.getBoundingClientRect();
+        const px = (x: number) => Math.round(x - rv.left);
+        const py = (y: number) => Math.round(y - rv.top);
+        const morkY = py(rm.top + rm.height / 2);
+        // Porta do painel na altura do título (o bloco que nomeia o fluxo).
+        const portaE = py(Math.min(re.bottom - 28, re.top + 44));
+        const portaS = py(Math.min(rs.bottom - 28, rs.top + 44));
+        const aE: [number, number] = [px(re.right) + 8, portaE];
+        const bE: [number, number] = [px(rm.left) - 6, morkY];
+        const aS: [number, number] = [px(rm.right) + 6, morkY];
+        const bS: [number, number] = [px(rs.left) - 8, portaS];
+        const vaoE = Math.round((px(re.right) + px(rl.left)) / 2);
+        const vaoS = Math.round((px(rl.right) + px(rs.left)) / 2);
+        setTracos({
+          w: Math.round(rv.width),
+          h: Math.round(rv.height),
+          entrada: { d: tracoEmL(aE, vaoE, bE), a: aE, b: bE },
+          saida: { d: tracoEmL(aS, vaoS, bS), a: aS, b: bS },
+        });
+      });
+    };
+    medir();
+    const ro = new ResizeObserver(medir);
+    for (const el of [v, e, l, s]) ro.observe(el);
+    window.addEventListener("resize", medir);
+    return () => {
+      cancelAnimationFrame(quadro);
+      ro.disconnect();
+      window.removeEventListener("resize", medir);
+    };
+  }, [vaso, entrada, lente, saida]);
+  return tracos;
 }
 
 export function FluxoDoAgente({
@@ -150,43 +275,54 @@ export function FluxoDoAgente({
   /** A lente do Aquário (server component), o cérebro no centro do núcleo. */
   children: ReactNode;
 }) {
+  const vasoRef = useRef<HTMLDivElement>(null);
+  const entradaRef = useRef<HTMLDivElement>(null);
+  const lenteRef = useRef<HTMLDivElement>(null);
+  const saidaRef = useRef<HTMLDivElement>(null);
+  const tracos = useTracos(vasoRef, entradaRef, lenteRef, saidaRef);
   return (
     <LazyMotion features={domAnimation}>
       <style>{FLUXO_CSS}</style>
-      {/* O VASO: um vidro só para a máquina inteira — nada de ilhas. */}
-      <div className="aqua-glass relative overflow-hidden rounded-3xl p-5 lg:p-7">
-        {/* A luz do núcleo: irradia do cérebro e respinga nas pontas. */}
+      {/* O VASO: um vidro só para a máquina inteira. */}
+      <div ref={vasoRef} className="aqua-glass relative overflow-hidden rounded-3xl p-5 lg:p-7">
+        {/* A luz do núcleo: irradia do cérebro. */}
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(42% 55% at 50% 42%, rgb(70 235 126 / 0.13), transparent 70%), radial-gradient(28% 36% at 10% 85%, rgb(70 235 126 / 0.05), transparent 75%), radial-gradient(28% 36% at 90% 85%, rgb(70 235 126 / 0.05), transparent 75%)",
+              "radial-gradient(42% 55% at 50% 42%, rgb(70 235 126 / 0.12), transparent 70%), radial-gradient(28% 36% at 10% 30%, rgb(70 235 126 / 0.04), transparent 75%), radial-gradient(28% 36% at 90% 30%, rgb(70 235 126 / 0.04), transparent 75%)",
           }}
         />
-        {/* As ARTÉRIAS: contínuas de ponta a ponta, atrás do conteúdo — emergem
-            de sob os painéis e mergulham sob a lente. */}
-        <svg
-          aria-hidden
-          focusable="false"
-          className="pointer-events-none absolute inset-0 hidden h-full w-full lg:block"
-          viewBox="0 0 1000 420"
-          preserveAspectRatio="none"
-          fill="none"
-        >
-          <path d="M 130 215 C 260 150, 330 275, 480 208" className="fluxo-arteria-brilho" />
-          <path d="M 130 215 C 260 150, 330 275, 480 208" className="fluxo-arteria" />
-          <path d="M 520 208 C 670 148, 740 278, 870 215" className="fluxo-arteria-brilho" />
-          <path d="M 520 208 C 670 148, 740 278, 870 215" className="fluxo-arteria" />
-          <circle cx="480" cy="208" r="3.5" fill="rgb(70 235 126 / 0.6)" />
-          <circle cx="520" cy="208" r="3.5" fill="rgb(70 235 126 / 0.6)" />
-        </svg>
+        {/* Os conectores: medidos de borda a corpo, atrás do conteúdo (fichas abertas
+            passam por cima); encaixes nas pontas, partículas no sentido do fluxo. */}
+        {tracos ? (
+          <svg
+            aria-hidden
+            focusable="false"
+            className="pointer-events-none absolute inset-0 hidden lg:block"
+            width={tracos.w}
+            height={tracos.h}
+            viewBox={`0 0 ${tracos.w} ${tracos.h}`}
+          >
+            {[tracos.entrada, tracos.saida].map((t, i) => (
+              <g key={i}>
+                <path d={t.d} className="fluxo-traco-halo" />
+                <path d={t.d} className="fluxo-traco" />
+                <Particulas d={t.d} dur={2.6} />
+                <Encaixe x={t.a[0]} y={t.a[1]} />
+                <Encaixe x={t.b[0]} y={t.b[1]} />
+              </g>
+            ))}
+          </svg>
+        ) : null}
 
-        <div className="relative grid grid-cols-1 items-center gap-5 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,auto)_minmax(14rem,1fr)] lg:gap-6">
+        <div className="relative grid grid-cols-1 items-center gap-5 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,auto)_minmax(14rem,1fr)] lg:gap-10">
           <PainelDoNucleo
+            painelRef={entradaRef}
             zona="Entrada de dados"
             lado="esquerda"
-            icone={<Database className="size-4.5" aria-hidden />}
+            icone={<PilhaDeDados />}
             titulo="O que alimenta o time"
             legenda="Leads do Clay, planilhas importadas e a caixa de respostas."
             linhas={[
@@ -195,15 +331,16 @@ export function FluxoDoAgente({
             ]}
           />
           <DutoVertical />
-          <div className="flex flex-col items-center">
+          <div ref={lenteRef} className="flex flex-col items-center">
             <p className="text-[0.58rem] font-bold tracking-[0.26em] text-brand-strong uppercase">Raciocínio</p>
             <div className="mt-2">{children}</div>
           </div>
           <DutoVertical />
           <PainelDoNucleo
+            painelRef={saidaRef}
             zona="Ações automatizadas"
             lado="direita"
-            icone={<Zap className="size-4.5" aria-hidden />}
+            icone={<EnvelopeDeSaida />}
             titulo="O que o time produz"
             legenda="Disparos na voz do Luigi, follow-ups e agenda; nada sai sem gate humano."
             linhas={[

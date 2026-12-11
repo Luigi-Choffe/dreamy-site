@@ -6,7 +6,8 @@ import type { DashboardData } from "./data";
 import { plural } from "./ui";
 
 /**
- * AQUÁRIO v3 — a rede do time do MORK flutuando na página (lente 9:19).
+ * AQUÁRIO v5: a rede do time do MORK flutuando na página (lente 9:18, grade
+ * equilibrada, crachá de nome e estado em cada nó, conversas numa legenda no pé).
  *
  * Sem tanque: a constelação vive direto sobre o fundo claro do console, como
  * uma projeção. O único material é VIDRO FOSCO claro (base e fichas;
@@ -29,9 +30,17 @@ const GLASS_CSS = `
 .aqua-ficha {
   background: linear-gradient(150deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.84));
 }
+/* Crachá do nó: vidro claro discreto atrás do nome, as sinapses passam por baixo. */
+.aqua-cracha {
+  background: rgb(255 255 255 / 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 0 0 1px rgb(11 11 12 / 0.035);
+}
 @media (prefers-reduced-transparency: reduce) {
   .aqua-glass,
-  .aqua-ficha {
+  .aqua-ficha,
+  .aqua-cracha {
     background: var(--surface);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -108,10 +117,20 @@ function CadeiraIcon() {
   );
 }
 
-/** Lado do avatar de cada nó (px): o MORK maior, os agentes logo abaixo, a vaga no círculo. */
-const LADO_MORK = 60;
-const LADO_AGENTE = 58;
-const LADO_VAGA = 40;
+/** Lado do avatar de cada nó (px), por variante: a sala lateral é mais baixa e usa corpos menores. */
+const LADOS = {
+  coluna: { mork: 60, agente: 56, vaga: 40 },
+  sala: { mork: 46, agente: 42, vaga: 32 },
+} as const;
+
+type Variante = keyof typeof LADOS;
+
+/** Rótulo curto do estado, sempre em texto (cor nunca é o único sinal). */
+function estadoDoNo(seat: TeamSeat, status: SeatStatus): { texto: string; vivo: boolean } {
+  if (!seat.hired) return { texto: "vaga aberta", vivo: false };
+  if (seat.slug === "mork") return { texto: "no comando", vivo: status.live };
+  return status.live ? { texto: "trabalhando", vivo: true } : { texto: "em repouso", vivo: false };
+}
 
 function NoDaRede({
   seat,
@@ -119,6 +138,7 @@ function NoDaRede({
   x,
   y,
   fase,
+  variante,
 }: {
   seat: TeamSeat;
   status: SeatStatus;
@@ -126,60 +146,69 @@ function NoDaRede({
   y: number;
   /** Índice da cadeira: dá a cada nó a própria fase de deriva/respiração. */
   fase: number;
+  variante: Variante;
 }) {
   const isMork = seat.slug === "mork";
-  const lado = isMork ? LADO_MORK : seat.hired ? LADO_AGENTE : LADO_VAGA;
+  const lados = LADOS[variante];
+  const lado = isMork ? lados.mork : seat.hired ? lados.agente : lados.vaga;
+  const estado = estadoDoNo(seat, status);
   return (
     <li
       tabIndex={0}
       data-seat={seat.slug}
-      // Hover/foco acorda o agente (agentes-corpo.module.css): ele "atende" quem abre a ficha.
+      // Hover/foco acende o rosto do agente (agentes-corpo.module.css) enquanto a ficha está aberta.
       data-acorda=""
       aria-describedby={`ficha-${seat.slug}`}
-      aria-label={`${seat.hired ? seat.nome : "vaga aberta"}: ${seat.cargo}`}
+      aria-label={`${seat.hired ? seat.nome : "vaga aberta"}, ${estado.texto}: ${seat.cargo}`}
       // O CENTRO do avatar fica no ponto do grafo (o canvas desenha halos e sinapses ali);
-      // o nome pendura embaixo.
+      // o crachá do nome pendura embaixo.
       style={{ left: `${x}%`, top: `calc(${y}% - ${lado / 2}px)` }}
-      className="group absolute -translate-x-1/2 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[#46eb7e]/70"
+      className="group absolute -translate-x-1/2 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[#46eb7e]/70 focus-visible:ring-offset-4 focus-visible:ring-offset-transparent"
     >
       <span
         className="aqua-corpo relative flex flex-col items-center"
         style={{ animationDuration: `${10.5 + fase * 1.1}s`, animationDelay: `${fase * -2.3}s` }}
       >
         {isMork ? (
-          // O MORK em pessoa (mork-crt.tsx): o monitor de tubo, com o ponto de vida.
-          <span aria-hidden className="relative inline-flex shrink-0">
-            <MorkCrt tamanho="sm" px={LADO_MORK} estado={status.live ? "ok" : "dormindo"} />
-            <span
-              className={`aqua-dot absolute top-1 right-1 size-2 rounded-full border border-background ${
-                status.live ? "aqua-viva bg-[#46eb7e]" : "bg-border-strong"
-              }`}
-            />
+          // O MORK em pessoa (mork-crt.tsx): o monitor de tubo.
+          <span aria-hidden data-corpo="" className="relative inline-flex shrink-0">
+            <MorkCrt tamanho="sm" px={lado} estado={status.live ? "ok" : "dormindo"} />
           </span>
         ) : seat.hired && seat.slug !== "mork" ? (
-          // Cada agente no próprio corpo retrô (agentes-corpo.tsx), da família do MORK.
-          <span aria-hidden className="relative inline-flex shrink-0">
-            <AgenteCorpo slug={seat.slug} ativo={status.live} px={LADO_AGENTE} fase={fase} />
-            <span
-              className={`aqua-dot absolute top-1 right-1 size-2 rounded-full border border-background ${
-                status.live ? "aqua-viva bg-[#46eb7e]" : "bg-border-strong"
-              }`}
-              style={{ animationDelay: `${fase * -1.9}s` }}
-            />
+          // Cada agente no próprio corpo (agentes-corpo.tsx), da família do MORK.
+          <span aria-hidden data-corpo="" className="relative inline-flex shrink-0">
+            <AgenteCorpo slug={seat.slug} ativo={status.live} px={lado} fase={fase} />
           </span>
         ) : (
           <span
             aria-hidden
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-dashed border-border-strong bg-white/50 text-foreground-subtle"
+            className="inline-flex shrink-0 items-center justify-center rounded-full border border-dashed border-border-strong bg-white/50 text-foreground-subtle"
+            style={{ width: lado, height: lado }}
           >
             <CadeiraIcon />
           </span>
         )}
-        <span className="pointer-events-none mt-0.5 text-center">
-          <span className="block font-display text-[0.64rem] leading-tight font-bold tracking-wide text-foreground">
+        {/* Crachá: vidro claro atrás do texto, para nenhuma sinapse cruzar o nome. */}
+        <span
+          aria-hidden
+          className="aqua-cracha pointer-events-none mt-1 flex flex-col items-center rounded-lg px-1.5 pt-0.5 pb-1 text-center whitespace-nowrap"
+        >
+          <span className="block font-display text-[0.64rem] leading-tight font-bold tracking-[0.08em] text-foreground">
             {seat.hired ? seat.nome : "VAGA"}
           </span>
-          {isMork ? <span className="block text-[0.55rem] font-semibold text-brand-strong">no comando</span> : null}
+          <span
+            className={`mt-px flex items-center gap-1 text-[0.54rem] leading-none font-semibold ${
+              estado.vivo ? "text-brand-strong" : "text-foreground-subtle"
+            }`}
+          >
+            <span
+              className={`aqua-dot inline-block size-1.5 rounded-full ${
+                estado.vivo ? "aqua-viva bg-[#46eb7e]" : "border border-border-strong"
+              }`}
+              style={{ animationDelay: `${fase * -1.9}s` }}
+            />
+            {estado.texto}
+          </span>
         </span>
       </span>
     </li>
@@ -191,27 +220,31 @@ export function Aquario({
   variante = "coluna",
 }: {
   data: DashboardData;
-  /** "coluna": lente 9:19 completa (aba MORK). "sala": preenche o slot da sala lateral, sem rodapé. */
-  variante?: "coluna" | "sala";
+  /** "coluna": lente completa (aba MORK). "sala": preenche o slot da sala lateral, sem rodapé. */
+  variante?: Variante;
 }) {
   const now = new Date();
   const statusInput = { demands: data.demands, activities: data.agentActivities, now };
   const statuses = new Map(TEAM.map((seat) => [seat.slug, seatStatus(seat, statusInput)] as const));
   const graph = teamGraph(statusInput);
   const nodeBySlug = new Map(graph.nodes.map((n) => [n.slug, n]));
-  const redeNodes = graph.nodes.map((n) => ({ ...n, big: n.slug === "mork" }));
+  const nomes = new Map(TEAM.map((seat) => [seat.slug, seat.nome] as const));
+  const redeNodes = graph.nodes.map((n) => ({ ...n, big: n.slug === "mork", nome: nomes.get(n.slug) ?? n.slug }));
   const falas = seatFalas(statusInput);
 
   const ultimas = [...data.agentActivities].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3);
   const tarefasAbertas = data.tasks.filter((t) => t.status === "aberta").length;
   const demandasPendentes = data.demands.filter((d) => d.status === "pendente").length;
   const sinapsesAtivas = graph.links.filter((l) => l.active).length;
+  const trabalhando = TEAM.filter((seat) => seat.slug !== "mork" && statuses.get(seat.slug)?.live).length;
 
   return (
     <section
       aria-label="Aquário: a rede viva do time do MORK"
       className={
-        variante === "sala" ? "relative h-full w-full select-none" : "relative aspect-[9/19] w-[19.5rem] select-none"
+        variante === "sala"
+          ? "relative h-full w-full select-none"
+          : "relative aspect-[9/18] w-[22rem] max-w-full select-none"
       }
     >
       <style>{GLASS_CSS + FICHA_CSS}</style>
@@ -222,101 +255,136 @@ export function Aquario({
         className="absolute inset-x-0 top-10 bottom-4 opacity-60 blur-3xl"
         style={{
           background:
-            "radial-gradient(55% 40% at 50% 36%, rgb(70 235 126 / 0.18), transparent 70%), radial-gradient(45% 18% at 50% 94%, rgb(70 235 126 / 0.14), transparent 75%)",
+            "radial-gradient(55% 40% at 50% 36%, rgb(70 235 126 / 0.16), transparent 70%), radial-gradient(45% 18% at 50% 94%, rgb(70 235 126 / 0.1), transparent 75%)",
         }}
       />
 
       <div className="relative flex h-full flex-col">
-        <header className="flex items-baseline justify-between px-1">
-          <p className="font-display text-[0.68rem] font-bold tracking-[0.24em] text-foreground-muted uppercase">
-            Aquário
-          </p>
-          <p
-            className={`text-[0.64rem] tabular-nums ${
-              sinapsesAtivas > 0 ? "font-semibold text-brand-strong" : "text-foreground-subtle"
-            }`}
-          >
-            {sinapsesAtivas > 0 ? plural(sinapsesAtivas, "sinapse ativa", "sinapses ativas") : "rede em repouso"}
-          </p>
+        {/* Cabeçalho: título, contagem honesta e a legenda curta dos sinais. */}
+        <header className="px-1">
+          <div className="flex items-baseline justify-between gap-3">
+            <h3 className="font-display text-[0.68rem] font-bold tracking-[0.24em] text-foreground-muted uppercase">
+              Aquário
+            </h3>
+            <p
+              className={`text-[0.66rem] tabular-nums ${
+                sinapsesAtivas > 0 ? "font-semibold text-brand-strong" : "text-foreground-subtle"
+              }`}
+            >
+              {sinapsesAtivas > 0 ? plural(sinapsesAtivas, "sinapse ativa", "sinapses ativas") : "rede em repouso"}
+            </p>
+          </div>
+          {variante === "sala" ? null : (
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.6rem] text-foreground-subtle">
+              <span className="inline-flex items-center gap-1">
+                <span aria-hidden className="inline-block size-1.5 rounded-full bg-[#46eb7e]" />
+                {plural(trabalhando, "agente trabalhando", "agentes trabalhando")}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span aria-hidden className="inline-block size-1.5 rounded-full border border-border-strong" />
+                em repouso
+              </span>
+              <span>pulso forte = trabalho real</span>
+            </p>
+          )}
         </header>
 
-        {/* Palco: canvas da rede atrás, nós acessíveis na frente. */}
-        <div className="aqua-stage relative mt-2 min-h-0 flex-1">
+        {/* Palco: canvas da rede atrás, nós acessíveis na frente, legenda das conversas no pé. */}
+        <div className="aqua-stage relative mt-3 min-h-0 flex-1">
           <AquarioRede nodes={redeNodes} links={graph.links} falas={falas} />
           <ol aria-label="Rede do time do MORK" className="absolute inset-0">
             {TEAM.map((seat, i) => {
               const node = nodeBySlug.get(seat.slug);
               const status = statuses.get(seat.slug);
               if (!node || !status) return null;
-              return <NoDaRede key={seat.slug} seat={seat} status={status} x={node.x} y={node.y} fase={i} />;
-            })}
-          </ol>
-          {/* Painel de fichas DENTRO da lente: acende no hover/foco do nó (FICHA_CSS)
-              e é imune a clipping de rolagem ou borda de tela, em qualquer largura. */}
-          <div className="pointer-events-none absolute inset-x-0 top-1/2 z-40 grid -translate-y-1/2 px-1">
-            {TEAM.map((seat) => {
-              const status = statuses.get(seat.slug);
-              if (!status) return null;
               return (
-                <div
+                <NoDaRede
                   key={seat.slug}
-                  id={`ficha-${seat.slug}`}
-                  data-ficha={seat.slug}
-                  role="note"
-                  className="aqua-glass aqua-ficha rounded-2xl p-3.5 [grid-area:1/1]"
-                >
-                  <span className="block font-display text-sm font-bold text-foreground">
-                    {seat.hired ? seat.nome : "Cadeira vazia"}
-                  </span>
-                  <span className="mt-0.5 block text-[0.66rem] font-semibold tracking-[0.14em] text-brand-strong uppercase">
-                    {seat.cargo}
-                  </span>
-                  <span className="mt-2 block text-[0.72rem] leading-relaxed text-foreground-muted">
-                    <span className="font-semibold text-foreground">Função: </span>
-                    {seat.funcao}
-                  </span>
-                  <span className="mt-1.5 block text-[0.72rem] leading-relaxed text-foreground-muted">
-                    <span className="font-semibold text-foreground">Por que existe: </span>
-                    {seat.motivo}
-                  </span>
-                  <span className="mt-1.5 block text-[0.72rem] leading-relaxed text-foreground-muted">
-                    <span className="font-semibold text-foreground">Agora: </span>
-                    {status.label}
-                  </span>
-                </div>
+                  seat={seat}
+                  status={status}
+                  x={node.x}
+                  y={node.y}
+                  fase={i}
+                  variante={variante}
+                />
               );
             })}
-          </div>
+          </ol>
+          {/* Fichas DENTRO da lente (imunes a clipping): acendem no hover/foco do nó
+              (FICHA_CSS) do lado oposto ao do agente, para nunca cobrir quem foi apontado. */}
+          {TEAM.map((seat) => {
+            const status = statuses.get(seat.slug);
+            const node = nodeBySlug.get(seat.slug);
+            if (!status || !node) return null;
+            const emBaixo = node.y < 45;
+            return (
+              <div
+                key={seat.slug}
+                id={`ficha-${seat.slug}`}
+                data-ficha={seat.slug}
+                role="note"
+                className={`aqua-glass aqua-ficha pointer-events-none absolute inset-x-1 z-40 rounded-2xl p-3.5 ${
+                  emBaixo ? "bottom-1" : "top-1"
+                }`}
+              >
+                <span className="flex items-baseline justify-between gap-2">
+                  <span className="font-display text-sm font-bold text-foreground">
+                    {seat.hired ? seat.nome : "Cadeira vazia"}
+                  </span>
+                  <span
+                    className={`text-[0.62rem] font-semibold ${status.live ? "text-brand-strong" : "text-foreground-subtle"}`}
+                  >
+                    {estadoDoNo(seat, status).texto}
+                  </span>
+                </span>
+                <span className="mt-0.5 block text-[0.62rem] font-semibold tracking-[0.14em] text-brand-strong uppercase">
+                  {seat.cargo}
+                </span>
+                <span className="mt-2 block text-[0.72rem] leading-relaxed text-foreground-muted">
+                  <span className="font-semibold text-foreground">Função: </span>
+                  {seat.funcao}
+                </span>
+                <span className="mt-1.5 block text-[0.72rem] leading-relaxed text-foreground-muted">
+                  <span className="font-semibold text-foreground">Por que existe: </span>
+                  {seat.motivo}
+                </span>
+                <span className="mt-1.5 block text-[0.72rem] leading-relaxed text-foreground-muted">
+                  <span className="font-semibold text-foreground">Agora: </span>
+                  {status.label}
+                </span>
+              </div>
+            );
+          })}
         </div>
 
         {/* Base em vidro fosco: o "pé" da projeção (só na lente completa; na sala, o chat assume). */}
-        <footer className={variante === "sala" ? "hidden" : "aqua-glass mt-3 rounded-2xl p-3"}>
-          <p className="text-[0.6rem] font-bold tracking-[0.18em] text-foreground-subtle uppercase">
-            Últimas atividades
-          </p>
+        <footer className={variante === "sala" ? "hidden" : "aqua-glass mt-3 rounded-2xl px-3.5 py-3"}>
+          <div className="flex items-baseline justify-between gap-2">
+            <h4 className="text-[0.6rem] font-bold tracking-[0.18em] text-foreground-subtle uppercase">
+              Últimas atividades
+            </h4>
+            <p className="text-[0.6rem] text-foreground-subtle tabular-nums">
+              {plural(tarefasAbertas, "tarefa aberta", "tarefas abertas")} · {demandasPendentes} na fila
+            </p>
+          </div>
           {ultimas.length === 0 ? (
-            <p className="mt-1.5 text-[0.7rem] leading-snug text-foreground-muted">
+            <p className="mt-2 text-[0.7rem] leading-snug text-foreground-muted">
               Silêncio na rede. A primeira ação registrada acende as sinapses.
             </p>
           ) : (
-            <ul className="mt-1.5 flex flex-col gap-1">
+            <ol className="mt-2 flex flex-col divide-y divide-[rgb(11_11_12/0.05)]">
               {ultimas.map((a) => (
-                <li key={a.id} className="flex gap-2 text-[0.7rem] leading-snug text-foreground-muted">
-                  <span className="shrink-0 text-foreground-subtle tabular-nums">
+                <li key={a.id} className="grid grid-cols-[4.6rem_minmax(0,1fr)] items-baseline gap-2 py-1.5">
+                  <span className="text-[0.62rem] text-foreground-subtle tabular-nums">
                     {dateTimeShort.format(new Date(a.at))}
                   </span>
-                  <span className="min-w-0 truncate" title={a.summary}>
+                  <span className="truncate text-[0.7rem] leading-snug text-foreground" title={a.summary}>
                     {a.summary}
                   </span>
                 </li>
               ))}
-            </ul>
+            </ol>
           )}
-          <p className="mt-2 border-t border-border pt-1.5 text-[0.62rem] text-foreground-subtle tabular-nums">
-            {plural(tarefasAbertas, "tarefa aberta", "tarefas abertas")} ·{" "}
-            {plural(demandasPendentes, "demanda na fila", "demandas na fila")} · pulso forte = trabalho real em
-            andamento
-          </p>
         </footer>
       </div>
     </section>

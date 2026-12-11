@@ -72,6 +72,12 @@
   stroke: none;
 }
 
+/* Dormindo: a expressão apaga e a luz baixa (nada de "z" de desenho). */
+.apagado {
+  opacity: 0.38;
+  filter: none;
+}
+
 /* ─── Materiais comuns ──────────────────────────────────────────────────── */
 
 /* Cromo: reflexo duro, quase espelho. */
@@ -154,15 +160,9 @@
 }
 
 .tinta {
-  color: #24262e;
-  stroke: #24262e;
-  stroke-width: 3;
-}
-
-.lingua {
-  fill: #ef7f8c;
-  stroke: #24262e;
-  stroke-width: 2;
+  color: #2a2d33;
+  stroke: #2a2d33;
+  stroke-width: 2.2;
 }
 
 .linhaTexto {
@@ -262,100 +262,84 @@
 
 .luz {
   color: #ffffff;
-  stroke: #ffffff;
-  stroke-width: 3.2;
-  filter: drop-shadow(0 0 calc(var(--u) * 0.15) rgb(220 255 235 / 1))
-    drop-shadow(0 0 calc(var(--u) * 0.4) rgb(120 255 180 / 0.9));
+  stroke: #eafff1;
+  stroke-width: 2;
+  filter: drop-shadow(0 0 calc(var(--u) * 0.12) rgb(230 255 240 / 1))
+    drop-shadow(0 0 calc(var(--u) * 0.35) rgb(120 255 180 / 0.85));
 }
 
 .raiz[data-estado="dormindo"] .miolo {
-  background: radial-gradient(circle, rgb(170 240 200 / 0.55) 0 18%, rgb(70 200 120 / 0.25) 45%, transparent 70%);
+  background: radial-gradient(circle, rgb(170 240 200 / 0.35) 0 16%, rgb(70 200 120 / 0.14) 42%, transparent 68%);
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .raiz[data-estado="ativo"] .miolo {
-    animation: miolo-pulsa 2.8s ease-in-out infinite;
+    animation: miolo-pulsa 3.2s ease-in-out infinite;
     animation-delay: var(--fase, 0s);
   }
 }
 
 @keyframes miolo-pulsa {
   50% {
-    filter: brightness(1.25);
+    filter: brightness(1.18);
   }
 }
 
-/* ─── TAY: metal vermelho-tomate, olhos de botão ────────────────────────── */
+/* ─── TAY: caixa de correio em azul-petróleo fosco, LEDs mornos ────────── */
 
-.vermelho {
-  --m-claro: #ff8a78;
-  --m-base: #e3452f;
-  --m-escuro: #9c2414;
-  --m-fundo: #7c1a0e;
+.petroleo {
+  --m-claro: #6f9ea8;
+  --m-base: #2f6470;
+  --m-escuro: #173c45;
+  --m-fundo: #11303a;
 }
 
 .correio {
   --m-topo: transparent;
   --m-frente: transparent;
   --m-tras: transparent;
-  --m-dir: linear-gradient(180deg, #d63a25, #a82716);
-  --m-esq: linear-gradient(180deg, #d63a25, #a82716);
-  --m-baixo: #7c1a0e;
+  --m-dir: linear-gradient(180deg, #2b5d68, #1d4650);
+  --m-esq: linear-gradient(180deg, #2b5d68, #1d4650);
+  --m-baixo: #11303a;
 }
 
+/* Pintura fosca: brilho largo e baixo, sem reflexo duro. */
 .porta {
   border-radius: calc(var(--u) * 4.25) calc(var(--u) * 4.25) calc(var(--u) * 0.35) calc(var(--u) * 0.35);
   background:
-    radial-gradient(90% 55% at 32% 12%, rgb(255 255 255 / 0.55), transparent 55%),
-    linear-gradient(180deg, #ff6f58, #e3452f 50%, #c8331f);
+    radial-gradient(100% 60% at 35% 8%, rgb(255 255 255 / 0.22), transparent 60%),
+    linear-gradient(180deg, #3f7682, #2f6470 50%, #285865);
   box-shadow:
-    inset 0 calc(var(--u) * 0.12) 0 rgb(255 255 255 / 0.5),
-    inset 0 0 0 calc(var(--u) * 0.2) rgb(120 20 10 / 0.25),
-    inset 0 calc(var(--u) * -0.2) 0 rgb(90 10 0 / 0.25);
+    inset 0 calc(var(--u) * 0.1) 0 rgb(255 255 255 / 0.22),
+    inset 0 0 0 calc(var(--u) * 0.16) rgb(10 35 42 / 0.3),
+    inset 0 calc(var(--u) * -0.18) 0 rgb(5 25 30 / 0.25);
 }
 
 .portaTras {
   border-radius: calc(var(--u) * 4.25) calc(var(--u) * 4.25) calc(var(--u) * 0.35) calc(var(--u) * 0.35);
-  background: #8f1f10;
+  background: #173c45;
 }
 
-.trinco {
+.puxador {
   position: absolute;
-  border-radius: calc(var(--u) * 0.2);
-  background: linear-gradient(180deg, #ffffff, #c9d0d4 50%, #8a949a);
-  box-shadow: 0 calc(var(--u) * 0.08) 0 rgb(90 10 0 / 0.35);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f1e3b8, #c9a663 55%, #8f7238);
+  box-shadow: 0 calc(var(--u) * 0.06) 0 rgb(5 25 30 / 0.4);
 }
 
-.tayRosto {
-  stroke-width: 2.6;
+.fenda {
+  fill: #0f2a31;
+  stroke: rgb(255 255 255 / 0.18);
+  stroke-width: 0.6;
 }
 
-.botaoAro {
-  fill: #b32a18;
-  filter: drop-shadow(0 1px 0 rgb(255 255 255 / 0.35));
+.ledMorno {
+  fill: #fff1cf;
+  filter: drop-shadow(0 0 1.2px rgb(255 214 140 / 1)) drop-shadow(0 0 3px rgb(255 200 120 / 0.7));
 }
 
-.esmalte {
-  fill: #fbfaf6;
-  stroke: #e2ddd2;
-  stroke-width: 1;
-}
-
-.pupila {
-  fill: #1f1d22;
-}
-
-.reflexo {
-  fill: #ffffff;
-}
-
-.tracoEscuro {
-  stroke: #5a120a;
-}
-
-.zClaro {
-  stroke: #ffe9e4;
-  stroke-width: 2;
+.ledApagado {
+  fill: #486f78;
 }
 
 .grafite {
@@ -367,17 +351,18 @@
   --m-frente: linear-gradient(180deg, #5d6166, #3c4044);
 }
 
+/* Bandeira fina de latão escovado. */
 .bandeira {
-  --m-claro: #ffe27a;
-  --m-base: #ffc83a;
-  --m-sombra: #f0b020;
-  --m-escuro: #d39612;
-  --m-fundo: #b67f0c;
-  --m-dir: linear-gradient(180deg, #ffe07a, #f2b11e);
-  --m-esq: linear-gradient(180deg, #ffd65a, #dc9d14);
+  --m-claro: #f1e3b8;
+  --m-base: #c9a663;
+  --m-sombra: #b38f4c;
+  --m-escuro: #8f7238;
+  --m-fundo: #6f5729;
+  --m-dir: linear-gradient(180deg, #e6d3a0, #b8955a);
+  --m-esq: linear-gradient(180deg, #d9c38c, #a8874e);
 }
 
-/* A bandeirinha sobe com trabalho real (status.live) e deita quando o TAY dorme. */
+/* A bandeira sobe com trabalho real (status.live) e deita quando o TAY dorme. */
 .raiz .mastro {
   transform: rotateX(90deg);
   transition: transform 700ms cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -435,13 +420,6 @@
   --m-tras-r: 0;
 }
 
-.laranjaEscuro {
-  --m-claro: #f59a3e;
-  --m-base: #d86c12;
-  --m-escuro: #a24c08;
-  --m-frente-r: calc(var(--u) * 0.2);
-}
-
 .visorZed {
   position: absolute;
   padding: calc(var(--u) * 0.5);
@@ -456,14 +434,14 @@
 }
 
 .led {
-  color: #6ff6ff;
-  stroke: #6ff6ff;
-  stroke-width: 3.2;
+  color: #7ff7ff;
+  stroke: #7ff7ff;
+  stroke-width: 2.6;
   filter: drop-shadow(0 0 calc(var(--u) * 0.18) rgb(90 240 255 / 0.95));
 }
 
 .raiz[data-estado="dormindo"] .led {
-  opacity: 0.6;
+  filter: none;
 }
 
 .grelha {
@@ -503,23 +481,6 @@
   --m-frente: linear-gradient(180deg, #55595e, #2f3236);
 }
 
-.bolinha {
-  --m-lado-r: 50%;
-  --m-frente-r: 50%;
-  --m-tras-r: 50%;
-  --m-topo-r: 50%;
-  --m-frente: radial-gradient(circle at 38% 35%, #ffffff 0 14%, #8ff8ff 32%, #1fb8c9 100%);
-  --m-dir: radial-gradient(circle at 38% 35%, #d8fdff 0 14%, #5fe6f0 40%, #1592a2 100%);
-  --m-esq: var(--m-dir);
-  --m-topo: radial-gradient(circle, #d8fdff, #5fe6f0);
-  --m-frente-sh: 0 0 calc(var(--u) * 0.5) rgb(90 240 255 / 0.8);
-}
-
-.raiz[data-estado="dormindo"] .bolinha {
-  --m-frente: radial-gradient(circle at 38% 35%, #f1f4f5 0 14%, #9fb3b7 40%, #5d6f73 100%);
-  --m-frente-sh: none;
-}
-
 .chave {
   filter: drop-shadow(calc(var(--u) * -0.12) calc(var(--u) * 0.12) 0 rgb(90 40 0 / 0.3));
 }
@@ -530,93 +491,102 @@
   height: 100%;
 }
 
-/* ─── MIRA: latão polido, cabo de madeira escura, vidro azulado ─────────── */
+/* ─── MIRA: latão escovado, nogueira escura, vidro com reflexo ─────────── */
 
 .latao {
-  --m-claro: #fff0b8;
-  --m-base: #d9a93f;
-  --m-sombra: #c18f2c;
-  --m-escuro: #8a5f14;
-  --m-fundo: #6e4a0e;
-  --m-frente: linear-gradient(180deg, #ffe9a3, #d9a93f 50%, #b8862a);
+  --m-claro: #efe2bd;
+  --m-base: #bf9f5f;
+  --m-sombra: #a8874e;
+  --m-escuro: #7a6034;
+  --m-fundo: #5f4a28;
+  --m-frente:
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.06) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #ecdcae, #bf9f5f 55%, #9c7f45);
   --m-frente-r: calc(var(--u) * 0.2);
 }
 
 .anelLatao {
   border-radius: 50%;
   background:
-    radial-gradient(circle, transparent 0 77%, #8a5f14 77.5% 79%, transparent 79.5%),
-    conic-gradient(from 200deg, #fff3c4, #d9a93f 18%, #a8791f 35%, #e9c463 55%, #fff3c4 70%, #c18f2c 85%, #fff3c4);
+    radial-gradient(circle, transparent 0 77%, rgb(70 52 20 / 0.55) 77.5% 78.5%, transparent 79%),
+    conic-gradient(from 210deg, #f4e8c6, #c4a466 20%, #8f7238 38%, #d8bf82 58%, #f4e8c6 72%, #a8874e 88%, #f4e8c6);
   mask: radial-gradient(circle, transparent 0 77%, #000 77.5%);
-  box-shadow: inset 0 0 0 1px rgb(110 74 14 / 0.4);
+  box-shadow: inset 0 0 0 1px rgb(90 68 30 / 0.35);
 }
 
 .caboMadeira {
-  --m-claro: #7a4c2e;
-  --m-base: #4f2f1b;
-  --m-sombra: #42271a;
-  --m-escuro: #2e1a10;
-  --m-fundo: #24140c;
+  --m-claro: #6e4a32;
+  --m-base: #44291a;
+  --m-sombra: #3a2316;
+  --m-escuro: #26170e;
+  --m-fundo: #1e120b;
   --m-frente:
-    linear-gradient(90deg, rgb(255 255 255 / 0.18) 0 18%, transparent 30%),
+    linear-gradient(90deg, rgb(255 255 255 / 0.14) 0 16%, transparent 30%),
     repeating-linear-gradient(
       176deg,
       transparent 0 calc(var(--u) * 0.5),
-      rgb(0 0 0 / 0.12) calc(var(--u) * 0.5) calc(var(--u) * 0.6)
+      rgb(0 0 0 / 0.1) calc(var(--u) * 0.5) calc(var(--u) * 0.6)
     ),
-    linear-gradient(90deg, #6a4128, #4a2c1a);
+    linear-gradient(90deg, #5a3824, #3d2416);
   --m-frente-r: calc(var(--u) * 0.45);
   --m-lado-r: calc(var(--u) * 0.45);
 }
 
+/* O fundo da lente: vidro fumê azulado, profundo. */
 .fundoLente {
   border-radius: 50%;
-  background: radial-gradient(circle at 50% 55%, #f6fbff, #d8e8f6 70%, #b9cfe3);
+  background: radial-gradient(circle at 50% 58%, #29475e, #183044 62%, #0f2030);
 }
 
 .vidro {
   border-radius: 50%;
   background:
-    radial-gradient(45% 30% at 32% 24%, rgb(255 255 255 / 0.75), transparent 70%),
-    linear-gradient(135deg, transparent 0 58%, rgb(255 255 255 / 0.35) 60% 64%, transparent 66%),
-    radial-gradient(circle, rgb(150 200 240 / 0.12), rgb(90 150 210 / 0.32));
-  box-shadow: inset 0 0 calc(var(--u) * 0.5) rgb(60 110 170 / 0.35);
+    radial-gradient(42% 26% at 32% 22%, rgb(255 255 255 / 0.55), transparent 72%),
+    linear-gradient(135deg, transparent 0 60%, rgb(255 255 255 / 0.16) 62% 65%, transparent 67%),
+    radial-gradient(circle, rgb(150 200 240 / 0.04), rgb(120 170 220 / 0.18));
+  box-shadow:
+    inset 0 0 calc(var(--u) * 0.45) rgb(170 210 245 / 0.3),
+    inset 0 calc(var(--u) * -0.2) calc(var(--u) * 0.3) rgb(0 0 0 / 0.25);
 }
 
-.olhoMira {
-  stroke-width: 2.4;
+.retina {
+  color: #e9f6ff;
+  stroke: #cfe9ff;
+  stroke-width: 1.6;
+  filter: drop-shadow(0 0 calc(var(--u) * 0.12) rgb(160 215 255 / 0.95));
 }
 
-.esclera {
-  fill: #ffffff;
-  stroke: #3c2a1c;
+.traco {
+  stroke: #cfe9ff;
   stroke-width: 1.4;
+  opacity: 0.85;
 }
 
-.iris {
-  fill: #3f86c4;
-  stroke: #24527d;
-  stroke-width: 1;
+.linhaLeitura {
+  stroke: #9fe7ff;
+  stroke-width: 1.6;
 }
 
-.palpebra {
-  stroke: #3c2a1c;
-  stroke-width: 2.4;
+.leitura {
+  transform-box: view-box;
 }
 
-.palpebraCheia {
-  fill: #e9c9b0;
-  stroke: none;
+@media (prefers-reduced-motion: no-preference) {
+  /* A linha de leitura desce e sobe devagar, como quem lê a carta. */
+  .raiz[data-estado="ativo"] .leitura {
+    animation: leitura 5s ease-in-out infinite;
+    animation-delay: var(--fase, 0s);
+  }
 }
 
-.sobrancelha {
-  stroke: #5a3a22;
-  stroke-width: 4;
-}
-
-.zEscuro {
-  stroke: #3c2a1c;
-  stroke-width: 1.8;
+@keyframes leitura {
+  0%,
+  100% {
+    transform: translateY(-3px);
+  }
+  50% {
+    transform: translateY(4px);
+  }
 }
 
 /* ─── Movimento reduzido ────────────────────────────────────────────────── */

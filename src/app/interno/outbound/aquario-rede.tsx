@@ -6,8 +6,10 @@ import { useEffect, useRef, useState } from "react";
 /**
  * Camada viva do Aquário v4: canvas 2D com a rede neural do time + o MOTOR DE
  * CONVERSAS (docs/AQUARIO-VIVO.md). A cada ~10s dois agentes conectados
- * conversam: partículas com rastro viajam pela sinapse nos dois sentidos e
- * balões de vidro (Motion, molas de verdade) mostram micro-falas VERDADEIRAS —
+ * conversam: partículas com rastro viajam pela sinapse nos dois sentidos, um
+ * anel fino marca quem fala e a legenda no pé do palco (Motion, molas de
+ * verdade; v5: nunca mais um balão sobre nome ou status) mostra micro-falas
+ * VERDADEIRAS:
  * o último registro do ator ou a vigília fiel da cadeira. Regra de honestidade
  * intacta: luz FORTE continua exclusiva de trabalho real (link ativo); a
  * conversa ambiente é suave e nunca inventa entrega.
@@ -25,6 +27,8 @@ export interface RedeNode {
   hired: boolean;
   live: boolean;
   big?: boolean;
+  /** Nome curto da cadeira (legenda das conversas). */
+  nome: string;
 }
 
 export interface RedeLink {
@@ -42,11 +46,8 @@ interface Pt {
 interface Bolha {
   key: number;
   slug: string;
+  nome: string;
   texto: string;
-  x: number;
-  y: number;
-  /** Nós no topo do palco (MORK) falam para baixo. */
-  abaixo: boolean;
 }
 
 /** Plâncton determinístico (posições fixas; nada de Math.random no render). */
@@ -130,7 +131,8 @@ export function AquarioRede({
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const len = Math.hypot(dx, dy) || 1;
-      const bulge = (i % 2 === 0 ? 1 : -1) * 0.2 + 0.05 * Math.sin(time * 0.0006 + i * 1.7);
+      // Barriga contida (v5): a curva respira sem invadir os nomes da grade.
+      const bulge = (i % 2 === 0 ? 1 : -1) * 0.12 + 0.03 * Math.sin(time * 0.0006 + i * 1.7);
       return { x: mx + (-dy / len) * len * bulge, y: my + (dx / len) * len * bulge };
     };
 
@@ -167,17 +169,12 @@ export function AquarioRede({
       return pool[at % pool.length] as string;
     };
 
-    const bolhaDe = (slug: string): Bolha => {
-      const n = byId.get(slug);
-      return {
-        key: (bolhaKey += 1),
-        slug,
-        texto: falaDe(slug),
-        x: Math.min(80, Math.max(20, n?.x ?? 50)),
-        y: n?.y ?? 50,
-        abaixo: (n?.y ?? 50) < 26,
-      };
-    };
+    const bolhaDe = (slug: string): Bolha => ({
+      key: (bolhaKey += 1),
+      slug,
+      nome: byId.get(slug)?.nome ?? slug,
+      texto: falaDe(slug),
+    });
 
     const passoConversa = (time: number) => {
       if (conversaveis.length === 0) return;
@@ -229,6 +226,15 @@ export function AquarioRede({
       ctx.shadowBlur = 5;
       ctx.stroke();
       ctx.shadowBlur = 0;
+
+      // Quem fala ganha um anel fino: liga a legenda de baixo ao corpo certo.
+      const falando = p < 0.48 ? a : b;
+      const raio = (byId.get(p < 0.48 ? link.from : link.to)?.big ? 40 : 37) + Math.sin(time * 0.006) * 1.2;
+      ctx.beginPath();
+      ctx.arc(falando.x, falando.y, raio, 0, Math.PI * 2);
+      ctx.strokeStyle = GREEN(0.55);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
 
       const ida = p < 0.5;
       const local = ida ? p / 0.5 : (p - 0.5) / 0.5;
@@ -380,29 +386,30 @@ export function AquarioRede({
   return (
     <>
       <canvas ref={ref} aria-hidden className="absolute inset-0 h-full w-full" />
-      {/* Balões da conversa: decorativos (a informação acessível está nas fichas). */}
-      <div aria-hidden className="pointer-events-none absolute inset-0 z-30">
+      {/* Legenda das conversas (v5): faixa fixa no pé do palco, nunca sobre um
+          nome ou status; só aparece quando há conversa (vazia, some). Decorativa:
+          a informação acessível segue nas fichas. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex h-[3.25rem] flex-col justify-end gap-1 px-1"
+      >
         <LazyMotion features={domAnimation}>
-          <AnimatePresence>
+          <AnimatePresence initial={false}>
             {bolhas.map((b) => (
-              <span key={b.key} className="absolute" style={{ left: `${b.x}%`, top: `${b.y}%` }}>
-                {/* Nós do topo (MORK) falam para baixo-direita, no espaço vazio do
-                    palco, abaixo do crachá "no comando" e sem cobrir o NIX; os
-                    demais falam acima do corpo 3D. */}
-                <span
-                  className={`absolute left-0 ${b.abaixo ? "top-15 -translate-x-[10%]" : "bottom-9 -translate-x-1/2"}`}
-                >
-                  <m.span
-                    initial={{ opacity: 0, scale: 0.82, y: b.abaixo ? -6 : 6 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.18 } }}
-                    transition={{ type: "spring", stiffness: 420, damping: 26 }}
-                    className="aqua-glass aqua-ficha block w-max max-w-[11.5rem] rounded-2xl px-2.5 py-1.5 text-[0.62rem] leading-snug font-medium text-foreground"
-                  >
-                    {b.texto}
-                  </m.span>
+              <m.p
+                key={b.key}
+                layout
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, transition: { duration: 0.15 } }}
+                transition={{ type: "spring", stiffness: 420, damping: 30 }}
+                className="flex min-w-0 items-baseline gap-1.5 text-[0.68rem] leading-snug"
+              >
+                <span className="shrink-0 font-display text-[0.6rem] font-bold tracking-[0.14em] text-brand-strong">
+                  {b.nome}
                 </span>
-              </span>
+                <span className="min-w-0 truncate text-foreground-muted">{b.texto}</span>
+              </m.p>
             ))}
           </AnimatePresence>
         </LazyMotion>

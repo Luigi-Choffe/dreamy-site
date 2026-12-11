@@ -226,4 +226,24 @@ describe("teamGraph (rede do Aquário)", () => {
     expect(graph.nodes.find((n) => n.slug === "mira")).toMatchObject({ hired: true, live: false });
     expect(graph.links.find((l) => l.from === "verbo" && l.to === "mira")?.active).toBe(false);
   });
+
+  it("grade com respiro: corpos a 100 px ou mais na lente de 22rem e o pé do palco livre para a legenda", () => {
+    const { nodes } = teamGraph({ demands: [], activities: [], now: NOW });
+    // Palco da lente "coluna" (352 x ~470 px); a legenda das conversas ocupa os ~52 px de baixo.
+    const W = 352;
+    const H = 470;
+    for (const a of nodes) {
+      expect(a.y).toBeLessThanOrEqual(80);
+      for (const b of nodes) {
+        if (a.slug >= b.slug) continue;
+        const d = Math.hypot(((a.x - b.x) / 100) * W, ((a.y - b.y) / 100) * H);
+        expect(d, `${a.slug} x ${b.slug}`).toBeGreaterThanOrEqual(100);
+      }
+    }
+    // Simetria: as duas fileiras laterais espelhadas em torno do centro.
+    const pos = Object.fromEntries(nodes.map((n) => [n.slug, n]));
+    expect(pos.verbo!.y).toBe(pos.garimpo!.y);
+    expect(pos.trato!.y).toBe(pos.forja!.y);
+    expect(pos.verbo!.x + pos.garimpo!.x).toBe(100);
+  });
 });
