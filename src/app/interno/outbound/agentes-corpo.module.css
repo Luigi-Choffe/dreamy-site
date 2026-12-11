@@ -600,3 +600,55 @@
     transition: none;
   }
 }
+
+/* ─── Ao vivo (etapa 6): gestos curtos de evento real ─────────────────────
+   O palco põe `data-evento` na raiz por ~2 s (aquario-ao-vivo.tsx). Com
+   movimento reduzido o atributo nem é posto: fica só o registro em texto. */
+
+/* TAY: resposta nova na caixa, a bandeira sobe (mesmo dormindo) e acena. */
+.raiz[data-evento="resposta"] .mastro {
+  transform: rotateX(0deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .raiz[data-evento="resposta"] .mastro {
+    animation: bandeira-acena 700ms ease-in-out 700ms 2;
+  }
+
+  /* MIRA: a lente varre a carta, rápido, duas vezes. */
+  .raiz[data-evento="critica"] .leitura {
+    animation: lente-varre 800ms ease-in-out 2;
+  }
+
+  /* THAO: a gema pulsa forte, como quem achou o fato. */
+  .raiz[data-evento="pesquisa"] .miolo {
+    animation: gema-pulsa 650ms ease-in-out 3;
+  }
+}
+
+@keyframes bandeira-acena {
+  0%,
+  100% {
+    transform: rotateX(0deg);
+  }
+  50% {
+    transform: rotateX(18deg);
+  }
+}
+
+@keyframes lente-varre {
+  0%,
+  100% {
+    transform: translateY(-6px);
+  }
+  50% {
+    transform: translateY(7px);
+  }
+}
+
+@keyframes gema-pulsa {
+  50% {
+    filter: brightness(1.7) saturate(1.3);
+    transform: scale(1.12);
+  }
+}

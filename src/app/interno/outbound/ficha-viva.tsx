@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { TEAM, type SeatSlug } from "@/lib/outbound/team";
 import { AgenteCorpo } from "./agentes-corpo";
 import { AjustesDaFicha } from "./ajustes-ficha";
+import { pedirFoco, usePalcoVivoNaPagina } from "./aquario-ao-vivo";
 import { ChatDoTime } from "./chat-do-time";
 import { DiscordanciaDaMira, EnsinarDaFicha } from "./ensinar-ficha";
 import type { FichaDoAgente } from "./ficha-dados";
@@ -359,6 +360,8 @@ function Painel({
 }) {
   const tituloId = useId();
   const painelRef = useRef<HTMLDivElement>(null);
+  // "Focar" (etapa 6) só existe quando a página tem o palco ao vivo (aba MORK).
+  const temPalco = usePalcoVivoNaPagina();
 
   // Foco preso: Tab circula dentro do painel; Esc fecha.
   useEffect(() => {
@@ -557,6 +560,23 @@ function Painel({
             </Link>
           ))}
           <AbrirDemanda ficha={ficha} isDemo={isDemo} />
+          {temPalco ? (
+            <button
+              type="button"
+              onClick={() => {
+                aoFechar();
+                pedirFoco(ficha.slug);
+              }}
+              title="Destacar só este agente e as ligações dele no palco (Esc sai)"
+              className="ml-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-semibold text-foreground-muted hover:bg-[rgb(11_11_12/0.05)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-[#46eb7e]/60 focus-visible:outline-none"
+            >
+              <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden focusable="false">
+                <circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
+                <circle cx="8" cy="8" r="2" fill="currentColor" />
+              </svg>
+              Focar
+            </button>
+          ) : null}
         </footer>
       </div>
     </div>

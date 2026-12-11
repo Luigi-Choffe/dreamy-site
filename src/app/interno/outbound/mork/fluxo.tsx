@@ -2,6 +2,7 @@
 
 import { LazyMotion, domAnimation, m, useInView, useReducedMotion, useSpring, useTransform } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { EVENTO_AO_VIVO, EVENTO_POSICOES, type DetalheDoEvento } from "../aquario-ao-vivo";
 import { EnvelopeDeSaida, PilhaDeDados } from "./objetos-fluxo";
 
 /**
@@ -41,8 +42,12 @@ const FLUXO_CSS = `
   fill: #46eb7e;
   filter: drop-shadow(0 0 3px rgb(70 235 126 / 0.9));
 }
+.fluxo-envelope {
+  filter: drop-shadow(0 0 6px rgb(70 235 126 / 0.75));
+}
 @media (prefers-reduced-motion: reduce) {
-  .fluxo-particula { display: none; }
+  .fluxo-particula,
+  .fluxo-envelope { display: none; }
 }
 `;
 
@@ -256,13 +261,74 @@ function useTracos(
     const ro = new ResizeObserver(medir);
     for (const el of [v, e, l, s]) ro.observe(el);
     window.addEventListener("resize", medir);
+    // Etapa 6: o MORK pode mudar de lugar no "Editar palco"; o traço vai atrás.
+    window.addEventListener(EVENTO_POSICOES, medir);
     return () => {
       cancelAnimationFrame(quadro);
       ro.disconnect();
       window.removeEventListener("resize", medir);
+      window.removeEventListener(EVENTO_POSICOES, medir);
     };
   }, [vaso, entrada, lente, saida]);
   return tracos;
+}
+
+/**
+ * Etapa 6, ao vivo: carta enviada de verdade, um envelope pequeno sai do MORK
+ * pelo conector até o card "Ações". Um por vez; movimento reduzido: nada (o
+ * registro em texto fica na legenda do palco).
+ */
+function EnvelopeEmTransito({ d }: { d: string }) {
+  const caminho = useRef<SVGPathElement>(null);
+  const envelope = useRef<SVGGElement>(null);
+  const [voo, setVoo] = useState(0);
+  useEffect(() => {
+    const onEvento = (e: Event) => {
+      const det = (e as CustomEvent<DetalheDoEvento>).detail;
+      if (det?.palco !== "coluna" || !det.animar || det.evento.tipo !== "carta_enviada") return;
+      setVoo((v) => v + 1);
+    };
+    window.addEventListener(EVENTO_AO_VIVO, onEvento);
+    return () => window.removeEventListener(EVENTO_AO_VIVO, onEvento);
+  }, []);
+  useEffect(() => {
+    const p = caminho.current;
+    const g = envelope.current;
+    if (!voo || !p || !g) return;
+    const total = p.getTotalLength();
+    const dur = 1800;
+    let inicio = 0;
+    let quadro = 0;
+    const passo = (ts: number) => {
+      if (!inicio) inicio = ts;
+      const bruto = Math.min(1, (ts - inicio) / dur);
+      const t = bruto < 0.5 ? 4 * bruto ** 3 : 1 - (-2 * bruto + 2) ** 3 / 2;
+      const q = p.getPointAtLength(t * total);
+      g.setAttribute("transform", `translate(${q.x} ${q.y})`);
+      g.setAttribute("opacity", String(Math.min(1, bruto * 8, (1 - bruto) * 8)));
+      if (bruto < 1) quadro = requestAnimationFrame(passo);
+    };
+    quadro = requestAnimationFrame(passo);
+    return () => cancelAnimationFrame(quadro);
+  }, [voo]);
+  return (
+    <>
+      <path ref={caminho} d={d} fill="none" stroke="none" />
+      <g ref={envelope} opacity={0} className="fluxo-envelope">
+        <rect
+          x={-9}
+          y={-6.5}
+          width={18}
+          height={13}
+          rx={2.2}
+          fill="#fff"
+          stroke="rgb(11 11 12 / 0.2)"
+          strokeWidth={0.8}
+        />
+        <path d="M-8 -5.4 L0 1 L8 -5.4" fill="none" stroke="rgb(20 140 70 / 0.9)" strokeWidth={1.2} />
+      </g>
+    </>
+  );
 }
 
 export function FluxoDoAgente({
@@ -314,6 +380,7 @@ export function FluxoDoAgente({
                 <Encaixe x={t.b[0]} y={t.b[1]} />
               </g>
             ))}
+            <EnvelopeEmTransito d={tracos.saida.d} />
           </svg>
         ) : null}
 

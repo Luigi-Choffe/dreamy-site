@@ -2,6 +2,15 @@
 
 import { AnimatePresence, domAnimation, LazyMotion, m } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import type { EventoAoVivo } from "@/lib/outbound/ao-vivo-core";
+import {
+  EVENTO_AO_VIVO,
+  EVENTO_FOCO,
+  EVENTO_POSICOES,
+  type DetalheDasPosicoes,
+  type DetalheDoEvento,
+  type DetalheDoFoco,
+} from "./aquario-ao-vivo";
 
 /**
  * Camada viva do Aquário v4: canvas 2D com a rede neural do time + o MOTOR DE
@@ -81,18 +90,50 @@ function quadPoint(a: Pt, c: Pt, b: Pt, t: number): Pt {
   };
 }
 
+/** Quanto tempo um evento real manda na legenda antes das conversas voltarem (ms). */
+const EVENTO_NA_LEGENDA_MS = 9000;
+
 export function AquarioRede({
   nodes,
   links,
   falas,
+  palco,
 }: {
   nodes: RedeNode[];
   links: RedeLink[];
   /** Pool de micro-falas verdadeiras por cadeira (seatFalas). */
   falas?: Record<string, string[]>;
+  /** Id do palco: só ouve os eventos ao vivo deste palco (etapa 6). */
+  palco?: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [bolhas, setBolhas] = useState<Bolha[]>([]);
+  // Último evento REAL (etapa 6): a legenda do pé o mostra em texto; enquanto é
+  // recente, as conversas ambiente esperam.
+  const [ultimo, setUltimo] = useState<{ evento: EventoAoVivo; key: number; fresco: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!palco) return;
+    let key = 0;
+    let timer = 0;
+    const onEvento = (e: Event) => {
+      const d = (e as CustomEvent<DetalheDoEvento>).detail;
+      if (d?.palco !== palco) return;
+      key += 1;
+      const fresco = d.novo;
+      setUltimo({ evento: d.evento, key, fresco });
+      window.clearTimeout(timer);
+      if (fresco) {
+        setBolhas([]);
+        timer = window.setTimeout(() => setUltimo((u) => (u ? { ...u, fresco: false } : u)), EVENTO_NA_LEGENDA_MS);
+      }
+    };
+    window.addEventListener(EVENTO_AO_VIVO, onEvento);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener(EVENTO_AO_VIVO, onEvento);
+    };
+  }, [palco]);
 
   useEffect(() => {
     const canvas = ref.current;
@@ -101,6 +142,12 @@ export function AquarioRede({
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const byId = new Map(nodes.map((n) => [n.slug, n]));
+    // Posições vivas (etapa 6): o modo "Editar palco" move os nós; o canvas acompanha.
+    const pos = new Map(nodes.map((n) => [n.slug, { x: n.x, y: n.y }]));
+    let foco: string | null = null;
+    /** Coreografias de evento real em curso: envelope ou pulso numa sinapse. */
+    const efeitos: Array<{ tipo: "envelope" | "pulso"; de: string; para: string; inicio: number; dur: number }> = [];
+    let relogio = 0;
     let w = 0;
     let h = 0;
     const resize = () => {
@@ -120,9 +167,11 @@ export function AquarioRede({
     observer.observe(canvas);
 
     const P = (slug: string): Pt => {
-      const n = byId.get(slug);
+      const n = pos.get(slug);
       return n ? { x: (n.x / 100) * w, y: (n.y / 100) * h } : { x: 0, y: 0 };
     };
+    /** Sinapse tocada pelo foco? Sem foco, todas valem. */
+    const noFoco = (link: RedeLink) => !foco || link.from === foco || link.to === foco;
 
     /** Curva orgânica: barriga perpendicular fixa por índice + balanço lento. */
     const ctrlPoint = (a: Pt, b: Pt, i: number, time: number): Pt => {
@@ -257,7 +306,91 @@ export function AquarioRede({
       }
     };
 
+    /** Curva da sinapse entre dois nós (no sentido pedido), ou reta se não houver ligação. */
+    const curva = (de: string, para: string, time: number): ((t: number) => Pt) => {
+      const a = P(de);
+      const b = P(para);
+      const i = links.findIndex((l) => (l.from === de && l.to === para) || (l.from === para && l.to === de));
+      if (i < 0) return (t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      const link = links[i]!;
+      const fa = P(link.from);
+      const fb = P(link.to);
+      const c = ctrlPoint(fa, fb, i, time);
+      const invertido = link.from !== de;
+      return (t) => quadPoint(fa, c, fb, invertido ? 1 - t : t);
+    };
+
+    /** Envelope pequeno (retângulo com aba) ou pulso forte, viajando pela sinapse. */
+    const drawEfeitos = (time: number) => {
+      for (let k = efeitos.length - 1; k >= 0; k -= 1) {
+        const ef = efeitos[k]!;
+        if (ef.inicio === 0) ef.inicio = time;
+        const bruto = (time - ef.inicio) / ef.dur;
+        if (bruto >= 1) {
+          efeitos.splice(k, 1);
+          continue;
+        }
+        // Sai devagar, acelera, chega macio (easeInOutCubic).
+        const t = bruto < 0.5 ? 4 * bruto ** 3 : 1 - (-2 * bruto + 2) ** 3 / 2;
+        const ponto = curva(ef.de, ef.para, time);
+        const q = ponto(t);
+        const fade = Math.min(1, bruto * 6, (1 - bruto) * 6);
+        if (ef.tipo === "pulso") {
+          for (let j = 0; j < 6; j += 1) {
+            const tt = t - j * 0.035;
+            if (tt <= 0) continue;
+            const r = ponto(tt);
+            const raio = (4.2 - j * 0.55) * 3;
+            const glow = ctx.createRadialGradient(r.x, r.y, 0, r.x, r.y, raio);
+            glow.addColorStop(0, GREEN(0.95 * fade * (1 - j * 0.14)));
+            glow.addColorStop(1, GREEN(0));
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(r.x, r.y, raio, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          continue;
+        }
+        // Rastro verde curto atrás do envelope.
+        for (let j = 1; j < 6; j += 1) {
+          const tt = t - j * 0.03;
+          if (tt <= 0) continue;
+          const r = ponto(tt);
+          ctx.beginPath();
+          ctx.arc(r.x, r.y, 2.2 - j * 0.3, 0, Math.PI * 2);
+          ctx.fillStyle = GREEN(0.55 * fade * (1 - j * 0.17));
+          ctx.fill();
+        }
+        const adiante = ponto(Math.min(1, t + 0.02));
+        const ang = Math.atan2(adiante.y - q.y, adiante.x - q.x);
+        const inclinacao = Math.max(-0.35, Math.min(0.35, ang * 0.15));
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.translate(q.x, q.y);
+        ctx.rotate(inclinacao);
+        ctx.shadowColor = GREEN(0.7);
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.98)";
+        ctx.strokeStyle = "rgba(11, 11, 12, 0.18)";
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.roundRect(-8, -5.5, 16, 11, 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-7.2, -4.6);
+        ctx.lineTo(0, 1);
+        ctx.lineTo(7.2, -4.6);
+        ctx.strokeStyle = "rgba(20, 140, 70, 0.85)";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.restore();
+      }
+    };
+
     const draw = (time: number) => {
+      relogio = time;
       ctx.clearRect(0, 0, w, h);
 
       // Plâncton (cenário, quase parado).
@@ -286,8 +419,12 @@ export function AquarioRede({
           ctx.lineWidth = 1;
         } else {
           ctx.setLineDash([]);
-          ctx.strokeStyle = GREEN(link.active ? 0.9 : 0.5);
+          ctx.strokeStyle = GREEN((link.active ? 0.9 : 0.5) * (noFoco(link) ? 1 : 0.18));
           ctx.lineWidth = link.active ? 1.6 : 1.1;
+        }
+        if (foco && noFoco(link)) {
+          ctx.strokeStyle = GREEN(0.95);
+          ctx.lineWidth = 1.8;
         }
         if (link.active) {
           // Brilho só onde há trabalho real: a sinapse ativa emite luz.
@@ -303,7 +440,7 @@ export function AquarioRede({
       if (!reduce) {
         for (const pulse of pulses) {
           const link = links[pulse.linkIndex];
-          if (!link) continue;
+          if (!link || !noFoco(link)) continue;
           pulse.t += pulse.speed;
           if (pulse.t > 1) pulse.t -= 1;
           const a = P(link.from);
@@ -319,13 +456,16 @@ export function AquarioRede({
           ctx.arc(q.x, q.y, r * 4, 0, Math.PI * 2);
           ctx.fill();
         }
-        passoConversa(time);
-        drawConversa(time);
+        if (!foco) {
+          passoConversa(time);
+          drawConversa(time);
+        }
+        drawEfeitos(time);
       }
 
       // Halos dos nós (respiram quando o agente está trabalhando).
       for (const n of nodes) {
-        if (!n.hired) continue;
+        if (!n.hired || (foco && foco !== n.slug)) continue;
         const p = P(n.slug);
         const base = n.big ? 26 : 20;
         const breath = n.live && !reduce ? 3 + 3 * Math.sin(time * 0.0025 + p.x) : 0;
@@ -339,6 +479,39 @@ export function AquarioRede({
         ctx.fill();
       }
     };
+
+    /* Ao vivo (etapa 6): posições do modo edição, foco e coreografias de evento real. */
+    const onPosicoes = (e: Event) => {
+      const d = (e as CustomEvent<DetalheDasPosicoes>).detail;
+      if (!palco || d?.palco !== palco) return;
+      for (const [slug, p] of Object.entries(d.layout)) pos.set(slug, { x: p.x, y: p.y });
+      if (reduce || !running) draw(relogio);
+    };
+    const onFoco = (e: Event) => {
+      const d = (e as CustomEvent<DetalheDoFoco>).detail;
+      if (!palco || d?.palco !== palco) return;
+      foco = d.slug;
+      if (foco) {
+        conv = null;
+        setBolhas([]);
+      }
+      if (reduce || !running) draw(relogio);
+    };
+    const onEvento = (e: Event) => {
+      const d = (e as CustomEvent<DetalheDoEvento>).detail;
+      if (!palco || d?.palco !== palco || !d.animar || reduce) return;
+      const ev = d.evento;
+      if (ev.tipo === "carta_importada") {
+        efeitos.push({ tipo: "envelope", de: "verbo", para: "mork", inicio: 0, dur: 1900 });
+      } else if (ev.tipo === "demanda_criada" && ev.para && ev.para !== "acoes") {
+        efeitos.push({ tipo: "pulso", de: "mork", para: ev.para, inicio: 0, dur: 1300 });
+      } else if (ev.tipo === "demanda_concluida" && ev.agente !== "mork") {
+        efeitos.push({ tipo: "pulso", de: ev.agente, para: "mork", inicio: 0, dur: 1300 });
+      }
+    };
+    window.addEventListener(EVENTO_POSICOES, onPosicoes);
+    window.addEventListener(EVENTO_FOCO, onFoco);
+    window.addEventListener(EVENTO_AO_VIVO, onEvento);
 
     /* Pausa honesta: aba oculta ou palco fora da viewport param o motor. */
     let raf = 0;
@@ -380,8 +553,11 @@ export function AquarioRede({
       observer.disconnect();
       io.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener(EVENTO_POSICOES, onPosicoes);
+      window.removeEventListener(EVENTO_FOCO, onFoco);
+      window.removeEventListener(EVENTO_AO_VIVO, onEvento);
     };
-  }, [nodes, links, falas]);
+  }, [nodes, links, falas, palco]);
 
   return (
     <>
@@ -391,11 +567,37 @@ export function AquarioRede({
           a informação acessível segue nas fichas. */}
       <div
         aria-hidden
+        data-legenda=""
         className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex h-[3.25rem] flex-col justify-end gap-1 px-1"
       >
         <LazyMotion features={domAnimation}>
           <AnimatePresence initial={false}>
-            {bolhas.map((b) => (
+            {/* Último evento real (etapa 6): manda na legenda enquanto é fresco; depois
+                fica como a linha de base, abaixo das conversas. */}
+            {ultimo && (ultimo.fresco || bolhas.length === 0) ? (
+              <m.p
+                key={`ev-${ultimo.key}`}
+                layout
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, transition: { duration: 0.15 } }}
+                transition={{ type: "spring", stiffness: 420, damping: 30 }}
+                className="flex min-w-0 items-baseline gap-1.5 text-[0.68rem] leading-snug"
+              >
+                <span
+                  className={`inline-block size-1.5 shrink-0 self-center rounded-full ${
+                    ultimo.fresco ? "aqua-viva bg-[#46eb7e]" : "border border-border-strong"
+                  }`}
+                />
+                <span className="shrink-0 font-display text-[0.6rem] font-bold tracking-[0.14em] text-brand-strong">
+                  {nodes.find((n) => n.slug === ultimo.evento.agente)?.nome ?? "MORK"}
+                </span>
+                <span className={`min-w-0 truncate ${ultimo.fresco ? "text-foreground" : "text-foreground-muted"}`}>
+                  {ultimo.evento.texto}
+                </span>
+              </m.p>
+            ) : null}
+            {(ultimo?.fresco ? [] : bolhas).map((b) => (
               <m.p
                 key={b.key}
                 layout

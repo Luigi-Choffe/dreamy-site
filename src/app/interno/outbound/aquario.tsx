@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { itensDaBandeja } from "@/lib/outbound/bandeja-core";
 import {
   seatFalas,
@@ -9,6 +10,7 @@ import {
   type TeamSeat,
 } from "@/lib/outbound/team";
 import { AgenteCorpo } from "./agentes-corpo";
+import { PalcoAoVivo } from "./aquario-ao-vivo";
 import { AquarioRede } from "./aquario-rede";
 import { BandejaDeTrabalho } from "./bandeja";
 import { AbrirFicha } from "./ficha-viva";
@@ -90,6 +92,45 @@ const GLASS_CSS = `
   .aqua-viva.aqua-dot { animation: aqua-pulsa 2.6s ease-in-out infinite, aqua-pisca 7.3s linear infinite; }
 }
 html[data-arrastando] { cursor: grabbing; user-select: none; }
+/* ── Ao vivo (etapa 6) ── */
+/* Modo foco: só o agente escolhido; o resto esmaece (o canvas faz o mesmo nas sinapses). */
+.aqua-stage[data-foco] li[data-seat]:not([data-focado]) { opacity: 0.22; filter: saturate(0.2); }
+.aqua-stage[data-foco] li[data-focado] [data-corpo] { filter: drop-shadow(0 0 14px rgb(70 235 126 / 0.55)); }
+/* Editar palco: os nós viram peças; a ficha de hover e a legenda saem da frente. */
+.aqua-stage[data-editando] li[data-seat] { touch-action: none; cursor: grab; }
+.aqua-stage[data-editando] li[data-seat] button { cursor: grab; }
+.aqua-stage[data-editando] li[data-arrastando-no] { z-index: 20; }
+.aqua-stage[data-editando] li[data-arrastando-no] button { cursor: grabbing; }
+.aqua-stage[data-editando] li[data-seat] [data-corpo]::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 9999px;
+  border: 1.5px dashed rgb(70 235 126 / 0.75);
+  pointer-events: none;
+}
+/* Editando ou em foco, o resumo de hover sai da frente (vence a regra :has do hover). */
+.aqua-stage[data-editando] [data-ficha],
+.aqua-stage[data-foco] [data-ficha] { visibility: hidden !important; opacity: 0 !important; }
+.aqua-stage[data-editando] [data-legenda],
+.aqua-stage[data-foco] [data-legenda],
+.aqua-stage[data-aviso] [data-legenda] { visibility: hidden; }
+.aqua-stage[data-editando] .aqua-corpo,
+.aqua-stage[data-editando] li[data-seat] { animation: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .aqua-stage[data-foco] li[data-seat] { transition: opacity 260ms ease, filter 260ms ease; }
+  /* Gesto curto de evento real: um brilho que acende e apaga no corpo. */
+  @keyframes aqua-evento {
+    0% { filter: drop-shadow(0 0 0 rgb(70 235 126 / 0)); transform: scale(1); }
+    30% { filter: drop-shadow(0 0 16px rgb(70 235 126 / 0.85)); transform: scale(1.08); }
+    100% { filter: drop-shadow(0 0 0 rgb(70 235 126 / 0)); transform: scale(1); }
+  }
+  li[data-evento] [data-corpo] { animation: aqua-evento 1.4s cubic-bezier(0.34, 1.56, 0.64, 1); }
+  li[data-evento="entrega"] [data-corpo] { animation-duration: 900ms; }
+  li[data-evento="recebe"] [data-corpo] { animation-delay: 900ms; }
+  @keyframes aqua-aviso { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  .aqua-aviso { animation: aqua-aviso 320ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+}
 li[data-seat] { transition: opacity 200ms ease, filter 200ms ease; }
 li[data-alvo="nao"] { opacity: 0.3; filter: saturate(0.25); }
 li[data-alvo="sim"] [data-corpo]::after {
@@ -194,7 +235,15 @@ function NoDaRede({
       data-acorda=""
       // O CENTRO do avatar fica no ponto do grafo (o canvas desenha halos e sinapses ali);
       // o crachá do nome pendura embaixo.
-      style={{ left: `${x}%`, top: `calc(${y}% - ${lado / 2}px)` }}
+      // Posição em variáveis: o modo "Editar palco" (etapa 6) move o nó só trocando --x/--y.
+      style={
+        {
+          "--x": `${x}%`,
+          "--y": `${y}%`,
+          left: "var(--x)",
+          top: `calc(var(--y) - ${lado / 2}px)`,
+        } as CSSProperties
+      }
       className="group absolute -translate-x-1/2"
     >
       {/* Clique, Enter ou Espaço abre a FICHA VIVA (ficha-viva.tsx); hover/foco mostra o resumo. */}
@@ -281,6 +330,8 @@ export function Aquario({
     demands: data.demands,
   });
   const nomesDoTime = Object.fromEntries(TEAM.map((seat) => [seat.slug, seat.nome])) as Record<SeatSlug, string>;
+  // Posições padrão do palco (o "Restaurar layout" do modo edição volta para elas).
+  const padrao = Object.fromEntries(graph.nodes.map((n) => [n.slug, { x: n.x, y: n.y }]));
 
   const ultimas = [...data.agentActivities].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3);
   const tarefasAbertas = data.tasks.filter((t) => t.status === "aberta").length;
@@ -313,9 +364,15 @@ export function Aquario({
         {/* Cabeçalho: título, contagem honesta e a legenda curta dos sinais. */}
         <header className="px-1">
           <div className="flex items-baseline justify-between gap-3">
-            <h3 className="font-display text-[0.68rem] font-bold tracking-[0.24em] text-foreground-muted uppercase">
-              Aquário
-            </h3>
+            <div className="flex items-baseline gap-2.5">
+              <h3 className="font-display text-[0.68rem] font-bold tracking-[0.24em] text-foreground-muted uppercase">
+                Aquário
+              </h3>
+              {/* Ao vivo (etapa 6): só na lente completa; a sala lateral segue ambiente. */}
+              {variante === "coluna" ? (
+                <PalcoAoVivo palco="coluna" isDemo={data.isDemo} padrao={padrao} nomes={nomesDoTime} />
+              ) : null}
+            </div>
             <p
               className={`text-[0.66rem] tabular-nums ${
                 sinapsesAtivas > 0 ? "font-semibold text-brand-strong" : "text-foreground-subtle"
@@ -341,7 +398,7 @@ export function Aquario({
 
         {/* Palco: canvas da rede atrás, nós acessíveis na frente, legenda das conversas no pé. */}
         <div className="aqua-stage relative mt-3 min-h-0 flex-1">
-          <AquarioRede nodes={redeNodes} links={graph.links} falas={falas} />
+          <AquarioRede nodes={redeNodes} links={graph.links} falas={falas} palco={variante} />
           <ol aria-label="Rede do time do MORK" className="absolute inset-0">
             {TEAM.map((seat, i) => {
               const node = nodeBySlug.get(seat.slug);

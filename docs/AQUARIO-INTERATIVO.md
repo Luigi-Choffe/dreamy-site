@@ -87,6 +87,17 @@ de nota"), pede confirmação e vai para o diário.
 - O palco pode ser reorganizado arrastando (posições salvas por pessoa).
 - Modo foco: só o agente escolhido e as ligações dele.
 
+## Entregas
+
+| Etapa                      | Commit    | O que ficou de pé                                                                                                          |
+| -------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------- |
+| 1. Ficha viva              | `3d579c0` | Clicar num agente abre a ficha com fila, números próprios, últimas entregas e atalhos de uma ação.                         |
+| 2. Dar trabalho arrastando | `c738bea` | A bandeja "Esperando alguém" vira demanda ao soltar no agente certo, com o menu "Atribuir a…" como alternativa sem mouse.  |
+| 3. Ajustes                 | `6b519ed` | Cada ficha ajusta as regras reais, com prévia do efeito, confirmação, diário e desfazer.                                   |
+| 4. Conversar               | `843b20b` | O chat fala com cada agente, só lê e oferece "Criar demanda" com confirmação.                                              |
+| 5. Ensinar                 | `53ae0eb` | Frases boas, ruins e regras ensinadas ao NIX e à MIRA entram no próximo lote; a MIRA mostra onde discorda de quem calibra. |
+| 6. Ao vivo                 | entregue  | Eventos reais a cada 10 s movem o palco, que pode ser reorganizado (salvo por pessoa e largura) e focado num agente.       |
+
 ## Ordem e critério de pronto
 
 Uma etapa por vez, na ordem acima. Cada uma só está pronta com:
