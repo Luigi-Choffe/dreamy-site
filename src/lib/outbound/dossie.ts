@@ -382,6 +382,8 @@ export function buildDossie(
   colegas: Contact[],
   pesquisa?: Pesquisa,
   agora: Date = new Date(),
+  /** Meses para a notícia contar como recente (ajuste do THAO; padrão 12). */
+  mesesNoticia?: number,
 ): Dossie {
   const custom = contact.custom ?? {};
   const fatos: DossieFato[] = [];
@@ -538,7 +540,7 @@ export function buildDossie(
       id: fato.id,
       fonte: `pesquisa.${fato.fonte}`,
       texto,
-      ...(fato.data ? { data: fato.data, recente: noticiaRecente(fato.data, agora) } : {}),
+      ...(fato.data ? { data: fato.data, recente: noticiaRecente(fato.data, agora, mesesNoticia) } : {}),
       ...(gancho && fato.id === gancho.id ? { gancho: true as const } : {}),
     });
   }

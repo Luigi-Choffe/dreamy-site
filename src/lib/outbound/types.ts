@@ -265,6 +265,12 @@ export interface OutboundState {
    * se PAUSA; retomar é na CLI: `pnpm outbound:cartas retomar --confirm`.
    */
   cartasPausadas?: { em: string; por: string; motivo: string };
+  /**
+   * Ajustes de cada agente feitos no console (ficha viva, etapa 3), por cima de
+   * REGRAS_V3 e do ritmo de envio. Lidos por `regrasEfetivas` (ajustes-core.ts).
+   * Provisórios até a calibragem final.
+   */
+  ajustes?: import("./ajustes-core").AjustesDoTime;
 }
 
 /** Item do plano do dia (saída de `outbound:plan`, entrada de `outbound:send`). */
@@ -358,6 +364,11 @@ export interface CrmTask {
   letterId?: string;
   /** YYYY-MM-DD (comparação por dia no fuso OUTBOUND_UTC_OFFSET). */
   dueDate: string;
+  /**
+   * Chave de idempotência de tarefa criada por regra (ex.: "classificar:<inboxId>",
+   * o lembrete da TAY quando o prazo para classificar estoura). Uma tarefa por chave.
+   */
+  ref?: string;
   assignee?: string;
   status: CrmTaskStatus;
   origin: "manual" | "regra" | "ia";

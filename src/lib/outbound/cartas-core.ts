@@ -56,6 +56,8 @@ export function dossieDoContato(
   contacts: readonly Contact[],
   companies: readonly Company[],
   pesquisas: readonly Pesquisa[] = [],
+  /** Meses para notícia recente (ajuste do THAO); ausente = 12. */
+  mesesNoticia?: number,
 ): Dossie {
   const company = empresaDoContato(contact, companies);
   return buildDossie(
@@ -63,6 +65,8 @@ export function dossieDoContato(
     company,
     colegasDoContato(contact, contacts),
     pesquisaDoContato(contact, company, pesquisas),
+    new Date(),
+    mesesNoticia,
   );
 }
 

@@ -11,6 +11,7 @@ import {
   type MailMessage,
   type Remetente,
 } from "./mailbox";
+import { regrasEfetivas, tetoEfetivo } from "./ajustes-core";
 import { contatoParado, VIGIA_ATRASADO_MIN } from "./caixa-core";
 import { separarContatosEmDescanso } from "./descanso";
 import { normalizeEmpresa } from "./ops-core";
@@ -468,9 +469,12 @@ export function gatilhosDaSemana(
   janelas: readonly JanelaDeCartas[],
   sortear: () => number,
   porJanela = GATILHOS_POR_JANELA,
+  /** Dias com envio (ajustes do MORK; 1 = segunda). Ausente = segunda a sexta. */
+  dias: readonly number[] = [1, 2, 3, 4, 5],
 ): GatilhoDoAgendamento[] {
   const gatilhos: GatilhoDoAgendamento[] = [];
   for (let weekday = 1; weekday <= 5; weekday += 1) {
+    if (!dias.includes(weekday)) continue;
     const doDia = weekday === 5 ? janelas.slice(0, 1) : janelas;
     for (const j of doDia) {
       const fatia = Math.floor((j.endMin - j.startMin) / porJanela);
@@ -674,6 +678,29 @@ export function recusaDoServidor(s: SendRecord): boolean {
   return s.status === "failed" && /^SMTP [45]\d\d\b/.test(s.error ?? "") && !RESPOSTAS_DE_LOGIN.test(s.error ?? "");
 }
 
+/**
+ * Teto, janelas e dias que o plano usa: os do .env.local com os ajustes do MORK
+ * (console) por cima. Sem ajuste gravado, exatamente o de antes.
+ */
+export function ritmoDoEnvio(input: Pick<EntradaDoPlano, "state" | "tetoConfigurado" | "janelas">): {
+  teto: number;
+  janelas: readonly JanelaDeCartas[];
+  dias: readonly number[];
+} {
+  const regras = regrasEfetivas(input.state.ajustes);
+  return {
+    teto: tetoEfetivo(input.tetoConfigurado, regras),
+    janelas: regras.envio.janelas ?? input.janelas ?? JANELAS_PADRAO,
+    dias: regras.envio.dias,
+  };
+}
+
+/** Dia da semana de uma data YYYY-MM-DD (1 = segunda ... 7 = domingo). */
+function diaDaSemana(dateKey: string): number {
+  const d = new Date(`${dateKey}T12:00:00Z`).getUTCDay();
+  return d === 0 ? 7 : d;
+}
+
 /** Bloqueio que vale para o canal inteiro, na mesma ordem do motor. A automação armada é conferida na execução. */
 function bloqueioGlobal(input: EntradaDoPlano, teto: TetoDoDia, ritmo: RitmoAgora): string | undefined {
   const { state, now, utcOffset, window } = input;
@@ -703,6 +730,8 @@ function bloqueioGlobal(input: EntradaDoPlano, teto: TetoDoDia, ritmo: RitmoAgor
   const feriado = feriadoNacional(hoje);
   if (feriado) return `feriado nacional: ${feriado} (envios só em dia útil)`;
   if (!ehDiaUtil(hoje)) return "fora de dia útil (envios só de segunda a sexta)";
+  const dias = ritmoDoEnvio(input).dias;
+  if (!dias.includes(diaDaSemana(hoje))) return "dia sem envio de cartas nos ajustes do MORK (console)";
   if (minutesOfDay < window.startMin) return "antes da janela de envio de hoje";
   if (minutesOfDay >= window.endMin) return "janela de envio encerrada por hoje";
   if (teto.disponivel === 0) return `teto diário da caixa atingido (${teto.usadosHoje}/${teto.teto})`;
@@ -729,8 +758,11 @@ interface Candidato {
 export function planejarEnvioDeCartas(input: EntradaDoPlano): PlanoDeCartas {
   const { now, utcOffset } = input;
   const hoje = sendDateKey(now, utcOffset);
-  const teto = tetoDoDia(input.sends, now, utcOffset, input.tetoConfigurado);
-  const ritmo = ritmoAgora(input.sends, now, utcOffset, teto.teto, input.janelas ?? JANELAS_PADRAO);
+  // Ajustes do MORK no console (OutboundState.ajustes): teto = o menor entre o do
+  // .env.local e o do console (a rampa vem depois); janelas do console, se houver.
+  const ritmoDoConsole = ritmoDoEnvio(input);
+  const teto = tetoDoDia(input.sends, now, utcOffset, ritmoDoConsole.teto);
+  const ritmo = ritmoAgora(input.sends, now, utcOffset, teto.teto, ritmoDoConsole.janelas);
   const pulados: CartaPulada[] = [];
   const aguardando: CartaAguardando[] = [];
 

@@ -20,6 +20,7 @@
  * gravações (marcas do lote) são curtas e sob `runExclusive`. Os comandos filhos
  * de `novo` pegam o próprio lock.
  */
+import { regrasDoStore } from "../../src/lib/outbound/ajustes";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -75,7 +76,7 @@ function nomeOuFalha(raw: string | undefined): string {
 }
 
 async function entrada(store: OutboundStore, lote: string): Promise<EntradaDoLote> {
-  const [imports, contacts, companies, pesquisas, letters, enrollments, replies, inbox] = await Promise.all([
+  const [imports, contacts, companies, pesquisas, letters, enrollments, replies, inbox, regras] = await Promise.all([
     store.imports(),
     store.contacts(),
     store.companies(),
@@ -84,8 +85,9 @@ async function entrada(store: OutboundStore, lote: string): Promise<EntradaDoLot
     store.enrollments(),
     store.replies(),
     store.inbox(),
+    regrasDoStore(store),
   ]);
-  return { lote, imports, contacts, companies, pesquisas, letters, enrollments, replies, inbox };
+  return { lote, imports, contacts, companies, pesquisas, letters, enrollments, replies, inbox, regras };
 }
 
 /* ─── status ──────────────────────────────────────────────────────────────── */

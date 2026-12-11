@@ -1,4 +1,5 @@
 import { dossieDoContato, empresaDoContato } from "./cartas-core";
+import { REGRAS_PADRAO, linhasDosAjustes, type RegrasEfetivas } from "./ajustes-core";
 import { criticaEmDia, NOTA_MINIMA_CRITICA } from "./critica";
 import { dossieFraco, type Dossie } from "./dossie";
 import { INSTRUCAO_LINKEDIN } from "./linkedin-carta";
@@ -81,6 +82,8 @@ export interface EntradaDoLote {
   enrollments: readonly Enrollment[];
   replies: readonly Reply[];
   inbox?: readonly InboxItem[];
+  /** Regras efetivas (ajustes do console). Ausente = REGRAS_V3 e corte 7, como antes. */
+  regras?: RegrasEfetivas;
 }
 
 export interface LeadDoLote {
@@ -196,7 +199,7 @@ function etapaDoLead(
   if (dominio && (pesquisa?.fatos.length ?? 0) === 0 && !ctx.meta.pesquisaEncerradaEm) {
     return { etapa: "pesquisar" };
   }
-  const dossie = dossieDoContato(contact, input.contacts, input.companies, input.pesquisas);
+  const dossie = dossieDoContato(contact, input.contacts, input.companies, input.pesquisas, input.regras?.mesesNoticia);
   if (dossieFraco(dossie)) return { etapa: "sem-gancho", detalhe: "menos de 2 fatos fortes no dossiê" };
   return { etapa: "redigir" };
 }
@@ -325,7 +328,7 @@ export function estadoDoLote(input: EntradaDoLote): EstadoDoLote {
   const critica = {
     criticadas: criticadas.length,
     ...(notas.length > 0 ? { media: Math.round((notas.reduce((s, n) => s + n, 0) / notas.length) * 10) / 10 } : {}),
-    abaixoDoCorte: notas.filter((n) => n < NOTA_MINIMA_CRITICA).length,
+    abaixoDoCorte: notas.filter((n) => n < (input.regras?.corteCritica ?? NOTA_MINIMA_CRITICA)).length,
   };
 
   const pendenciasDoLuigi: string[] = [];
@@ -466,7 +469,13 @@ export function pacotesDeRedacao(estado: EstadoDoLote, input: EntradaDoLote): Pa
     if (lead.etapa !== "redigir" && lead.etapa !== "reescrever") continue;
     const contact = porId.get(lead.contactId);
     if (!contact) continue;
-    const dossie = dossieDoContato(contact, input.contacts, input.companies, input.pesquisas);
+    const dossie = dossieDoContato(
+      contact,
+      input.contacts,
+      input.companies,
+      input.pesquisas,
+      input.regras?.mesesNoticia,
+    );
     const item: LeadParaRedacao = { contactId: contact.id, dossie: dossieParaAgente(dossie) };
     if (lead.etapa === "reescrever" && lead.letter) {
       item.reescrever = {
@@ -487,7 +496,7 @@ export function pacotesDeRedacao(estado: EstadoDoLote, input: EntradaDoLote): Pa
         `Uma carta por lead, até 4 toques, seguindo ${REGRAS_V3.guiaDeVoz} (regras provisórias até a calibragem final, PRD-PROSPECT §16).`,
         ...papeisDosToques().map((p) => `Papel do ${p}.`),
         resumoDaCadencia(),
-        `${resumoDosLimites()} Português corrido, com conectivo; nada telegráfico.`,
+        `${resumoDosLimites(input.regras?.palavras)} Português corrido, com conectivo; nada telegráfico.`,
         "No t1, quem escreve se apresenta em uma frase ANTES do caso; pergunta de interesse no fim; sem link de agenda no primeiro toque; sem travessão.",
         `Sem linguagem de anúncio: ${REGRAS_V3.frasesDeAnuncio.map((f) => `"${f}"`).join(", ")}.`,
         `Fato sobre o lead só do dossiê abaixo (é a única fonte); cite os ids em fatosUsados. ${REGRA_DOS_CASOS} Caso citado entra em fatosUsados como "caso: <rótulo curto>".`,
@@ -495,6 +504,7 @@ export function pacotesDeRedacao(estado: EstadoDoLote, input: EntradaDoLote): Pa
         'Em "reescrever": corrija os motivos do revisor e mantenha a MESMA estratégia (assim a carta nova substitui a anterior).',
         `Em "linkedin": ${INSTRUCAO_LINKEDIN} O Luigi envia à mão pelo Hoje, depois que o t1 sai.`,
         'Formato de cada item em "cartas": { "contactId", "estrategia", "motivo", "fatosUsados": [ids], "toques": [{ "id": "t1", "offsetDays": 0, "assunto", "corpo" }, ... até o t4], "linkedin": "...", "atributos": {...} }.',
+        ...linhasDosAjustes(input.regras ?? REGRAS_PADRAO),
         "Depois: pnpm outbound:cartas importar --file <pasta da fila> --dry-run e sem --dry-run.",
       ],
       leads,
@@ -529,7 +539,13 @@ export function pacoteDeCritica(estado: EstadoDoLote, input: EntradaDoLote): Pac
     if (lead.etapa !== "criticar" || !lead.letter) continue;
     const contact = porId.get(lead.contactId);
     if (!contact) continue;
-    const dossie = dossieDoContato(contact, input.contacts, input.companies, input.pesquisas);
+    const dossie = dossieDoContato(
+      contact,
+      input.contacts,
+      input.companies,
+      input.pesquisas,
+      input.regras?.mesesNoticia,
+    );
     cartas.push({
       letterId: lead.letter.id,
       segmento: lead.segmento,
@@ -546,7 +562,7 @@ export function pacoteDeCritica(estado: EstadoDoLote, input: EntradaDoLote): Pac
     rubrica: RUBRICA_CRITICA,
     instrucoes: [
       "Leia cada carta como a pessoa leria, sozinha, sem comparar com as outras. Nota ABSOLUTA de 0 a 10 em cada item da rubrica.",
-      `A nota da carta é a média (o código calcula). Abaixo de ${NOTA_MINIMA_CRITICA}, reescreva os toques fracos em "reescrita"; a partir de ${NOTA_MINIMA_CRITICA}, não reescreva.`,
+      `A nota da carta é a média (o código calcula). Abaixo de ${input.regras?.corteCritica ?? NOTA_MINIMA_CRITICA}, reescreva os toques fracos em "reescrita"; a partir de ${input.regras?.corteCritica ?? NOTA_MINIMA_CRITICA}, não reescreva.`,
       'Formato de cada item em "notas": { "letterId", "rubrica": { "gente", "especifico", "fato", "pedido", "apagaria", "corrido" }, "apagaria": "o que a faria apagar", "comentario": "...", "reescrita": [{ "id": "t1", "assunto", "corpo" }] }.',
       "Fato fora do dossiê derruba a nota de fato. Você não aprova nada: só dá nota.",
       'Em "corrido": nota baixa para texto telegráfico, sem conectivo, ou t1 que conta o caso antes de dizer quem escreve.',

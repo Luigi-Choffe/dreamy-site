@@ -100,9 +100,12 @@ export function cadenciaPadrao(id: LetterToqueId): number {
   return REGRAS_V3.cadencia[id];
 }
 
-/** Os limites em uma linha, para prompt e instruções de fila. */
-export function resumoDosLimites(): string {
-  const { t1, t2, t3, t4 } = REGRAS_V3.palavras;
+/**
+ * Os limites em uma linha, para prompt e instruções de fila. `palavras` vem das
+ * regras efetivas (ajustes do console); ausente = REGRAS_V3.
+ */
+export function resumoDosLimites(palavras: Record<LetterToqueId, PalavrasDoToque> = REGRAS_V3.palavras): string {
+  const { t1, t2, t3, t4 } = palavras;
   return `Corpo, em palavras: t1 de ${t1.min} a ${t1.aviso} (passar de ${t1.max} reprova), t2 até ${t2.max}, t3 até ${t3.max}, t4 de ${t4.min} a ${t4.max}; os outros toques com pelo menos ${t2.min}.`;
 }
 

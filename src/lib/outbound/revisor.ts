@@ -1,6 +1,7 @@
+import { problemasDosAjustes, REGRAS_PADRAO, type RegrasEfetivas } from "./ajustes-core";
 import { contarPalavras, dossieFraco, resolverFato, type Dossie } from "./dossie";
 import { normalizeEmpresa } from "./ops-core";
-import { palavrasDoToque, REGRAS_V3 } from "./regras-carta";
+import { REGRAS_V3, type PalavrasDoToque } from "./regras-carta";
 import { lintLinkedin } from "./linkedin-carta";
 import { lintEmail } from "./render";
 import type { Letter, LetterNotas, LetterToqueId } from "./types";
@@ -474,6 +475,11 @@ export interface OpcoesDeRevisao {
   colegas?: ReadonlySet<string>;
   /** O molde do lote já medido (`moldeDoLote`): formato estourado reprova, formato comum tira nota. */
   molde?: MoldeDoLote;
+  /**
+   * Regras efetivas (padrão + ajustes do console, ajustes-core.ts). Ausente = o
+   * padrão de REGRAS_V3, idêntico ao comportamento de antes dos ajustes.
+   */
+  regras?: RegrasEfetivas;
 }
 
 /**
@@ -488,11 +494,13 @@ export function ehProvaAprovada(ref: string): boolean {
 }
 
 export function checarFatos(
-  letter: Pick<Letter, "fatosUsados" | "toques">,
+  letter: Pick<Letter, "fatosUsados" | "toques"> & Partial<Pick<Letter, "atributos">>,
   dossie: Dossie,
   opts: OpcoesDeRevisao = {},
 ): ChecagemDeFatos {
   const problemas: string[] = [];
+  // Ajustes do NIX (console): caso desligado citado ou forma de pedido desligada reprova.
+  problemas.push(...problemasDosAjustes(letter, opts.regras ?? REGRAS_PADRAO));
   if (dossieFraco(dossie)) problemas.push("dossiê fraco: lead sem gancho não recebe carta");
   let doDossie = 0;
   for (const ref of letter.fatosUsados) {
@@ -546,6 +554,7 @@ export interface Humanidade {
  * t1 acima disto ganha aviso; acima de PALAVRAS_MAX_T1, reprova. Os números
  * moram em REGRAS_V3 (regras-carta.ts), provisórios até a calibragem final.
  */
+/** Padrões (sem ajuste); o efetivo vem de `RegrasEfetivas.palavras.t1`. */
 export const PALAVRAS_AVISO_T1 = REGRAS_V3.palavras.t1.aviso;
 export const PALAVRAS_MAX_T1 = REGRAS_V3.palavras.t1.max;
 /** Termos técnicos distintos na carta a partir dos quais ela reprova (lição 5). */
@@ -723,7 +732,10 @@ function temNoticiaRecente(fatosUsados: readonly string[], dossie: Dossie | unde
 export function humanidadeHeuristica(
   letter: Pick<Letter, "toques"> & Partial<Pick<Letter, "fatosUsados">>,
   dossie?: Dossie,
+  regras: RegrasEfetivas = REGRAS_PADRAO,
 ): Humanidade {
+  const limiteDo = (id: string): PalavrasDoToque =>
+    (regras.palavras as Record<string, PalavrasDoToque>)[id] ?? regras.palavras.t3;
   const problemas: string[] = [];
   const avisos: string[] = [];
   let nota = 10;
@@ -746,7 +758,7 @@ export function humanidadeHeuristica(
     const exclamacoes = (`${t.assunto}\n${t.corpo}`.match(/!/g) ?? []).length;
     if (exclamacoes > 1) penalizar(2, `${t.id}: ${exclamacoes} exclamações (máx. 1)`);
     const palavras = contarPalavras(t.corpo);
-    const limite = palavrasDoToque(t.id);
+    const limite = limiteDo(t.id);
     if (t.id === "t1" && palavras > limite.max) {
       penalizar(
         REGRAS_V3.peso.t1Longo,
@@ -779,7 +791,7 @@ export function humanidadeHeuristica(
     } else if (NOTICIA_RECENTE_RE.test(texto) && !temNoticiaRecente(letter.fatosUsados ?? [], dossie)) {
       penalizar(
         3,
-        `${t.id}: chama de recente uma notícia com mais de 12 meses (ou sem notícia usada); tire o "recente"`,
+        `${t.id}: chama de recente uma notícia com mais de ${regras.mesesNoticia} meses (ou sem notícia usada); tire o "recente"`,
       );
     }
     for (const frase of FRASES_DE_ANUNCIO) {
@@ -901,7 +913,7 @@ export function revisar(
   const fato = checarFatos(letter, dossie, opts);
   for (const p of fato.problemas) motivos.push(`fato: ${p}`);
 
-  const humanidade = humanidadeHeuristica(letter, dossie);
+  const humanidade = humanidadeHeuristica(letter, dossie, opts.regras);
   if (humanidade.nota < MIN_HUMANIDADE) for (const p of humanidade.problemas) motivos.push(`humanidade: ${p}`);
 
   const sem = semelhancaMaxNoLote(letter, outrasDoLote, opts.colegas);

@@ -19,7 +19,9 @@ import {
   type ResumoCaixa,
   type TipoDeClassificacao,
 } from "./caixa-core";
+import { lembretesDeClassificacao, regrasEfetivas } from "./ajustes-core";
 import { ErroDaCaixaImap, parsearMensagem, type ClienteDaCaixa } from "./caixa-imap";
+import { sendDateKey } from "./config";
 import { isTerminalSendStatus } from "./sync-core";
 import { newId, normalizeEmail, type OutboundStore } from "./store";
 import type { AgentActivity, CaixaCursor, CaixaEstado, Contact, InboxItem, SendRecord, StopReason } from "./types";
@@ -511,6 +513,7 @@ export async function passada(
     // banco falharem, `sessao.caixa` fica como estava e a próxima passada relê as mesmas mensagens.
     await deps.exclusivo(async () => {
       const registro = await registrarNaCaixa(deps.store, achados, agora);
+      await gerarLembretesDaTay(deps, agora);
       resultado.gravadas = registro.gravadas.length;
       resultado.duplicadas = registro.duplicadas;
       resultado.avisos = registro.avisos;
@@ -540,6 +543,28 @@ export async function passada(
   }
   if (erroDeConexao) throw erroDeConexao;
   return resultado;
+}
+
+/**
+ * Lembrete da TAY (ajuste do console): resposta sem classificação além do prazo
+ * vira tarefa no Hoje, uma por resposta. Chame SOB o lock. Desligado = nada.
+ */
+async function gerarLembretesDaTay(deps: DepsDaPassada, agora: Date): Promise<void> {
+  const regras = regrasEfetivas((await deps.store.state()).ajustes);
+  if (!regras.lembreteClassificar) return;
+  const [inbox, tasks, contacts] = await Promise.all([deps.store.inbox(), deps.store.tasks(), deps.store.contacts()]);
+  const novas = lembretesDeClassificacao({
+    inbox,
+    tasks,
+    contacts,
+    regras,
+    agora,
+    hojeKey: sendDateKey(agora, deps.utcOffset ?? "-03:00"),
+    novoId: newId,
+  });
+  if (novas.length === 0) return;
+  await deps.store.saveTasks([...tasks, ...novas]);
+  logger.info("outbound.caixa.lembretes-tay", { criadas: novas.length });
 }
 
 /** Grava o cursor que está em memória (o vigia chama ao encerrar). */

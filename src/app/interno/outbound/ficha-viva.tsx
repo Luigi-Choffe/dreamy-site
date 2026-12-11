@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useRef, useSyncExternalStore, type React
 import { createPortal } from "react-dom";
 import { TEAM, type SeatSlug } from "@/lib/outbound/team";
 import { AgenteCorpo } from "./agentes-corpo";
+import { AjustesDaFicha } from "./ajustes-ficha";
 import type { FichaDoAgente } from "./ficha-dados";
 import { FormComEstado } from "./form-com-estado";
 import { MorkCrt } from "./mork-crt";
@@ -480,6 +481,9 @@ function Painel({ ficha, isDemo, aoFechar }: { ficha: FichaDoAgente; isDemo: boo
           <Secao titulo="Últimas entregas">
             <Entregas ficha={ficha} isDemo={isDemo} />
           </Secao>
+
+          {/* Ajustes da cadeira (etapa 3): recolhidos por padrão; mudam as regras reais. */}
+          <AjustesDaFicha ficha={ficha} isDemo={isDemo} />
         </div>
 
         <footer className="flex flex-wrap items-center gap-2 border-t border-[rgb(11_11_12/0.06)] px-6 py-4">

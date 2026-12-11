@@ -49,6 +49,7 @@ import {
   pausaDasCartas,
   planejarEnvioDeCartas,
   retomarCartas,
+  ritmoDoEnvio,
   resolverPendentesDaCaixa,
   tetoConfigurado,
   type JanelaDeCartas,
@@ -384,9 +385,16 @@ export async function cmdEnviar(values: {
  * gatilho (dia do launchd: 1 = segunda). Só imprime: quem grava o plist é o
  * install-cartas-mac.sh, e só quando o Luigi rodar.
  */
-export function cmdAgenda(): void {
-  const janelas = janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS);
-  for (const g of gatilhosDaSemana(janelas, Math.random)) console.log(`${g.weekday} ${g.hour} ${g.minute}`);
+export async function cmdAgenda(): Promise<void> {
+  // Janelas e dias com os ajustes do MORK (console) por cima do .env.local.
+  const { janelas, dias } = ritmoDoEnvio({
+    state: await openStore().state(),
+    tetoConfigurado: tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP),
+    janelas: janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS),
+  });
+  for (const g of gatilhosDaSemana(janelas, Math.random, undefined, dias)) {
+    console.log(`${g.weekday} ${g.hour} ${g.minute}`);
+  }
 }
 
 /* ─── pendentes ────────────────────────────────────────────────────────────── */

@@ -7,13 +7,13 @@
  * Não aprova, não reprova, não envia: o `status` da carta não muda. Leitura sem
  * lock; gravação curta sob `runExclusive`.
  */
+import { regrasDoStore } from "../../src/lib/outbound/ajustes";
 import fs from "node:fs/promises";
 import { logger } from "../../src/lib/observability/logger";
 import { logAgentActivity } from "../../src/lib/outbound/agent-log";
 import {
   aplicarCriticas,
   lerArquivoDeCritica,
-  NOTA_MINIMA_CRITICA,
   type ArquivoDeCriticaLido,
   type RejeicaoDeCritica,
 } from "../../src/lib/outbound/critica";
@@ -53,9 +53,11 @@ export async function cmdCriticar(values: { lote?: string; file?: string[]; "dry
   } catch {
     falhar(`Não consegui ler ${caminho} como JSON. Nada foi gravado.`);
   }
+  // Ajustes da MIRA no console: nota de corte e pesos da rubrica.
+  const regras = await regrasDoStore(openStore());
   let arquivo: ArquivoDeCriticaLido;
   try {
-    arquivo = lerArquivoDeCritica(json);
+    arquivo = lerArquivoDeCritica(json, regras);
   } catch (err) {
     falhar(`${caminho}: ${err instanceof Error ? err.message : String(err)} Nada foi gravado.`);
   }
@@ -65,7 +67,7 @@ export async function cmdCriticar(values: { lote?: string; file?: string[]; "dry
 
   const dryRun = values["dry-run"] === true;
   const store = openStore();
-  const previa = aplicarCriticas(await store.letters(), arquivo, new Date());
+  const previa = aplicarCriticas(await store.letters(), arquivo, new Date(), regras);
   const rejeitadas = [...arquivo.rejeitadas, ...previa.rejeitadas];
   console.log(
     `Crítica do lote ${lote}: ${previa.aplicadas.length} notas válidas, ${rejeitadas.length} rejeitadas.${dryRun ? " (DRY-RUN, nada gravado)" : ""}`,
@@ -78,13 +80,13 @@ export async function cmdCriticar(values: { lote?: string; file?: string[]; "dry
 
   const resultado = await runExclusive("cartas", async () => {
     const s = openStore();
-    const r = aplicarCriticas(await s.letters(), arquivo, new Date());
+    const r = aplicarCriticas(await s.letters(), arquivo, new Date(), regras);
     if (r.aplicadas.length > 0) await s.saveLetters(r.rows);
-    const baixas = r.aplicadas.filter((l) => (l.critica?.nota ?? 0) < NOTA_MINIMA_CRITICA).length;
+    const baixas = r.aplicadas.filter((l) => (l.critica?.nota ?? 0) < regras.corteCritica).length;
     await logAgentActivity(s, {
       actor: "mork",
       kind: "observacao",
-      summary: `Leitor cético deu nota a ${r.aplicadas.length} cartas do lote ${lote}; ${baixas} abaixo de ${NOTA_MINIMA_CRITICA} com reescrita sugerida.`,
+      summary: `Leitor cético deu nota a ${r.aplicadas.length} cartas do lote ${lote}; ${baixas} abaixo de ${regras.corteCritica} com reescrita sugerida.`,
     });
     return r;
   });

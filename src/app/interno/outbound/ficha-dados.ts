@@ -5,6 +5,13 @@ import {
   planejarEnvioDeCartas,
   tetoConfigurado,
 } from "@/lib/outbound/cartas-envio";
+import {
+  CAMPOS,
+  valorAtual,
+  valorPadrao,
+  type AgenteAjustavel,
+  type EntradaDoHistorico,
+} from "@/lib/outbound/ajustes-core";
 import { getOutboundEnv } from "@/lib/outbound/config";
 import {
   entregasDaCadeira,
@@ -57,6 +64,13 @@ export interface FichaDoAgente {
   notas?: NotaDoLote[];
   /** MORK: trava das cartas. */
   pausa?: { em: string; por: string; motivo: string; comando: string };
+  /** Ajustes da cadeira (etapa 3): valor gravado (ausente = padrão), o padrão e o histórico curto. */
+  ajustes?: {
+    agente: AgenteAjustavel;
+    valores: Record<string, unknown>;
+    padroes: Record<string, unknown>;
+    historico: EntradaDoHistorico[];
+  };
 }
 
 export function montarFichas(data: DashboardData, now: Date = new Date()): Record<SeatSlug, FichaDoAgente> {
@@ -147,7 +161,31 @@ export function montarFichas(data: DashboardData, now: Date = new Date()): Recor
       ...(seat.slug === "garimpo" ? { semPesquisa: thao.semPesquisa } : {}),
       ...(seat.slug === "mira" ? { notas: mira.notas.slice(0, 6) } : {}),
       ...(seat.slug === "mork" && pausa ? { pausa: { ...pausa, comando: COMANDO_RETOMAR } } : {}),
+      ...(seat.slug in CAMPOS ? { ajustes: ajustesDa(seat.slug as AgenteAjustavel, data) } : {}),
     };
   }
   return out;
+}
+
+function ajustesDa(agente: AgenteAjustavel, data: DashboardData): NonNullable<FichaDoAgente["ajustes"]> {
+  const campos = CAMPOS[agente];
+  const padroes: Record<string, unknown> = Object.fromEntries(campos.map((c) => [c, valorPadrao(agente, c)]));
+  if (agente === "mork") {
+    // O padrão do MORK é o do .env.local (teto e janelas), não um número fixo.
+    padroes.teto = tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP);
+    const [manha, tarde] = janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS);
+    if (manha) padroes.manha = { ligada: true, inicio: manha.startMin, fim: manha.endMin };
+    padroes.tarde = tarde
+      ? { ligada: true, inicio: tarde.startMin, fim: tarde.endMin }
+      : { ...(padroes.tarde as object), ligada: false };
+  }
+  return {
+    agente,
+    valores: Object.fromEntries(campos.map((c) => [c, valorAtual(data.state.ajustes, agente, c)])),
+    padroes,
+    historico: (data.state.ajustes?.historico ?? [])
+      .filter((h) => h.agente === agente)
+      .slice(-5)
+      .reverse(),
+  };
 }

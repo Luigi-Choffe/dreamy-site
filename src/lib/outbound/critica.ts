@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { RegrasEfetivas } from "./ajustes-core";
 import { REGRAS_V3 } from "./regras-carta";
 import { RUBRICA_CRITICA, type ItemDaRubrica, type Letter, type LetterCritica, type RubricaGravada } from "./types";
 
@@ -31,11 +32,15 @@ export function criticaEmDia(letter: Pick<Letter, "toques" | "critica">): boolea
  * Média da rubrica, com uma casa. Crítica gravada antes de um item novo
  * (`corrido`, 2026-12-10) não o tem: a média fica sobre os itens presentes.
  */
-export function notaDaRubrica(rubrica: RubricaGravada): number {
-  const notas = ITENS_DA_RUBRICA.map((item) => rubrica[item]).filter((n): n is number => typeof n === "number");
-  if (notas.length === 0) return 0;
-  const soma = notas.reduce((s, n) => s + n, 0);
-  return Math.round((soma / notas.length) * 10) / 10;
+export function notaDaRubrica(rubrica: RubricaGravada, pesos?: Partial<Record<ItemDaRubrica, number>>): number {
+  // Pesos (ajustes da MIRA no console): média ponderada; sem pesos, todos valem 1 (média simples).
+  const itens = ITENS_DA_RUBRICA.map((item) => ({ n: rubrica[item], p: pesos?.[item] ?? 1 })).filter(
+    (x): x is { n: number; p: number } => typeof x.n === "number",
+  );
+  const somaPesos = itens.reduce((s, x) => s + x.p, 0);
+  if (itens.length === 0 || somaPesos === 0) return 0;
+  const soma = itens.reduce((s, x) => s + x.n * x.p, 0);
+  return Math.round((soma / somaPesos) * 10) / 10;
 }
 
 const TRAVESSAO = /[–—]/;
@@ -116,7 +121,12 @@ function descrever(error: z.ZodError): string {
 }
 
 /** Lê o arquivo do crítico. Item malformado vai para `rejeitadas` sem derrubar os outros. */
-export function lerArquivoDeCritica(json: unknown): ArquivoDeCriticaLido {
+export function lerArquivoDeCritica(
+  json: unknown,
+  /** Regras efetivas (ajustes da MIRA): nota de corte e pesos. Ausente = corte 7 e média simples. */
+  regras?: Pick<RegrasEfetivas, "corteCritica" | "pesosRubrica">,
+): ArquivoDeCriticaLido {
+  const corte = regras?.corteCritica ?? NOTA_MINIMA_CRITICA;
   const arquivo = arquivoSchema.safeParse(json);
   if (!arquivo.success) {
     throw new Error(`Arquivo de crítica fora do formato (${descrever(arquivo.error)}).`);
@@ -137,20 +147,20 @@ export function lerArquivoDeCritica(json: unknown): ArquivoDeCriticaLido {
       return;
     }
     const n = parsed.data;
-    const final = notaDaRubrica(n.rubrica);
-    if (final < NOTA_MINIMA_CRITICA && !n.reescrita) {
+    const final = notaDaRubrica(n.rubrica, regras?.pesosRubrica);
+    if (final < corte && !n.reescrita) {
       out.rejeitadas.push({
         indice,
         letterId,
-        erro: `nota ${final.toFixed(1)} abaixo de ${NOTA_MINIMA_CRITICA} exige reescrita`,
+        erro: `nota ${final.toFixed(1)} abaixo de ${corte} exige reescrita`,
       });
       return;
     }
-    if (final >= NOTA_MINIMA_CRITICA && n.reescrita) {
+    if (final >= corte && n.reescrita) {
       out.rejeitadas.push({
         indice,
         letterId,
-        erro: `nota ${final.toFixed(1)} é ${NOTA_MINIMA_CRITICA} ou mais: o crítico só reescreve abaixo de ${NOTA_MINIMA_CRITICA}`,
+        erro: `nota ${final.toFixed(1)} é ${corte} ou mais: o crítico só reescreve abaixo de ${corte}`,
       });
       return;
     }
@@ -190,6 +200,8 @@ export function aplicarCriticas(
   letters: readonly Letter[],
   arquivo: Pick<ArquivoDeCriticaLido, "lote" | "por" | "notas">,
   now: Date,
+  /** Pesos da rubrica (ajustes da MIRA). Ausente = média simples. */
+  regras?: Pick<RegrasEfetivas, "pesosRubrica">,
 ): ResultadoDaCritica {
   const rows = [...letters];
   const out: ResultadoDaCritica = { rows, aplicadas: [], rejeitadas: [] };
@@ -224,7 +236,7 @@ export function aplicarCriticas(
       continue;
     }
     const critica: LetterCritica = {
-      nota: notaDaRubrica(n.rubrica),
+      nota: notaDaRubrica(n.rubrica, regras?.pesosRubrica),
       rubrica: n.rubrica,
       ...(n.apagaria ? { apagaria: n.apagaria } : {}),
       ...(n.comentario ? { comentario: n.comentario } : {}),

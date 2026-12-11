@@ -54,12 +54,16 @@ export function lerDataDeNoticia(data: string): Date | undefined {
 }
 
 /** Notícia publicada nos últimos 12 meses. Data ausente ou ilegível nunca é recente. */
-export function noticiaRecente(data: string | undefined, agora: Date = new Date()): boolean {
+export function noticiaRecente(
+  data: string | undefined,
+  agora: Date = new Date(),
+  meses: number = MESES_NOTICIA_RECENTE,
+): boolean {
   if (!data) return false;
   const d = lerDataDeNoticia(data);
   if (!d) return false;
   const limite = new Date(agora);
-  limite.setUTCMonth(limite.getUTCMonth() - MESES_NOTICIA_RECENTE);
+  limite.setUTCMonth(limite.getUTCMonth() - meses);
   // "2025-12" (só mês) conta pelo último dia do mês, para não punir quem não sabe o dia.
   const fim = /^\d{4}-\d{2}$/.test(data.trim()) ? new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)) : d;
   return fim.getTime() >= limite.getTime();

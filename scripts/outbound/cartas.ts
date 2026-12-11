@@ -62,6 +62,8 @@ import { solutions } from "../../src/content/solutions";
 import { logger } from "../../src/lib/observability/logger";
 import { logAgentActivity } from "../../src/lib/outbound/agent-log";
 import { anthropicKey } from "../../src/lib/outbound/ai";
+import { regrasDoStore } from "../../src/lib/outbound/ajustes";
+import type { RegrasEfetivas } from "../../src/lib/outbound/ajustes-core";
 import {
   avaliadoresDe,
   comoAvaliador,
@@ -176,18 +178,27 @@ interface Base {
   porId: Map<string, Contact>;
   /** Pesquisa das empresas: fatos de site e notícia entram no dossiê. */
   pesquisas: Pesquisa[];
+  /** Regras efetivas (padrão + ajustes do console): revisor, prompt e notícia recente. */
+  regras: RegrasEfetivas;
 }
 
 async function carregarBase(store: OutboundStore): Promise<Base> {
-  const [contacts, companies, pesquisas] = await Promise.all([store.contacts(), store.companies(), store.pesquisas()]);
-  return { contacts, companies, porId: new Map(contacts.map((c) => [c.id, c])), pesquisas };
+  const [contacts, companies, pesquisas, regras] = await Promise.all([
+    store.contacts(),
+    store.companies(),
+    store.pesquisas(),
+    regrasDoStore(store),
+  ]);
+  return { contacts, companies, porId: new Map(contacts.map((c) => [c.id, c])), pesquisas, regras };
 }
 
 function dossiesDe(base: Base, contactIds: Iterable<string>): Map<string, Dossie> {
   const out = new Map<string, Dossie>();
   for (const id of contactIds) {
     const contact = base.porId.get(id);
-    if (contact) out.set(id, dossieDoContato(contact, base.contacts, base.companies, base.pesquisas));
+    if (contact) {
+      out.set(id, dossieDoContato(contact, base.contacts, base.companies, base.pesquisas, base.regras.mesesNoticia));
+    }
   }
   return out;
 }
@@ -265,6 +276,7 @@ async function gravarNoLote(
     const doLote = mescla.rows.filter((l) => l.lote === lote);
     const resultados = revisarCartas(doLote, doLote, dossiesDe(base, new Set(doLote.map((l) => l.contactId))), {
       empresasConhecidas: empresasConhecidas(base),
+      regras: base.regras,
       ...(teto === undefined ? {} : { teto }),
     });
     const revisadas = new Map(resultados.map((r) => [r.letter.id, r.letter]));
@@ -299,7 +311,13 @@ async function cmdDossie(values: { contact?: string; json?: boolean }): Promise<
   if (achados.length === 0)
     falhar(`Contato "${ref}" não encontrado. Use o id (ou o começo dele) que aparece no console.`);
   if (achados.length > 1) falhar(`"${ref}" casa com ${achados.length} contatos. Passe mais caracteres do id.`);
-  const dossie = dossieDoContato(achados[0] as Contact, base.contacts, base.companies, base.pesquisas);
+  const dossie = dossieDoContato(
+    achados[0] as Contact,
+    base.contacts,
+    base.companies,
+    base.pesquisas,
+    base.regras.mesesNoticia,
+  );
   if (values.json) {
     console.log(JSON.stringify(dossie, null, 2));
     return;
@@ -410,11 +428,23 @@ async function cmdGerar(values: {
         motivos: deColegas.map((l) => l.motivo),
         aberturas: deColegas.map((l) => aberturaDe(l.toques[0]?.corpo ?? "")).filter(Boolean),
       };
-      const opts = { lote, oferta: ofertasDoLote, guiaDeVoz: guia.texto, evitar, fallback: values.fallback };
+      const opts = {
+        lote,
+        oferta: ofertasDoLote,
+        guiaDeVoz: guia.texto,
+        evitar,
+        fallback: values.fallback,
+        regras: base.regras,
+      };
       // PRD §6.4: reprovou, reescreve uma vez; reprovou de novo, vai para o Luigi.
       const { letter: carta, revisao } = await escreverComUmaReescrita(
         (correcoes) => gerarCarta(dossie, { ...opts, correcoes }),
-        (letter) => revisar(letter, dossie, doLote, { empresasConhecidas: conhecidas, colegas: idsDeColegas }),
+        (letter) =>
+          revisar(letter, dossie, doLote, {
+            empresasConhecidas: conhecidas,
+            colegas: idsDeColegas,
+            regras: base.regras,
+          }),
       );
       await gravarNoLote(lote, [carta], `Carta escrita para o contato ${contact.id.slice(0, 8)}.`);
       escritas += 1;
@@ -507,7 +537,7 @@ async function cmdImportar(values: {
       });
       continue;
     }
-    const dossie = dossieDoContato(contact, base.contacts, base.companies, base.pesquisas);
+    const dossie = dossieDoContato(contact, base.contacts, base.companies, base.pesquisas, base.regras.mesesNoticia);
     novas.push(
       montarLetter(
         // "summary", "empresa.descricao" e afins viram o id do fato no dossiê
@@ -547,6 +577,7 @@ async function cmdImportar(values: {
     const doLote = mescla.rows.filter((l) => l.lote === arquivo.lote);
     const resultados = revisarCartas(doLote, doLote, dossiesDe(base, new Set(doLote.map((l) => l.contactId))), {
       empresasConhecidas: empresasConhecidas(base),
+      regras: base.regras,
       ...(teto === undefined ? {} : { teto }),
     });
     imprimirTabela(
