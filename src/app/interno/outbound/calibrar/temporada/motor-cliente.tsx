@@ -351,11 +351,17 @@ export function CamadaDaTemporada({
   anuncio,
   reduzido,
   semLateral = false,
+  emEspera = false,
 }: {
   temporada: Temporada;
   atual: ReacaoNaTela | null;
   anuncio: string;
   reduzido: boolean;
+  /**
+   * A apresentação (onboarding) cobre a tela: selo, bastão e paraquedas
+   * esperam na fila e aparecem quando ela chegar à carta.
+   */
+  emEspera?: boolean;
   /**
    * A coluna da carta saiu da tela (tela final): o cartão lateral, medido ao lado
    * dela, cairia em cima do texto. Aí só o anúncio para leitor de tela fica.
@@ -390,9 +396,11 @@ export function CamadaDaTemporada({
           )
         : null}
       {/* Fase 2: uma coisa por vez. Primeiro a reação; depois o selo; por fim o paraquedas. */}
-      {montado && !atual && temporada.seloPara ? <SeloDesenhadoNaTela temporada={temporada} /> : null}
-      {montado && !atual && !temporada.seloPara && temporada.bastao ? <BastaoNaTela temporada={temporada} /> : null}
-      {montado && !atual && !temporada.seloPara && !temporada.bastao && temporada.presentes.length > 0 ? (
+      {montado && !emEspera && !atual && temporada.seloPara ? <SeloDesenhadoNaTela temporada={temporada} /> : null}
+      {montado && !emEspera && !atual && !temporada.seloPara && temporada.bastao ? (
+        <BastaoNaTela temporada={temporada} />
+      ) : null}
+      {montado && !emEspera && !atual && !temporada.seloPara && !temporada.bastao && temporada.presentes.length > 0 ? (
         <ParaquedasNaTela key={temporada.presenteChave} temporada={temporada} reduzido={reduzido} />
       ) : null}
     </>
@@ -617,6 +625,7 @@ export function CantinhoDaTemporada({
 
   return (
     <section
+      data-tour="cantinho"
       aria-label={`${tema.nome}: progresso e álbum`}
       className={cn("mt-4 overflow-hidden rounded-2xl border bg-white shadow-sm", s.entra)}
       style={{ borderColor: `${cores.acento}33` }}

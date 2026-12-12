@@ -109,6 +109,7 @@ export function EscolhasDaCarta({
       {assuntos && assuntos.length === 3 ? (
         <div
           id={idDoAssunto}
+          data-tour="assunto"
           className={cn(
             "scroll-mt-6 rounded-xl transition-shadow",
             destacarAssunto && "ring-2 ring-warning ring-offset-8 ring-offset-white",
@@ -173,7 +174,10 @@ export function EscolhasDaCarta({
       ) : null}
 
       {ideias && ideias.length > 0 ? (
-        <details className={cn("group", assuntos?.length === 3 ? "mt-4 border-t border-border pt-3" : "")}>
+        <details
+          data-tour="ideias"
+          className={cn("group", assuntos?.length === 3 ? "mt-4 border-t border-border pt-3" : "")}
+        >
           <summary
             className={cn(
               "flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg py-1 [&::-webkit-details-marker]:hidden",

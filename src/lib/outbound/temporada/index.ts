@@ -13,3 +13,4 @@ export * from "./quadro";
 export * from "./traco";
 export * from "./paraquedas";
 export * from "./fase3";
+export * from "./onboarding";

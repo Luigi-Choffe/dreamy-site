@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { onboardingSchema } from "./onboarding";
 
 /**
  * O TEMA de uma temporada do Calibrador (docs/TEMPORADAS.md). O motor
@@ -377,6 +378,12 @@ export const temaSchema = z.object({
       selo: z.object({ titulo: texto(60), figurinha: idSimples }),
     })
     .optional(),
+  /**
+   * O onboarding (temporada/onboarding.ts): boas-vindas, "você falou, a gente
+   * mudou", falas do tour, carta de treino e atalhos. Tudo opcional; sem ele,
+   * vale o tour neutro e o cartão de atalhos.
+   */
+  onboarding: onboardingSchema.optional(),
   final: z.object({
     eyebrow: texto(60),
     tituloFechou: texto(100),

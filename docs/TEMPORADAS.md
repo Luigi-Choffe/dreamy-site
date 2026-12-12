@@ -173,6 +173,40 @@ As artes citadas por nome vêm de `arte/` ou, sem arquivo, das neutras embutidas
 }
 ```
 
+## Onboarding (a apresentação antes da primeira carta)
+
+Motor em `src/lib/outbound/temporada/onboarding.ts` (puro) e tela em `calibrar/temporada/onboarding.tsx`. A sequência:
+
+1. **Boas-vindas** (`onboarding.boasVindas`): fala do MORK, recado opcional, fatos da rodada.
+2. **Você falou, a gente mudou** (`onboarding.antesDepois`, efeito `antes-depois`): pares do que a pessoa disse e do que mudou, num baralho que ela folheia, e uma frase de fecho.
+3. **Abertura** (a carta de aceitação e a casa, que já existia), só se ainda não foi vista.
+4. **Tour** (efeito `tour`): destaque na tela real, seguindo a rolagem, com Voltar, Próximo e Pular; no celular vira folha embaixo (ou no topo, quando o alvo mora embaixo). Os alvos são marcados com `data-tour`: `carta`, `porque`, `assunto`, `ideias`, `veredito`, `reescrever`, `toques`, `cantinho`, `como-usar`. Falas em `onboarding.tour.paradas.<alvo>`; sem elas, vale o tour neutro e curto.
+5. **Carta de treino** (`onboarding.treino`, opcional): carta fictícia do tema. Só estado da tela: **nunca grava nem conta ração**.
+6. **Atalhos** (`onboarding.atalhos`, textos opcionais; a lista de teclas é do motor).
+
+O passo atual, `concluido`, `pulado` e `treinou` ficam em `estado.onboarding` (coleção `temporadas`); recarregar volta de onde parou. "Pular apresentação" ainda passa pela abertura, se faltar a casa. Selo, bastão e paraquedas esperam a apresentação acabar. O botão **Como usar** (cabeçalho, `onboarding.comoUsar` muda o rótulo) reabre qualquer parte sem mexer no que ficou salvo. Sem tema de onboarding: abertura, tour neutro e atalhos. O Luigi não tem passo automático, só o "Como usar".
+
+Marcadores: `{nome}`, `{total}`, `{kgAvaliacao}`, `{kgReescrita}`, `{casa}`.
+
+```jsonc
+"onboarding": {
+  "comoUsar": "Como usar",
+  "boasVindas": { "eyebrow": "...", "titulo": "Oi, {nome}.", "fala": "...", "recado": { "texto": "...", "assinatura": "..." },
+                  "fatos": [{ "destaque": "{total} cartas", "texto": "..." }], "botao": "Vamos lá" },
+  "antesDepois": { "eyebrow": "...", "titulo": "...", "intro": "...", "rotuloAntes": "Você disse", "rotuloDepois": "Agora",
+                   "pares": [{ "antes": "...", "depois": "..." }], "fecho": "...", "botao": "..." },
+  "tour": { "paradas": { "carta": { "titulo": "...", "texto": "..." } } },
+  "treino": { "convite": { "titulo": "...", "texto": "...", "aceitar": "...", "recusar": "..." }, "aviso": "...",
+              "carta": { "para": "...", "assunto": "...", "corpo": "...", "gatilho": "...", "assuntos": ["a", "b", "c"], "ideias": ["x", "y"] },
+              "retorno": { "assunto": "...", "nenhum": "...", "ideia": "...", "enviaria": "...", "nao_enviaria": "...",
+                           "motivo": "...", "comentario": "...", "reescreveu": "..." },
+              "fim": "...", "botao": "..." },
+  "atalhos": { "titulo": "...", "nota": "...", "botao": "..." }
+}
+```
+
+Prints: `pnpm outbound:demo`, depois `pnpm exec tsx scripts/dev/onboarding-shots.ts <1440|390> <avaliador>` (grava em `.outbound/qa/onboarding/`), e `pnpm outbound:demo` de novo entre uma largura e outra.
+
 ## Eventos
 
 | Evento                     | Quando                                                     | Onde a reação aparece                                   |

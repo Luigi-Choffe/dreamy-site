@@ -1,0 +1,297 @@
+/*
+ * O onboarding da temporada (temporada/onboarding.tsx). Movimentos de 200 a
+ * 400 ms; com movimento reduzido, tudo aparece parado.
+ */
+
+.palco {
+  background: radial-gradient(60rem 40rem at 50% -10%, rgb(255 246 222 / 0.16), transparent 60%), rgb(20 16 28 / 0.62);
+  backdrop-filter: blur(6px);
+  animation: aparece 260ms ease-out both;
+}
+
+.papel {
+  background:
+    radial-gradient(120% 80% at 0% 0%, #fffdf6 0%, transparent 60%), linear-gradient(180deg, #fffbf2 0%, #fdf6e6 100%);
+  border: 1px solid #e8dcbc;
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.8) inset,
+    0 30px 60px -24px rgb(20 16 28 / 0.55),
+    0 10px 24px -12px rgb(20 16 28 / 0.35);
+  color: #2b2416;
+}
+
+.entra {
+  animation: entra 340ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.serifa {
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+.bilhete {
+  position: relative;
+  background: linear-gradient(180deg, #fffef9 0%, #fbf5e3 100%);
+  border: 1px solid #ece0bf;
+  box-shadow: 0 12px 24px -16px rgb(60 40 10 / 0.45);
+  rotate: -0.8deg;
+}
+.bilhete::before {
+  /* A fita adesiva. */
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  width: 84px;
+  height: 20px;
+  translate: -50% 0;
+  rotate: 2deg;
+  background: rgb(230 218 180 / 0.7);
+  border-left: 1px dashed rgb(160 140 90 / 0.35);
+  border-right: 1px dashed rgb(160 140 90 / 0.35);
+}
+
+.balao {
+  position: relative;
+  background: #fff;
+  border: 1px solid #eadfc3;
+  box-shadow: 0 8px 20px -14px rgb(40 30 10 / 0.5);
+}
+.balao::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 18px;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border-left: 1px solid #eadfc3;
+  border-bottom: 1px solid #eadfc3;
+  rotate: 45deg;
+}
+
+.fato {
+  background: rgb(255 255 255 / 0.7);
+  border: 1px solid #eee3c6;
+}
+
+/* ─── Você falou, a gente mudou ─────────────────────────────────────────── */
+
+.baralho {
+  position: relative;
+  display: grid;
+}
+.baralho > * {
+  grid-area: 1 / 1;
+}
+.fundoDoBaralho {
+  border-radius: 1.25rem;
+  background: #fbf3df;
+  border: 1px solid #e8dcbc;
+}
+.cartaoDoBaralho {
+  animation: vira 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.cartaoDoBaralho[data-dir="voltar"] {
+  animation-name: viraVolta;
+}
+.aspas {
+  font-size: 4.5rem;
+  line-height: 0.6;
+  height: 1.6rem;
+}
+.risco {
+  stroke-dasharray: 260;
+  stroke-dashoffset: 260;
+  animation: risca 600ms 260ms ease-out forwards;
+}
+.visto {
+  animation: carimba 320ms 380ms cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+
+/* ─── O tour ────────────────────────────────────────────────────────────── */
+
+.bloqueio {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: transparent;
+}
+.foco {
+  position: fixed;
+  z-index: 71;
+  border-radius: 16px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 3px var(--acento),
+    0 0 0 9px color-mix(in srgb, var(--acento) 22%, transparent),
+    0 0 0 200vmax rgb(20 16 28 / 0.58);
+  transition:
+    top 320ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    left 320ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 320ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    height 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: aparece 240ms ease-out both;
+}
+.foco::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 2px solid var(--acento);
+  animation: pulsa 1800ms ease-out 400ms infinite;
+}
+.dica {
+  position: fixed;
+  z-index: 72;
+  transition:
+    top 320ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    left 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.dicaConteudo {
+  animation: entra 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.seta {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  background: #fffbf2;
+  rotate: 45deg;
+}
+.folha {
+  position: fixed;
+  z-index: 72;
+  left: 0;
+  right: 0;
+  animation: sobe 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.folha[data-lado="topo"] {
+  animation-name: desceDoTopo;
+}
+
+/* ─── Atalhos ───────────────────────────────────────────────────────────── */
+
+.tecla {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2.1rem;
+  height: 2.1rem;
+  padding: 0 0.55rem;
+  border-radius: 0.55rem;
+  background: linear-gradient(180deg, #ffffff 0%, #f3ecda 100%);
+  border: 1px solid #d9caa3;
+  box-shadow:
+    0 2px 0 #cdbb8f,
+    0 3px 6px -2px rgb(60 40 10 / 0.35);
+  font-weight: 700;
+  font-size: 0.8rem;
+  color: #2b2416;
+}
+
+/* ─── Treino ────────────────────────────────────────────────────────────── */
+
+.retorno {
+  animation: entra 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes aparece {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes entra {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes vira {
+  from {
+    opacity: 0;
+    transform: translateX(36px) rotate(2deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes viraVolta {
+  from {
+    opacity: 0;
+    transform: translateX(-36px) rotate(-2deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes risca {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes carimba {
+  from {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pulsa {
+  0% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+@keyframes sobe {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes desceDoTopo {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .palco,
+  .entra,
+  .cartaoDoBaralho,
+  .visto,
+  .foco,
+  .foco::after,
+  .dicaConteudo,
+  .folha,
+  .retorno {
+    animation: none;
+  }
+  .risco {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .foco,
+  .dica {
+    transition: none;
+  }
+}

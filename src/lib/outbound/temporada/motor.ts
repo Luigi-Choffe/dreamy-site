@@ -8,6 +8,7 @@ import {
   totalCortado,
   visualDoMork,
 } from "./fase3";
+import { lerOnboarding, type EstadoDoOnboarding } from "./onboarding";
 import type { OrigemDoPresente } from "./paraquedas";
 import { lerPosicoes, type PosicaoNoQuadro } from "./quadro";
 import { lerSelos, type SeloDesenhado } from "./traco";
@@ -59,6 +60,8 @@ export interface EstadoDaTemporada {
   bichos: string[];
   /** Fase 3: palavras salvas (cortadas do original) por carta reescrita. */
   cortes: Record<string, number>;
+  /** A apresentação (onboarding.ts): onde parou, se concluiu ou pulou. Ausente = ainda não começou. */
+  onboarding?: EstadoDoOnboarding;
 }
 
 export const TEMPORADA_VAZIA: EstadoDaTemporada = Object.freeze({
@@ -117,6 +120,7 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
       ]
     : [];
   const ong = limparOng(r.ong);
+  const onboarding = lerOnboarding(r.onboarding);
   return {
     versao: 1,
     aberturaVista: r.aberturaVista === true,
@@ -134,6 +138,7 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     ...(typeof r.visual === "string" && ID_RE.test(r.visual) ? { visual: r.visual } : {}),
     bichos: lerBichos(r.bichos),
     cortes: lerCortes(r.cortes),
+    ...(onboarding ? { onboarding } : {}),
   };
 }
 

@@ -62,6 +62,7 @@ import {
   type Temporada,
 } from "./temporada/motor-cliente";
 import { ModoEditora } from "./temporada/fase3";
+import { ComoUsar, PassoDoOnboardingNaTela, useOnboarding, valoresDoOnboarding } from "./temporada/onboarding";
 import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
 import { chaveDoLote, memoriaLocal, type VersaoGuardada } from "./memoria-local";
 import {
@@ -434,6 +435,7 @@ function CartaComoEmail({
   return (
     <article
       ref={folha}
+      data-tour="carta"
       aria-label="Carta em avaliação"
       onPointerDown={aoTocar}
       onPointerMove={aoArrastar}
@@ -1128,6 +1130,7 @@ function ToquesSeguintes({
   const reescritos = avaliaveis.filter((t) => versoes[t.id as LetterToqueSeguinte]).length;
   return (
     <section
+      data-tour="toques"
       aria-labelledby="toques-seguintes"
       className="mt-4 rounded-2xl border border-border-strong/60 bg-white px-4 py-4 shadow-sm motion-safe:animate-fade-in sm:px-6"
     >
@@ -1348,6 +1351,11 @@ export function Calibrador({
   const atual = fluxo.fila[0] ? porId.get(fluxo.fila[0]) : undefined;
   const { rascunho } = fluxo;
   const total = cartas.length;
+  // A apresentação da temporada (temporada/onboarding.tsx): passo salvo no documento da temporada.
+  const onb = useOnboarding({
+    ...(temporadaAtiva ? { temporada } : {}),
+    temCarta: !fluxo.resumo && Boolean(atual),
+  });
   const posicao = total - fluxo.fila.length + 1;
   const jaAvaliadas = Object.values(fluxo.avaliacoes).filter(Boolean).length;
   // A doação honesta: as notas dela (gravadas) e o rascunho da carta da tela, que também já foi gravado.
@@ -1588,8 +1596,9 @@ export function Calibrador({
 
   const aoTeclar = useEffectEvent((e: KeyboardEvent) => {
     if (fluxo.resumo || fluxo.editando || !atual) return;
-    // A carta de aceitação da temporada está aberta: os atalhos esperam.
+    // A carta de aceitação da temporada ou a apresentação estão abertas: os atalhos esperam.
     if (temporadaAtiva && !temporada.estado.aberturaVista) return;
+    if (onb.ativo) return;
     if (e.altKey || e.defaultPrevented) return;
     const alvo = e.target as HTMLElement | null;
     // Janela aberta por cima (mapa, quadro, selo, álbum): os atalhos não agem na carta escondida atrás.
@@ -1685,20 +1694,28 @@ export function Calibrador({
             anuncio={anuncioDaTemporada}
             reduzido={reduzido}
             semLateral={fluxo.resumo || !atual}
+            emEspera={onb.ativo}
           />
-          {!temporada.estado.aberturaVista && !fluxo.resumo ? (
+          {!temporada.estado.aberturaVista && !fluxo.resumo && (onb.passo === "abertura" || onb.passo === "fim") ? (
             <AberturaDaTemporada
               carregado={temporada.carregado}
               nome={rotuloDoAvaliador}
               total={total}
               aoComecar={(casa, ancora) => {
                 temporada.reagir({ tipo: "abriu", ...(casa ? { casa } : {}) }, ancora, doacao.avaliadas);
+                onb.avancar();
                 tituloRef.current?.focus({ preventScroll: true });
               }}
             />
           ) : null}
         </>
       ) : null}
+      <PassoDoOnboardingNaTela
+        onb={onb}
+        onboarding={temporadaAtiva ? temporada.carregado.tema.onboarding : undefined}
+        cores={temporada.cores}
+        valores={valoresDoOnboarding(temporadaAtiva ? temporada : undefined, { nome: rotuloDoAvaliador, total })}
+      />
 
       <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
         <div className="min-w-0">
@@ -1733,6 +1750,17 @@ export function Calibrador({
             </select>
             {trocandoLote ? <span className="text-xs text-foreground-muted">abrindo</span> : null}
           </div>
+          <ComoUsar
+            onb={onb}
+            {...(temporadaAtiva && temporada.carregado.tema.onboarding?.comoUsar
+              ? { rotulo: temporada.carregado.tema.onboarding.comoUsar }
+              : {})}
+            aoEscolher={(passo) => {
+              // O tour mostra a carta: o editor aberto fecha antes.
+              if (passo === "tour" && fluxo.editando) despachar({ tipo: "fecharEditor" });
+              onb.rever(passo);
+            }}
+          />
           {centralHref ? (
             <Link
               href={centralHref}
@@ -2067,6 +2095,7 @@ export function Calibrador({
               <div
                 ref={docaRef}
                 data-doca=""
+                data-tour="veredito"
                 className="fixed inset-x-0 bottom-0 z-20 border-t border-border-strong/60 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_-16px_rgb(11_11_12/0.25)] lg:sticky lg:inset-x-auto lg:bottom-4 lg:z-10 lg:mt-4 lg:rounded-2xl lg:border lg:border-border-strong/60 lg:p-3 lg:shadow-lg"
               >
                 {/* Temporada no estreito: a faixa da reação entra aqui, acima dos botões. */}
@@ -2211,7 +2240,7 @@ export function Calibrador({
                 />
               </div>
             ) : rascunho.versao ? (
-              <div className="rounded-xl border border-foreground/25 bg-surface px-4 py-3">
+              <div data-tour="reescrever" className="rounded-xl border border-foreground/25 bg-surface px-4 py-3">
                 <p className="text-small font-semibold text-foreground">Sua versão está salva</p>
                 <p className="mt-0.5 text-xs text-foreground-muted tabular-nums">
                   {versaoPalavras} palavras, contra {contarPalavras(atual.corpo)} do original.
@@ -2230,6 +2259,7 @@ export function Calibrador({
             ) : (
               <button
                 type="button"
+                data-tour="reescrever"
                 onClick={() => despachar({ tipo: "abrirEditor" })}
                 className={cn(
                   "inline-flex min-h-12 flex-col items-center justify-center rounded-2xl border-2 border-foreground bg-white px-4 py-1.5 font-display text-body font-bold text-foreground hover:bg-surface-hover",
@@ -2251,6 +2281,7 @@ export function Calibrador({
 
             {fluxo.editando ? null : (
               <section
+                data-tour="porque"
                 aria-labelledby={`${id}-porque-carta`}
                 className="rounded-xl border border-border bg-surface px-4 py-3"
               >
@@ -2307,7 +2338,11 @@ export function Calibrador({
             )}
 
             {!fluxo.editando && !rascunho.veredito && (atual.demaisToques.length > 0 || atual.linkedin) ? (
-              <details key={`${atual.id}-toques`} className="rounded-xl border border-border bg-surface px-4 py-3">
+              <details
+                key={`${atual.id}-toques`}
+                data-tour="toques"
+                className="rounded-xl border border-border bg-surface px-4 py-3"
+              >
                 <summary className={cn("cursor-pointer rounded-sm text-small font-semibold text-foreground", FOCO)}>
                   {atual.demaisToques.length > 0
                     ? `Mais ${atual.demaisToques.length} ${atual.demaisToques.length === 1 ? "toque" : "toques"} na sequência`

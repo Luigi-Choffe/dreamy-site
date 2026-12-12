@@ -28,6 +28,12 @@ async function main() {
       console.log(
         `  temporada 1 ${tema.temporada1 ? "sim" : "não"}; artes usadas: ${artesUsadas(tema).length}, carregadas: ${Object.keys(artes).length}.`,
       );
+      const ob = tema.onboarding;
+      console.log(
+        ob
+          ? `  onboarding: boas-vindas ${ob.boasVindas ? "sim" : "não"}, você falou ${ob.antesDepois?.pares.length ?? 0} pares, tour ${Object.keys(ob.tour?.paradas ?? {}).length || "neutro"}, treino ${ob.treino ? "sim" : "não"}, atalhos ${ob.atalhos ? "do tema" : "neutros"}.`
+          : "  onboarding: só o neutro (tour e atalhos).",
+      );
     }
   }
   for (const e of v.erros) console.log(`  erro: ${e}`);
