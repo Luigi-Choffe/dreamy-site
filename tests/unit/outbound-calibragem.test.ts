@@ -729,7 +729,14 @@ describe("fluxo do Calibrador", () => {
     expect(r.fluxo.feitas).toEqual([]);
     expect(r.fluxo.avaliacoes.a).toBeUndefined();
     // O que ele digitou não se perde; o veredito, sim.
-    expect(r.fluxo.rascunho).toEqual({ veredito: null, motivos: [], comentario: "frio", versao: null, toques: {} });
+    expect(r.fluxo.rascunho).toEqual({
+      veredito: null,
+      motivos: [],
+      comentario: "frio",
+      versao: null,
+      toques: {},
+      versoesDosToques: {},
+    });
   });
 
   it("desfazer com veredito na tela limpa só esse veredito", () => {

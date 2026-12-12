@@ -72,6 +72,8 @@ describe("ensinadoNoLote", () => {
       comMotivo: 1,
       comentarios: 1,
       reescritas: 1,
+      reescritasPorToque: { t2: 0, t3: 0, t4: 0 },
+      cartasReescritas: 1,
       comToques: 1,
       assuntos: 2,
       comAssuntos: 2,

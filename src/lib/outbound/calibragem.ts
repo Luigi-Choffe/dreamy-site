@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   AVALIADOR_PADRAO,
   AVALIADOR_RE,
@@ -7,10 +8,12 @@ import {
   type Contact,
   type Letter,
   type LetterAvaliacao,
+  type LetterToque,
   type LetterToqueId,
   type LetterToqueSeguinte,
   type LetterVeredito,
   type LetterVereditosDosToques,
+  type LetterVersoesDosToques,
 } from "./types";
 
 /**
@@ -36,6 +39,8 @@ export const DIFERENCA_DE_TENDENCIA = 0.25;
 const LIMITE_COMENTARIO = 2000;
 const LIMITE_ASSUNTO = 300;
 const LIMITE_CORPO = 8000;
+/** Teto do corpo reescrito de um toque seguinte (o guia pede no máximo 100 palavras). */
+export const LIMITE_CORPO_DO_TOQUE = 3000;
 
 /** O mínimo de uma carta que a calibragem precisa (a tela manda só isto ao navegador). */
 export type CartaCalibravel = Pick<
@@ -376,7 +381,92 @@ export function validarAvaliacao(raw: unknown): AvaliacaoEntrada {
     const toques = validarVereditosDosToques(raw.toques);
     if (Object.keys(toques).length > 0) out.toques = toques;
   }
+
+  if (raw.versoesDosToques !== undefined && raw.versoesDosToques !== null) {
+    const versoes = validarVersoesDosToques(raw.versoesDosToques);
+    if (Object.keys(versoes).length > 0) out.versoesDosToques = versoes;
+  }
   return out;
+}
+
+const TRAVESSAO = /[–—]/;
+
+const corpoDoToqueSchema = z
+  .string({ error: "esperado o corpo em texto" })
+  .transform((s) => s.replace(/\r\n/g, "\n").trim())
+  .pipe(
+    z
+      .string()
+      .min(1, "o corpo ficou vazio (para desistir, use Fechar sem salvar)")
+      .max(LIMITE_CORPO_DO_TOQUE, `o corpo passou de ${LIMITE_CORPO_DO_TOQUE} caracteres`),
+  );
+
+const versaoDoToqueSchema = z.strictObject(
+  { corpo: corpoDoToqueSchema },
+  { error: 'esperado só o corpo, como { corpo: "..." } (o assunto é o Re: do primeiro e-mail)' },
+);
+
+const versoesDosToquesSchema = z.strictObject(
+  Object.fromEntries(TOQUES_SEGUINTES.map((t) => [t, versaoDoToqueSchema.nullish()])) as Record<
+    LetterToqueSeguinte,
+    z.ZodOptional<z.ZodNullable<typeof versaoDoToqueSchema>>
+  >,
+  { error: `Toque sem reescrita aqui. Válidos: ${TOQUES_SEGUINTES.join(", ")}.` },
+);
+
+/**
+ * Reescrita dos toques seguintes vinda de fora: `{ t2?: { corpo }, t3?: ..., t4?: ... }`.
+ * Validação com zod; o erro sai em pt-BR dizendo o toque e o que corrigir. Travessão
+ * NÃO é erro (é aviso na tela, ver `avisosDaReescrita`): a reescrita é dela.
+ */
+export function validarVersoesDosToques(raw: unknown): LetterVersoesDosToques {
+  if (!ehObjeto(raw)) {
+    throw new Error('Reescrita dos toques fora do formato: esperado um objeto como { t2: { corpo: "..." } }.');
+  }
+  const lido = versoesDosToquesSchema.safeParse(raw);
+  if (!lido.success) {
+    const issue = lido.error.issues[0];
+    const toque = typeof issue?.path[0] === "string" ? issue.path[0] : "";
+    if (issue?.code === "unrecognized_keys" && toque) {
+      throw new Error(
+        `Sua versão do ${toque.toUpperCase()}: esperado só o corpo (o assunto é o Re: do primeiro e-mail).`,
+      );
+    }
+    if (issue?.code === "unrecognized_keys") {
+      const chave = String(issue.keys[0] ?? "").slice(0, 10);
+      throw new Error(`O toque "${chave}" não leva reescrita aqui. Válidos: ${TOQUES_SEGUINTES.join(", ")}.`);
+    }
+    throw new Error(`Sua versão do ${toque ? toque.toUpperCase() : "toque"}: ${issue?.message ?? "fora do formato"}.`);
+  }
+  const out: LetterVersoesDosToques = {};
+  for (const t of TOQUES_SEGUINTES) {
+    const v = lido.data[t];
+    if (v) out[t] = { corpo: v.corpo };
+  }
+  return out;
+}
+
+/**
+ * Avisos de uma reescrita (nunca bloqueiam o salvar): hoje, o travessão, que o
+ * guia proíbe no envio. A pessoa pode salvar assim mesmo; o NIX aprende a ideia.
+ */
+export function avisosDaReescrita(corpo: string): string[] {
+  return TRAVESSAO.test(corpo)
+    ? ["Tem travessão: no envio o guia pede ponto, vírgula ou dois-pontos. Dá para salvar assim mesmo."]
+    : [];
+}
+
+/** Toques seguintes que a nota reescreveu, na ordem t2, t3, t4. */
+export function toquesReescritos(nota: { versoesDosToques?: LetterVersoesDosToques } | null | undefined) {
+  const v = nota?.versoesDosToques;
+  return v ? TOQUES_SEGUINTES.filter((t) => Boolean(v[t])) : [];
+}
+
+/** A carta tem alguma reescrita desta pessoa (t1 ou toque seguinte)? É o que conta, uma vez por carta. */
+export function cartaReescrita(
+  nota: { versaoLuigi?: unknown; versoesDosToques?: LetterVersoesDosToques } | null | undefined,
+): boolean {
+  return Boolean(nota?.versaoLuigi) || toquesReescritos(nota).length > 0;
 }
 
 /** Veredito rápido dos toques seguintes: `{ t2?: veredito, t3?: veredito, t4?: veredito }`, sem motivos. */
@@ -427,6 +517,21 @@ export function validarOperacoes(raw: unknown): OperacaoDeAvaliacao[] {
   });
 }
 
+/** Só as reescritas de toques que a carta tem e que diferem do original. */
+function versoesQueValem(
+  letter: Pick<Letter, "toques">,
+  versoes: LetterVersoesDosToques | undefined,
+): LetterVersoesDosToques | undefined {
+  if (!versoes) return undefined;
+  const out: LetterVersoesDosToques = {};
+  for (const id of TOQUES_SEGUINTES) {
+    const v = versoes[id];
+    const original = letter.toques.find((t) => t.id === id);
+    if (v && original && original.corpo.trim() !== v.corpo) out[id] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function mesmoTextoDoT1(letter: Pick<Letter, "toques">, versao: { assunto: string; corpo: string }): boolean {
   const t1 = letter.toques[0];
   return t1 !== undefined && t1.assunto.trim() === versao.assunto && t1.corpo.trim() === versao.corpo;
@@ -467,12 +572,14 @@ export function aplicarAvaliacoes(
       delete todas[avaliador];
       out.desfeitas.push(letter.id);
     } else {
-      const { versaoLuigi, toques: vereditosDosToques, ...resto } = op.avaliacao;
+      const { versaoLuigi, toques: vereditosDosToques, versoesDosToques, ...resto } = op.avaliacao;
       const toques = toquesQueExistem(letter, vereditosDosToques);
+      const versoes = versoesQueValem(letter, versoesDosToques);
       todas[avaliador] = {
         ...resto,
         ...(versaoLuigi && !mesmoTextoDoT1(letter, versaoLuigi) ? { versaoLuigi } : {}),
         ...(toques ? { toques } : {}),
+        ...(versoes ? { versoesDosToques: versoes } : {}),
         em: carimbo.em,
         por: carimbo.por,
       };
@@ -501,7 +608,7 @@ export interface ResumoDoLote {
   simuladas: number;
   avaliadas: number;
   enviaria: number;
-  /** Cartas com "eu escreveria assim". */
+  /** Cartas com "eu escreveria assim" (no t1 ou em qualquer toque seguinte; uma vez por carta). */
   versoes: number;
   /** createdAt mais recente do lote, para ordenar. */
   ultimaEm: string;
@@ -534,7 +641,7 @@ export function resumoPorLote(letters: readonly CartaCalibravel[]): ResumoDoLote
     if (l.avaliacao) {
       r.avaliadas += 1;
       if (l.avaliacao.veredito === "enviaria") r.enviaria += 1;
-      if (l.avaliacao.versaoLuigi) r.versoes += 1;
+      if (cartaReescrita(l.avaliacao)) r.versoes += 1;
     }
     if ((l.createdAt ?? "") > r.ultimaEm) r.ultimaEm = l.createdAt ?? "";
   }
@@ -819,6 +926,27 @@ export interface VersaoDoLuigi extends DiffDeVersao {
   versao: { assunto: string; corpo: string };
 }
 
+/** "Eu escreveria assim" de um toque seguinte (t2 a t4): só o corpo muda, o assunto é o "Re:" do t1. */
+export interface VersaoDoToque extends Omit<DiffDeVersao, "assuntoMudou" | "assunto"> {
+  toque: LetterToqueSeguinte;
+  /** Veredito rápido do toque, quando houve. */
+  veredito?: LetterVeredito;
+  /** Veredito do t1 da mesma carta. */
+  vereditoDoT1: LetterVeredito;
+  atributos?: Record<string, string>;
+  estrategia: string;
+  /** O toque original e o corpo reescrito, já anonimizados. */
+  original: { assunto: string; corpo: string };
+  versao: { corpo: string };
+}
+
+/** Contagem das reescritas de um toque seguinte. */
+export interface ResumoDasVersoesDoToque {
+  reescritas: number;
+  palavrasAntes: number;
+  palavrasDepois: number;
+}
+
 /** Leitura de um toque da sequência: o t1 pelo veredito completo, do t2 ao t4 pelo veredito rápido. */
 export interface LeituraDoToque {
   toque: LetterToqueId;
@@ -868,6 +996,15 @@ export interface Preferencias {
     frasesCortadas: number;
     frasesTrocadas: number;
     frasesAcrescentadas: number;
+  };
+  /** "Eu escreveria assim" dos toques seguintes, anonimizado, em ordem de carta e toque. */
+  versoesDosToques: VersaoDoToque[];
+  versoesDosToquesResumo: {
+    /** Reescritas de toque (uma carta pode ter até três). */
+    total: number;
+    /** Cartas com pelo menos um toque seguinte reescrito. */
+    cartas: number;
+    porToque: Record<LetterToqueSeguinte, ResumoDasVersoesDoToque>;
   };
   comentarios: Array<{ veredito: LetterVeredito; texto: string }>;
   /** Exemplos, versões e comentários deixados de fora por falta de identidade para anonimizar. */
@@ -1103,6 +1240,47 @@ export function preferencias(letters: readonly CartaCalibravel[], opts: OpcoesDe
     });
   }
 
+  // Toques seguintes: mesma regra do t1 (texto só anonimizado; carta sem identidade fica de fora).
+  const versoesDosToques: VersaoDoToque[] = [];
+  const porToque = Object.fromEntries(
+    TOQUES_SEGUINTES.map((t) => [t, { reescritas: 0, palavrasAntes: 0, palavrasDepois: 0 }]),
+  ) as Record<LetterToqueSeguinte, ResumoDasVersoesDoToque>;
+  let cartasComToqueReescrito = 0;
+  for (const l of avaliadas) {
+    const avaliacao = l.avaliacao as LetterAvaliacao;
+    const reescritos = toquesReescritos(avaliacao).filter((t) => l.toques.some((x) => x.id === t));
+    if (reescritos.length === 0) continue;
+    cartasComToqueReescrito += 1;
+    const limpa = limpar(l);
+    for (const t of reescritos) {
+      const original = l.toques.find((x) => x.id === t) as LetterToque;
+      const corpo = (avaliacao.versoesDosToques?.[t] as { corpo: string }).corpo;
+      // A contagem vale para todas, mesmo as que ficam sem texto por falta de identidade.
+      const resumo = porToque[t];
+      resumo.reescritas += 1;
+      resumo.palavrasAntes += contarPalavras(original.corpo);
+      resumo.palavrasDepois += contarPalavras(corpo);
+      if (!limpa) {
+        omitidos += 1;
+        continue;
+      }
+      const o = { assunto: limpa(original.assunto), corpo: limpa(original.corpo) };
+      const v = { corpo: limpa(corpo) };
+      const { assuntoMudou: _a, assunto: _b, ...diff } = diffDeVersao(o, { assunto: o.assunto, corpo: v.corpo });
+      const vereditoDoToque = avaliacao.toques?.[t];
+      versoesDosToques.push({
+        ...diff,
+        toque: t,
+        ...(vereditoDoToque ? { veredito: vereditoDoToque } : {}),
+        vereditoDoT1: avaliacao.veredito,
+        ...(l.atributos ? { atributos: l.atributos } : {}),
+        estrategia: l.estrategia,
+        original: o,
+        versao: v,
+      });
+    }
+  }
+
   // O resumo das versões conta TODAS, mesmo as que ficaram sem texto por falta de identidade.
   const todasAsVersoes = avaliadas.flatMap((l) => {
     const t1 = l.toques[0];
@@ -1143,6 +1321,12 @@ export function preferencias(letters: readonly CartaCalibravel[], opts: OpcoesDe
       frasesCortadas: soma((d) => d.cortou.length),
       frasesTrocadas: soma((d) => d.trocou.length),
       frasesAcrescentadas: soma((d) => d.acrescentou.length),
+    },
+    versoesDosToques,
+    versoesDosToquesResumo: {
+      total: TOQUES_SEGUINTES.reduce((acc, t) => acc + porToque[t].reescritas, 0),
+      cartas: cartasComToqueReescrito,
+      porToque,
     },
     comentarios,
     omitidosSemIdentidade: omitidos,
@@ -1225,6 +1409,7 @@ export function relatorioDePreferencias(p: Preferencias): string {
         `Assunto trocado em ${v.assuntosTrocados}.`,
     );
   }
+  linhas.push(...linhasDasVersoesDosToques(p.versoesDosToquesResumo));
   linhas.push(
     `\n  Exemplos: ${p.pares.length} ${p.pares.length === 1 ? "par" : "pares"} de aprovada e reprovada, ${p.comentarios.length} ${p.comentarios.length === 1 ? "comentário" : "comentários"}.` +
       (p.omitidosSemIdentidade > 0
@@ -1232,6 +1417,24 @@ export function relatorioDePreferencias(p: Preferencias): string {
         : ""),
   );
   return linhas.join("\n");
+}
+
+/** Seção própria das reescritas dos toques seguintes: contagem e palavras por toque (sem texto). */
+function linhasDasVersoesDosToques(r: Preferencias["versoesDosToquesResumo"], quem = ""): string[] {
+  if (r.total === 0) return [];
+  const linhas = [
+    `\n  "Eu escreveria assim" nos toques seguintes${quem}: ${r.total} ${r.total === 1 ? "reescrita" : "reescritas"} em ${r.cartas} ${r.cartas === 1 ? "carta" : "cartas"} (só o corpo; o assunto é o Re: do primeiro).`,
+  ];
+  for (const t of TOQUES_SEGUINTES) {
+    const x = r.porToque[t];
+    const conta = `${x.reescritas} ${x.reescritas === 1 ? "reescrita" : "reescritas"}`.padEnd(13);
+    linhas.push(
+      x.reescritas === 0
+        ? `    ${t.toUpperCase()}  ${conta}`
+        : `    ${t.toUpperCase()}  ${conta} palavras: ${x.palavrasAntes} no original, ${x.palavrasDepois} na versão`,
+    );
+  }
+  return linhas;
 }
 
 /* ─── Comparar avaliadores (rodada 4: "onde vocês discordam") ─────────────── */
@@ -1242,6 +1445,8 @@ export interface NotaNaComparacao {
   /** Anonimizado; ausente quando não há comentário ou não há identidade para anonimizar. */
   comentario?: string;
   temVersao: boolean;
+  /** Toques seguintes que esta pessoa reescreveu nesta carta. */
+  toquesReescritos: LetterToqueSeguinte[];
 }
 
 export interface CartaEmDiscordancia {
@@ -1284,6 +1489,9 @@ export interface ComparacaoDeAvaliadores {
   motivos: Record<string, Record<LetterVeredito, MotivoNoRanking[]>>;
   /** "Eu escreveria assim" de cada avaliador, anonimizado (ver `preferencias`). */
   versoes: Record<string, VersaoDoLuigi[]>;
+  /** Reescritas dos toques seguintes de cada avaliador, anonimizadas, e a contagem por toque. */
+  versoesDosToques: Record<string, VersaoDoToque[]>;
+  versoesDosToquesResumo: Record<string, Preferencias["versoesDosToquesResumo"]>;
   omitidosSemIdentidade: number;
 }
 
@@ -1328,6 +1536,8 @@ export function compararAvaliadores(
     atributosQueSeparam: [],
     motivos: {},
     versoes: {},
+    versoesDosToques: {},
+    versoesDosToquesResumo: {},
     omitidosSemIdentidade: 0,
   };
 
@@ -1349,6 +1559,7 @@ export function compararAvaliadores(
       motivos: [...n.motivos],
       ...(n.comentario && limpa ? { comentario: limpa(n.comentario) } : {}),
       temVersao: Boolean(n.versaoLuigi),
+      toquesReescritos: toquesReescritos(n),
     });
     out.discordancias.push({
       letterId: l.id.slice(0, 8),
@@ -1398,6 +1609,8 @@ export function compararAvaliadores(
     out.motivos[nome] = p.motivos;
     const todas = preferencias(comoAvaliador(letters, nome), opts);
     out.versoes[nome] = todas.versoes;
+    out.versoesDosToques[nome] = todas.versoesDosToques;
+    out.versoesDosToquesResumo[nome] = todas.versoesDosToquesResumo;
     omitidos += todas.omitidosSemIdentidade;
   }
   out.omitidosSemIdentidade = omitidos;
@@ -1440,7 +1653,8 @@ export function relatorioDeComparacao(c: ComparacaoDeAvaliadores): string {
         const motivos = n.motivos.map(rotuloMotivo).join(", ");
         linhas.push(
           `      ${rotuloAvaliador(nome).padEnd(8)} ${n.veredito === "enviaria" ? "enviaria" : "não enviaria"}` +
-            `${motivos ? ` · ${motivos}` : ""}${n.temVersao ? " · reescreveu" : ""}${n.comentario ? ` · "${n.comentario}"` : ""}`,
+            `${motivos ? ` · ${motivos}` : ""}${n.temVersao ? " · reescreveu" : ""}` +
+            `${n.toquesReescritos?.length ? ` · reescreveu ${n.toquesReescritos.join(", ")}` : ""}${n.comentario ? ` · "${n.comentario}"` : ""}`,
         );
       }
     }
@@ -1471,6 +1685,18 @@ export function relatorioDeComparacao(c: ComparacaoDeAvaliadores): string {
       linhas.push(`    Original: ${v.original.assunto}`);
       for (const l of v.original.corpo.split("\n")) linhas.push(`      ${l}`);
       linhas.push(`    Versão de ${rotuloAvaliador(nome)}: ${v.versao.assunto}`);
+      for (const l of v.versao.corpo.split("\n")) linhas.push(`      ${l}`);
+    }
+  }
+  for (const nome of [a, b]) {
+    const resumo = c.versoesDosToquesResumo[nome];
+    const versoes = c.versoesDosToques[nome] ?? [];
+    if (!resumo || resumo.total === 0) continue;
+    linhas.push(...linhasDasVersoesDosToques(resumo, ` de ${rotuloAvaliador(nome)}`));
+    for (const v of versoes) {
+      linhas.push(`    ${v.toque.toUpperCase()} original (${v.palavrasAntes} palavras): ${v.original.assunto}`);
+      for (const l of v.original.corpo.split("\n")) linhas.push(`      ${l}`);
+      linhas.push(`    ${v.toque.toUpperCase()} de ${rotuloAvaliador(nome)} (${v.palavrasDepois} palavras):`);
       for (const l of v.versao.corpo.split("\n")) linhas.push(`      ${l}`);
     }
   }

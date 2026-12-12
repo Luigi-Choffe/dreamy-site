@@ -15,6 +15,8 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  avisosDaReescrita,
+  cartaReescrita,
   contarPalavras,
   identidadesDe,
   preferencias,
@@ -33,6 +35,7 @@ import {
   type LetterIdeia,
   type LetterToqueSeguinte,
   type LetterVeredito,
+  type LetterVersoesDosToques,
 } from "@/lib/outbound/types";
 import { concordanciaDaRodada } from "@/lib/outbound/calibragem-escolhas";
 import { cn } from "@/lib/utils/cn";
@@ -63,6 +66,7 @@ import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
 import { chaveDoLote, memoriaLocal, type VersaoGuardada } from "./memoria-local";
 import {
   ensinadoNoLote,
+  faixaDoToque,
   fluxoInicial,
   passo,
   pendenciasDaCarta,
@@ -494,23 +498,30 @@ function CartaComoEmail({
 /** Faixa de palavras do t1 no guia v4 (GUIA-VOZ-V4.md, "A sequência"). */
 export const FAIXA_T1_V4 = { min: 80, max: 130 } as const;
 
-/** O original da carta, para comparar com a reescrita (coluna lateral no desktop, recolhido no celular). */
-function OriginalParaComparar({ carta, className }: { carta: CartaNaTela; className?: string }) {
+/** O original, para comparar com a reescrita (coluna lateral no desktop, recolhido no celular). */
+function OriginalParaComparar({
+  original,
+  className,
+}: {
+  original: { assunto: string; corpo: string };
+  className?: string;
+}) {
   return (
     <div className={className}>
-      <p className={ROTULO}>Original · {contarPalavras(carta.corpo)} palavras</p>
+      <p className={ROTULO}>Original · {contarPalavras(original.corpo)} palavras</p>
       <p className="mt-1.5 [font-family:Arial,Helvetica,sans-serif] text-small font-bold text-foreground">
-        {carta.assunto}
+        {original.assunto}
       </p>
       <p className="mt-2 [font-family:Arial,Helvetica,sans-serif] text-small leading-relaxed whitespace-pre-wrap text-foreground">
-        {carta.corpo}
+        {original.corpo}
       </p>
     </div>
   );
 }
 
 function Editor({
-  carta,
+  original,
+  toque,
   inicial,
   base,
   recuperado,
@@ -520,14 +531,17 @@ function Editor({
   aoGuardarRascunho,
   extra,
 }: {
-  carta: CartaNaTela;
+  /** O texto que veio (o t1 ou um toque seguinte). */
+  original: { assunto: string; corpo: string };
+  /** Ausente: o editor do t1 (assunto e corpo). Com ele: só o corpo do toque seguinte (o assunto é o Re: do t1). */
+  toque?: LetterToqueSeguinte;
   inicial: { assunto: string; corpo: string };
   /** O que já está gravado (a versão salva ou o original): igual a isto, não há rascunho a guardar. */
   base: { assunto: string; corpo: string };
   /** O texto inicial veio de um rascunho não salvo, guardado no navegador. */
   recuperado: boolean;
-  /** Faixa de palavras do guia para o corpo (ausente: sem faixa). */
-  faixa?: { min: number; max: number };
+  /** Faixa de palavras do guia para o corpo (ausente: sem faixa; sem `min`: só teto). */
+  faixa?: { min?: number; max: number };
   aoSalvar: (versao: { assunto: string; corpo: string }) => void;
   aoCancelar: () => void;
   /** Guarda o rascunho no navegador enquanto digita (`null` = nada a guardar). */
@@ -536,7 +550,8 @@ function Editor({
   extra?: (corpo: string) => React.ReactNode;
 }) {
   const id = useId();
-  const [assunto, setAssunto] = useState(inicial.assunto);
+  const comAssunto = toque === undefined;
+  const [assunto, setAssunto] = useState(comAssunto ? inicial.assunto : original.assunto);
   const [corpo, setCorpo] = useState(inicial.corpo);
   // "Voltar ao original" guarda o texto de antes para dar para desfazer.
   const [antesDeVoltar, setAntesDeVoltar] = useState<{ assunto: string; corpo: string } | null>(null);
@@ -555,25 +570,28 @@ function Editor({
     aoGuardarRascunho(igualABase ? null : { assunto, corpo });
   }, [assunto, corpo, base.assunto, base.corpo, aoGuardarRascunho]);
 
-  const antes = contarPalavras(carta.corpo);
+  const antes = contarPalavras(original.corpo);
   const depois = contarPalavras(corpo);
   const diferenca = depois - antes;
-  const igual = assunto.trim() === carta.assunto.trim() && corpo.trim() === carta.corpo.trim();
+  const igual = assunto.trim() === original.assunto.trim() && corpo.trim() === original.corpo.trim();
   const semMudanca = assunto.trim() === base.assunto.trim() && corpo.trim() === base.corpo.trim();
   const vazio = assunto.trim() === "" || corpo.trim() === "";
-  const foraDaFaixa = faixa ? depois < faixa.min || depois > faixa.max : false;
+  const foraDaFaixa = faixa ? depois < (faixa.min ?? 0) || depois > faixa.max : false;
+  const avisos = avisosDaReescrita(`${comAssunto ? assunto : ""}\n${corpo}`);
+  const nomeDoToque = toque ? toque.toUpperCase() : "";
+  const titulo = toque ? `Eu escreveria assim: ${nomeDoToque}` : "Eu escreveria assim";
   const salvar = () => {
     if (!vazio && !igual) aoSalvar({ assunto: assunto.trim(), corpo: corpo.trim() });
   };
   const voltarAoOriginal = () => {
     setAntesDeVoltar({ assunto, corpo });
-    setAssunto(carta.assunto);
-    setCorpo(carta.corpo);
+    setAssunto(original.assunto);
+    setCorpo(original.corpo);
   };
 
   return (
     <form
-      aria-label="Eu escreveria assim"
+      aria-label={titulo}
       onSubmit={(e) => {
         e.preventDefault();
         salvar();
@@ -590,10 +608,11 @@ function Editor({
       className="rounded-2xl border-2 border-foreground bg-white shadow-md"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-5 py-3 sm:px-8">
-        <p className="font-display text-body font-bold text-foreground">Eu escreveria assim</p>
+        <p className="font-display text-body font-bold text-foreground">{titulo}</p>
         <p className="text-xs text-foreground-muted">
-          É o sinal mais rico para o NIX: mostre como a carta deveria ser. O rascunho fica guardado enquanto você
-          escreve.
+          {toque
+            ? "Mostre como este toque deveria ser. Só o corpo muda; o rascunho fica guardado enquanto você escreve."
+            : "É o sinal mais rico para o NIX: mostre como a carta deveria ser. O rascunho fica guardado enquanto você escreve."}
         </p>
       </div>
       <div className="px-5 py-4 sm:px-8 sm:py-5">
@@ -606,34 +625,48 @@ function Editor({
           <summary className={cn("cursor-pointer rounded-sm text-small font-semibold text-foreground", FOCO)}>
             Ver o original para comparar
           </summary>
-          <OriginalParaComparar carta={carta} className="mt-3" />
+          <OriginalParaComparar original={original} className="mt-3" />
         </details>
-        <label htmlFor={`${id}-assunto`} className={ROTULO}>
-          Assunto
-        </label>
-        <input
-          id={`${id}-assunto`}
-          type="text"
-          value={assunto}
-          maxLength={300}
-          onChange={(e) => {
-            setAntesDeVoltar(null);
-            setAssunto(e.target.value);
-          }}
-          className={cn(
-            "mt-1 w-full rounded-lg border border-border-strong bg-white px-3 py-2 [font-family:Arial,Helvetica,sans-serif] text-[1.0625rem] font-bold text-foreground",
-            FOCO,
-          )}
-        />
+        {comAssunto ? (
+          <>
+            <label htmlFor={`${id}-assunto`} className={ROTULO}>
+              Assunto
+            </label>
+            <input
+              id={`${id}-assunto`}
+              type="text"
+              value={assunto}
+              maxLength={300}
+              onChange={(e) => {
+                setAntesDeVoltar(null);
+                setAssunto(e.target.value);
+              }}
+              className={cn(
+                "mt-1 w-full rounded-lg border border-border-strong bg-white px-3 py-2 [font-family:Arial,Helvetica,sans-serif] text-[1.0625rem] font-bold text-foreground",
+                FOCO,
+              )}
+            />
+          </>
+        ) : (
+          <div>
+            <p className={ROTULO}>Assunto</p>
+            <p className="mt-1 [font-family:Arial,Helvetica,sans-serif] text-[1.0625rem] font-bold text-foreground">
+              {original.assunto}
+            </p>
+            <p className="mt-0.5 text-xs text-foreground-muted">
+              Sai como resposta ao primeiro e-mail, então o assunto não muda.
+            </p>
+          </div>
+        )}
         <label htmlFor={`${id}-corpo`} className={cn(ROTULO, "mt-4 block")}>
-          Corpo do primeiro e-mail
+          {toque ? `Corpo do ${nomeDoToque}` : "Corpo do primeiro e-mail"}
         </label>
         <textarea
           id={`${id}-corpo`}
           ref={campo}
           value={corpo}
-          maxLength={8000}
-          rows={Math.min(24, Math.max(12, corpo.split("\n").length + 6))}
+          maxLength={toque ? 3000 : 8000}
+          rows={Math.min(24, Math.max(toque ? 8 : 12, corpo.split("\n").length + (toque ? 4 : 6)))}
           onChange={(e) => {
             setAntesDeVoltar(null);
             setCorpo(e.target.value);
@@ -650,12 +683,21 @@ function Editor({
               <span className={cn("font-semibold", foraDaFaixa ? "text-error" : "text-foreground")}>
                 {depois} palavras
               </span>
-              {faixa ? ` (o guia pede de ${faixa.min} a ${faixa.max})` : ""}
+              {faixa
+                ? faixa.min !== undefined
+                  ? ` (o guia pede de ${faixa.min} a ${faixa.max})`
+                  : ` (o guia pede até ${faixa.max})`
+                : ""}
               {diferenca === 0
                 ? ", o mesmo tamanho do original"
                 : `, ${Math.abs(diferenca)} a ${diferenca < 0 ? "menos" : "mais"} que o original`}
               {igual ? ". Nada mudou ainda." : "."}
             </p>
+            {avisos.map((a) => (
+              <p key={a} className="mt-1 rounded-md bg-warning-soft px-2 py-1 font-semibold text-foreground">
+                {a}
+              </p>
+            ))}
             {antesDeVoltar ? (
               <button
                 type="button"
@@ -834,6 +876,11 @@ function Resumo({
                       {c.primeiroNome ? ` · ${c.primeiroNome}` : ""}
                       {nota.motivos.length > 0 ? ` · ${nota.motivos.map(motivoEmFrase).join(", ")}` : ""}
                       {nota.versaoLuigi ? " · com a sua versão" : ""}
+                      {toquesReescritosDe(nota).length > 0
+                        ? ` · reescreveu ${toquesReescritosDe(nota)
+                            .map((t) => t.toUpperCase())
+                            .join(", ")}`
+                        : ""}
                     </span>
                   </span>
                   <button
@@ -913,7 +960,16 @@ function OQueVoceEnsinou({
       : []),
     { rotulo: "Com motivo", valor: String(e.comMotivo), nota: e.comMotivo === 1 ? "carta" : "cartas" },
     { rotulo: "Comentários", valor: String(e.comentarios) },
-    { rotulo: "Reescritas", valor: String(e.reescritas), nota: "o sinal mais rico" },
+    { rotulo: "Reescritas", valor: String(e.reescritas), nota: "do primeiro e-mail, o sinal mais rico" },
+    ...(TOQUES_SEGUINTES.some((t) => e.reescritasPorToque[t] > 0)
+      ? [
+          {
+            rotulo: "Toques reescritos",
+            valor: String(TOQUES_SEGUINTES.reduce((acc, t) => acc + e.reescritasPorToque[t], 0)),
+            nota: TOQUES_SEGUINTES.map((t) => `${t.toUpperCase()} ${e.reescritasPorToque[t]}`).join(" · "),
+          },
+        ]
+      : []),
     ...(e.comToques > 0 ? [{ rotulo: "Sequências julgadas", valor: String(e.comToques), nota: "t2 a t4" }] : []),
   ];
   return (
@@ -1030,26 +1086,46 @@ function ehToqueSeguinte(id: string): id is LetterToqueSeguinte {
   return (TOQUES_SEGUINTES as readonly string[]).includes(id);
 }
 
+/** Os toques seguintes que a nota reescreveu, na ordem. */
+function toquesReescritosDe(nota: { versoesDosToques?: LetterVersoesDosToques } | undefined): LetterToqueSeguinte[] {
+  const v = nota?.versoesDosToques;
+  return v ? TOQUES_SEGUINTES.filter((t) => Boolean(v[t])) : [];
+}
+
 /**
  * Os toques seguintes da sequência, cada um com "enviaria ou não" e nada mais
  * (PRD-PROSPECT §14, melhoria 5). Sem motivos obrigatórios: o veredito do t1 já
- * carrega o porquê; aqui a pergunta é só se a sequência se sustenta.
+ * carrega o porquê; aqui a pergunta é só se a sequência se sustenta. Cada toque
+ * também aceita "Eu escreveria assim" (só o corpo; o assunto é o Re: do t1).
  */
 function ToquesSeguintes({
+  idBase,
   toques,
   linkedin,
   vereditos,
+  versoes,
+  comRascunho,
   aoDecidir,
+  aoReescrever,
+  aoRemoverVersao,
 }: {
+  /** Prefixo dos ids: cada toque vira `${idBase}-toque-t2` (a tela volta para ele ao fechar o editor). */
+  idBase: string;
   toques: CartaNaTela["demaisToques"];
   /** Guia v4: a mensagem do LinkedIn, só para ler (sem veredito próprio). */
   linkedin?: string;
   vereditos: Partial<Record<LetterToqueSeguinte, LetterVeredito>>;
+  versoes: LetterVersoesDosToques;
+  /** Toques com rascunho de reescrita não salvo, guardado no navegador. */
+  comRascunho: Partial<Record<LetterToqueSeguinte, boolean>>;
   aoDecidir: (toque: LetterToqueSeguinte, veredito: LetterVeredito) => void;
+  aoReescrever: (toque: LetterToqueSeguinte) => void;
+  aoRemoverVersao: (toque: LetterToqueSeguinte) => void;
 }) {
   const avaliaveis = toques.filter((t) => ehToqueSeguinte(t.id));
   if (avaliaveis.length === 0 && !linkedin) return null;
   const feitos = avaliaveis.filter((t) => vereditos[t.id as LetterToqueSeguinte]).length;
+  const reescritos = avaliaveis.filter((t) => versoes[t.id as LetterToqueSeguinte]).length;
   return (
     <section
       aria-labelledby="toques-seguintes"
@@ -1060,7 +1136,9 @@ function ToquesSeguintes({
           E os toques seguintes?
         </h2>
         <p className="text-xs text-foreground-muted tabular-nums">
-          {feitos} de {avaliaveis.length} com veredito · opcional, sem motivo
+          {feitos} de {avaliaveis.length} com veredito
+          {reescritos > 0 ? ` · ${reescritos} ${reescritos === 1 ? "reescrito" : "reescritos"}` : ""} · opcional, sem
+          motivo
         </p>
       </div>
       <p className="mt-1 text-xs text-foreground-muted">
@@ -1069,42 +1147,124 @@ function ToquesSeguintes({
       {avaliaveis.map((t) => {
         const toque = t.id as LetterToqueSeguinte;
         const atual = vereditos[toque];
+        const versao = versoes[toque];
+        const nome = t.id.toUpperCase();
+        const faixa = faixaDoToque(toque);
+        const palavrasDaVersao = versao ? contarPalavras(versao.corpo) : 0;
         return (
-          <article key={t.id} className="mt-4 border-t border-border pt-4">
-            <p className={ROTULO}>
-              {t.id.toUpperCase()} · {t.offsetDays} {t.offsetDays === 1 ? "dia útil" : "dias úteis"} depois do anterior
-            </p>
+          <article
+            key={t.id}
+            id={`${idBase}-toque-${t.id}`}
+            aria-label={`${nome}${versao ? ", reescrito por você" : ""}`}
+            className="mt-4 scroll-mt-4 border-t border-border pt-4"
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <p className={ROTULO}>
+                {nome} · {t.offsetDays} {t.offsetDays === 1 ? "dia útil" : "dias úteis"} depois do anterior
+              </p>
+              {versao ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-foreground px-2 py-0.5 text-[0.6875rem] font-semibold text-background">
+                  <Icone nome="lapis" className="size-3" />
+                  Reescrito por você
+                </span>
+              ) : null}
+            </div>
             <p className="mt-1 [font-family:Arial,Helvetica,sans-serif] text-small font-semibold text-foreground">
               {t.assunto}
             </p>
             <p className="mt-1 max-w-[64ch] [font-family:Arial,Helvetica,sans-serif] text-[0.9375rem] leading-relaxed whitespace-pre-wrap text-foreground">
               {t.corpo}
             </p>
-            <p className="mt-1 text-xs text-foreground-subtle tabular-nums">{contarPalavras(t.corpo)} palavras</p>
-            <div role="group" aria-label={`Veredito do ${t.id.toUpperCase()}`} className="mt-3 flex flex-wrap gap-2">
-              {(["nao_enviaria", "enviaria"] as const).map((v) => {
-                const ativo = atual === v;
-                return (
+            <p className="mt-1 text-xs text-foreground-subtle tabular-nums">
+              {contarPalavras(t.corpo)} palavras
+              {faixa.min !== undefined
+                ? ` (o guia pede de ${faixa.min} a ${faixa.max})`
+                : ` (o guia pede até ${faixa.max})`}
+            </p>
+            {versao ? (
+              <details className="mt-3 rounded-xl border border-foreground/25 bg-surface px-4 py-3">
+                <summary
+                  data-foco-toque=""
+                  className={cn("cursor-pointer rounded-sm text-small font-semibold text-foreground", FOCO)}
+                >
+                  Ver minha versão{" "}
+                  <span className="font-normal text-foreground-muted tabular-nums">
+                    ({palavrasDaVersao} palavras, contra {contarPalavras(t.corpo)} do original)
+                  </span>
+                </summary>
+                <p className="mt-2 max-w-[64ch] [font-family:Arial,Helvetica,sans-serif] text-[0.9375rem] leading-relaxed whitespace-pre-wrap text-foreground">
+                  {versao.corpo}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
                   <button
-                    key={v}
                     type="button"
-                    aria-pressed={ativo}
-                    onClick={() => aoDecidir(toque, v)}
+                    onClick={() => aoReescrever(toque)}
                     className={cn(
-                      "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full border px-3.5 text-small font-semibold",
+                      "inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border-strong px-3.5 text-small font-semibold text-foreground hover:bg-surface-hover",
                       FOCO,
-                      ativo
-                        ? v === "enviaria"
-                          ? "border-brand-strong bg-brand-soft-strong text-foreground"
-                          : "border-error bg-error-soft text-error"
-                        : "border-border-strong text-foreground-muted hover:bg-surface-hover hover:text-foreground",
                     )}
                   >
-                    <Icone nome={v === "enviaria" ? "enviar" : "x"} className="size-4" />
-                    {VEREDITO[v].rotulo}
+                    <Icone nome="lapis" className="size-4" />
+                    {comRascunho[toque] ? "Continuar editando" : "Editar"}
+                    <span className="sr-only"> o {nome}</span>
                   </button>
-                );
-              })}
+                  <button
+                    type="button"
+                    onClick={() => aoRemoverVersao(toque)}
+                    className={cn(
+                      "inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border-strong px-3.5 text-small font-semibold text-foreground hover:bg-surface-hover",
+                      FOCO,
+                    )}
+                  >
+                    Remover<span className="sr-only"> minha versão do {nome}</span>
+                  </button>
+                </div>
+              </details>
+            ) : null}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div role="group" aria-label={`Veredito do ${nome}`} className="flex flex-wrap gap-2">
+                {(["nao_enviaria", "enviaria"] as const).map((v) => {
+                  const ativo = atual === v;
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      aria-pressed={ativo}
+                      onClick={() => aoDecidir(toque, v)}
+                      className={cn(
+                        "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full border px-3.5 text-small font-semibold",
+                        FOCO,
+                        ativo
+                          ? v === "enviaria"
+                            ? "border-brand-strong bg-brand-soft-strong text-foreground"
+                            : "border-error bg-error-soft text-error"
+                          : "border-border-strong text-foreground-muted hover:bg-surface-hover hover:text-foreground",
+                      )}
+                    >
+                      <Icone nome={v === "enviaria" ? "enviar" : "x"} className="size-4" />
+                      {VEREDITO[v].rotulo}
+                    </button>
+                  );
+                })}
+              </div>
+              {versao ? null : (
+                <button
+                  type="button"
+                  data-foco-toque=""
+                  onClick={() => aoReescrever(toque)}
+                  className={cn(
+                    "inline-flex min-h-10 items-center gap-1.5 rounded-full border-2 border-foreground bg-white px-3.5 text-small font-semibold text-foreground hover:bg-surface-hover",
+                    FOCO,
+                  )}
+                >
+                  <Icone nome="lapis" className="size-4" />
+                  {comRascunho[toque] ? "Continuar meu rascunho" : "Eu escreveria assim"}
+                  <span className="sr-only"> o {nome}</span>
+                </button>
+              )}
+              {!versao && comRascunho[toque] ? (
+                <span className="text-xs text-foreground-muted">há um rascunho seu não salvo</span>
+              ) : null}
             </div>
           </article>
         );
@@ -1193,7 +1353,14 @@ export function Calibrador({
   // A doação honesta: as notas dela (gravadas) e o rascunho da carta da tela, que também já foi gravado.
   const doacao = dadosDaDoacao(
     fluxo.avaliacoes,
-    atual ? { id: atual.id, veredito: rascunho.veredito, versao: rascunho.versao } : null,
+    atual
+      ? {
+          id: atual.id,
+          veredito: rascunho.veredito,
+          versao: rascunho.versao,
+          versoesDosToques: rascunho.versoesDosToques,
+        }
+      : null,
   );
   const kg = kgDoados(doacao, temporada.carregado.tema);
   // Fase 2 da temporada: o lote para o mapa e o quadro (só leitura do que já está na tela).
@@ -1203,7 +1370,14 @@ export function Calibrador({
           id: c.id,
           rotulo: c.empresa || `Carta ${i + 1}`,
           avaliada: Boolean(fluxo.avaliacoes[c.id]),
-          reescrita: Boolean(fluxo.avaliacoes[c.id]?.versaoLuigi) || (c.id === atual?.id && Boolean(rascunho.versao)),
+          // Uma carta reescrita em qualquer toque conta uma vez (a mesma regra da doação).
+          reescrita:
+            c.id === atual?.id && !fluxo.resumo
+              ? cartaReescrita({
+                  versaoLuigi: rascunho.versao ?? undefined,
+                  versoesDosToques: rascunho.versoesDosToques,
+                })
+              : cartaReescrita(fluxo.avaliacoes[c.id]),
         })),
         ...(!fluxo.resumo && atual ? { atualId: atual.id } : {}),
         cartas: cartas.map((c, i) => cartaParaQuadro(c, escolhas[c.id], i)),
@@ -1273,6 +1447,34 @@ export function Calibrador({
     },
     [chave, idNaTela],
   );
+
+  // Rascunho da reescrita de cada toque seguinte, também no navegador (um por toque).
+  const toqueEditando = fluxo.editando ? fluxo.editandoToque : undefined;
+  const [rascunhosDosToques, setRascunhosDosToques] = useState<{
+    id: string;
+    corpos: Partial<Record<LetterToqueSeguinte, string>>;
+  } | null>(null);
+  useEffect(() => {
+    if (!idNaTela) return;
+    const corpos: Partial<Record<LetterToqueSeguinte, string>> = {};
+    for (const t of TOQUES_SEGUINTES) {
+      const c = memoriaLocal.reescritaDoToque(chave, idNaTela, t);
+      if (c !== null) corpos[t] = c;
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage só existe depois da hidratação
+    setRascunhosDosToques({ id: idNaTela, corpos });
+  }, [chave, idNaTela, fluxo.editando]);
+  const corposGuardados = rascunhosDosToques?.id === idNaTela ? rascunhosDosToques.corpos : {};
+  const guardarReescritaDoToque = useCallback(
+    (versao: VersaoGuardada | null) => {
+      if (idNaTela && toqueEditando) {
+        memoriaLocal.guardarReescritaDoToque(chave, idNaTela, toqueEditando, versao ? versao.corpo : null);
+      }
+    },
+    [chave, idNaTela, toqueEditando],
+  );
+  // Fechou o editor de um toque: a tela volta para aquele toque (não para o topo da carta).
+  const ultimoToqueEditado = useRef<LetterToqueSeguinte | null>(null);
 
   // Aviso suave antes de seguir (nunca bloqueia): mostrado uma vez por carta.
   const [avisoNaCarta, setAvisoNaCarta] = useState<string | null>(null);
@@ -1348,6 +1550,22 @@ export function Calibrador({
   useEffect(() => {
     if (fase2) proximaRef.current?.focus({ preventScroll: true });
   }, [fase2, rascunho.veredito]);
+
+  useEffect(() => {
+    if (toqueEditando) {
+      ultimoToqueEditado.current = toqueEditando;
+      return;
+    }
+    const t = ultimoToqueEditado.current;
+    if (!t || fluxo.editando) return;
+    ultimoToqueEditado.current = null;
+    const quadro = window.requestAnimationFrame(() => {
+      const el = document.getElementById(`${id}-toque-${t}`);
+      el?.scrollIntoView({ block: "center", behavior: "auto" });
+      el?.querySelector<HTMLElement>("[data-foco-toque]")?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(quadro);
+  }, [toqueEditando, fluxo.editando, id]);
 
   // A doca é fixa no celular: a página reserva embaixo a altura que ela ocupar.
   useEffect(() => {
@@ -1444,6 +1662,7 @@ export function Calibrador({
   const motivos = rascunho.veredito ? MOTIVOS_AVALIACAO[rascunho.veredito] : [];
   const versaoPalavras = rascunho.versao ? contarPalavras(rascunho.versao.corpo) : 0;
   const ideiaDaCarta = atual?.ideias?.find((x) => x.escolhida)?.oQue;
+  const toqueOriginal = toqueEditando ? atual?.demaisToques.find((t) => t.id === toqueEditando) : undefined;
   const BOTAO_MIUDO = cn(
     "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3 text-xs font-semibold text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45",
     FOCO,
@@ -1611,10 +1830,50 @@ export function Calibrador({
       ) : (
         <div className="mt-5 grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1fr)_20.5rem]">
           <main className="min-w-0" data-calibrador-main="">
-            {fluxo.editando ? (
+            {fluxo.editando && toqueEditando && toqueOriginal ? (
+              <Editor
+                key={`${atual.id}-${toqueEditando}`}
+                original={{ assunto: toqueOriginal.assunto, corpo: toqueOriginal.corpo }}
+                toque={toqueEditando}
+                inicial={{
+                  assunto: toqueOriginal.assunto,
+                  corpo:
+                    corposGuardados[toqueEditando] ??
+                    rascunho.versoesDosToques[toqueEditando]?.corpo ??
+                    toqueOriginal.corpo,
+                }}
+                base={{
+                  assunto: toqueOriginal.assunto,
+                  corpo: rascunho.versoesDosToques[toqueEditando]?.corpo ?? toqueOriginal.corpo,
+                }}
+                recuperado={corposGuardados[toqueEditando] !== undefined}
+                faixa={faixaDoToque(toqueEditando)}
+                aoGuardarRascunho={guardarReescritaDoToque}
+                aoSalvar={(versao) => {
+                  const toque = toqueEditando;
+                  const ancora = temporadaAtiva ? document.activeElement : null;
+                  // A doação conta por carta: só a primeira reescrita da carta pede selo.
+                  const jaReescrita = cartaReescrita({
+                    versaoLuigi: rascunho.versao ?? undefined,
+                    versoesDosToques: rascunho.versoesDosToques,
+                  });
+                  const acao: Acao = { tipo: "salvarVersaoDoToque", toque, corpo: versao.corpo };
+                  const depois = passo(fluxo, acao).fluxo;
+                  if (!despachar(acao)) return;
+                  memoriaLocal.guardarReescritaDoToque(chave, atual.id, toque, null);
+                  setAviso(`Sua versão do ${toque.toUpperCase()} foi salva.`);
+                  if (temporadaAtiva) {
+                    // Para a temporada, reescrever um toque seguinte também é reescrever.
+                    temporada.reagir({ tipo: "reescreveu" }, ancora, avaliadasDepois(depois));
+                    if (!jaReescrita) temporada.pedirSelo(atual.id);
+                  }
+                }}
+                aoCancelar={() => despachar({ tipo: "fecharEditor" })}
+              />
+            ) : fluxo.editando ? (
               <Editor
                 key={atual.id}
-                carta={atual}
+                original={{ assunto: atual.assunto, corpo: atual.corpo }}
                 inicial={reescritaGuardada ?? rascunho.versao ?? { assunto: atual.assunto, corpo: atual.corpo }}
                 base={rascunho.versao ?? { assunto: atual.assunto, corpo: atual.corpo }}
                 recuperado={Boolean(reescritaGuardada)}
@@ -1760,10 +2019,20 @@ export function Calibrador({
             {rascunho.veredito && !fluxo.editando && (atual.demaisToques.length > 0 || atual.linkedin) ? (
               <ToquesSeguintes
                 key={`${atual.id}-seguintes`}
+                idBase={id}
                 toques={atual.demaisToques}
                 {...(atual.linkedin ? { linkedin: atual.linkedin } : {})}
                 vereditos={rascunho.toques}
+                versoes={rascunho.versoesDosToques}
+                comRascunho={Object.fromEntries(Object.keys(corposGuardados).map((t) => [t, true]))}
                 aoDecidir={(toque, veredito) => despachar({ tipo: "vereditoToque", toque, veredito })}
+                aoReescrever={(toque) => despachar({ tipo: "abrirEditor", toque })}
+                aoRemoverVersao={(toque) => {
+                  if (despachar({ tipo: "removerVersaoDoToque", toque })) {
+                    memoriaLocal.guardarReescritaDoToque(chave, atual.id, toque, null);
+                    setAviso(`Sua versão do ${toque.toUpperCase()} foi removida. O original segue valendo.`);
+                  }
+                }}
               />
             ) : null}
 
@@ -1933,7 +2202,13 @@ export function Calibrador({
           <aside aria-label="Sobre esta carta" className="flex min-w-0 flex-col gap-3">
             {fluxo.editando ? (
               <div className="hidden rounded-xl border border-border bg-surface px-4 py-3 lg:sticky lg:top-4 lg:block lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
-                <OriginalParaComparar carta={atual} />
+                <OriginalParaComparar
+                  original={
+                    toqueEditando && toqueOriginal
+                      ? { assunto: toqueOriginal.assunto, corpo: toqueOriginal.corpo }
+                      : { assunto: atual.assunto, corpo: atual.corpo }
+                  }
+                />
               </div>
             ) : rascunho.versao ? (
               <div className="rounded-xl border border-foreground/25 bg-surface px-4 py-3">
@@ -2039,8 +2314,8 @@ export function Calibrador({
                     : "A mensagem do LinkedIn"}
                 </summary>
                 <p className="mt-2 text-xs text-foreground-muted">
-                  Comece pelo primeiro e-mail. Depois do veredito dele, cada toque seguinte ganha um veredito rápido.
-                  Eles só saem se o lead não responder.
+                  Comece pelo primeiro e-mail. Depois do veredito dele, cada toque seguinte ganha um veredito rápido e o
+                  seu Eu escreveria assim. Eles só saem se o lead não responder.
                 </p>
                 {atual.demaisToques.map((t) => (
                   <div key={t.id} className="mt-3 border-t border-border pt-3">

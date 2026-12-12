@@ -223,6 +223,7 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
             motivos: nota.motivos,
             comentario: nota.comentario,
             versaoLuigi: nota.versaoLuigi,
+            versoesDosToques: nota.versoesDosToques,
             toques: nota.toques,
           }
         : undefined,

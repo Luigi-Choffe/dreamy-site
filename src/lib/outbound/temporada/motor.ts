@@ -162,21 +162,32 @@ export function salvarNaColecao(
  * A base honesta: as notas da pessoa no lote (já gravadas) e a carta da tela,
  * cujo veredito e versão vão para o banco no mesmo clique. Reescrita só conta
  * em carta com nota. Nunca conta clique decorativo.
+ *
+ * Reescrita conta por CARTA: o t1 ou qualquer toque seguinte (t2 a t4)
+ * reescrito faz a carta valer uma vez, nunca uma vez por toque.
  */
 export function dadosDaDoacao(
-  avaliacoes: Readonly<Record<string, { versaoLuigi?: unknown } | null | undefined>>,
-  atual?: { id: string; veredito?: unknown; versao?: unknown } | null,
+  avaliacoes: Readonly<
+    Record<string, { versaoLuigi?: unknown; versoesDosToques?: Readonly<Record<string, unknown>> } | null | undefined>
+  >,
+  atual?: {
+    id: string;
+    veredito?: unknown;
+    versao?: unknown;
+    versoesDosToques?: Readonly<Record<string, unknown>>;
+  } | null,
 ): { avaliadas: number; reescritas: number } {
+  const temToque = (v: Readonly<Record<string, unknown>> | undefined) => Boolean(v && Object.values(v).some(Boolean));
   const ids = new Set<string>();
   const reescritas = new Set<string>();
   for (const [id, nota] of Object.entries(avaliacoes)) {
     if (!nota) continue;
     ids.add(id);
-    if (nota.versaoLuigi) reescritas.add(id);
+    if (nota.versaoLuigi || temToque(nota.versoesDosToques)) reescritas.add(id);
   }
   if (atual && atual.veredito) {
     ids.add(atual.id);
-    if (atual.versao) reescritas.add(atual.id);
+    if (atual.versao || temToque(atual.versoesDosToques)) reescritas.add(atual.id);
     else reescritas.delete(atual.id);
   }
   return { avaliadas: ids.size, reescritas: reescritas.size };

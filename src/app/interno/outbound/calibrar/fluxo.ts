@@ -1,10 +1,12 @@
 import type { AvaliacaoEntrada, OperacaoDeAvaliacao } from "@/lib/outbound/calibragem";
+import { palavrasDoToque } from "@/lib/outbound/regras-carta";
 import {
   MOTIVOS_AVALIACAO,
   TOQUES_SEGUINTES,
   type LetterToqueSeguinte,
   type LetterVeredito,
   type LetterVereditosDosToques,
+  type LetterVersoesDosToques,
 } from "@/lib/outbound/types";
 
 /**
@@ -23,9 +25,18 @@ export interface Rascunho {
   versao: { assunto: string; corpo: string } | null;
   /** Veredito rápido do t2 ao t4, dado depois do veredito do t1. */
   toques: LetterVereditosDosToques;
+  /** "Eu escreveria assim" do t2 ao t4 (só o corpo), também depois do veredito do t1. */
+  versoesDosToques: LetterVersoesDosToques;
 }
 
-export const RASCUNHO_VAZIO: Rascunho = { veredito: null, motivos: [], comentario: "", versao: null, toques: {} };
+export const RASCUNHO_VAZIO: Rascunho = {
+  veredito: null,
+  motivos: [],
+  comentario: "",
+  versao: null,
+  toques: {},
+  versoesDosToques: {},
+};
 
 export interface Fluxo {
   /** A nota de cada carta como o navegador a conhece (otimista: pode ainda estar a caminho do banco). */
@@ -36,6 +47,8 @@ export interface Fluxo {
   feitas: string[];
   rascunho: Rascunho;
   editando: boolean;
+  /** Com `editando`: o toque seguinte aberto no editor. Ausente = o editor é do t1. */
+  editandoToque?: LetterToqueSeguinte;
   resumo: boolean;
 }
 
@@ -47,10 +60,13 @@ export type Acao =
   | { tipo: "comentario"; texto: string }
   /** Grava o rascunho como está (ao sair do campo de comentário, por exemplo). */
   | { tipo: "guardar" }
-  | { tipo: "abrirEditor" }
+  /** Sem `toque`, o editor do t1; com ele, o de um toque seguinte (só depois do veredito do t1). */
+  | { tipo: "abrirEditor"; toque?: LetterToqueSeguinte }
   | { tipo: "fecharEditor" }
   | { tipo: "salvarVersao"; versao: { assunto: string; corpo: string } }
   | { tipo: "removerVersao" }
+  | { tipo: "salvarVersaoDoToque"; toque: LetterToqueSeguinte; corpo: string }
+  | { tipo: "removerVersaoDoToque"; toque: LetterToqueSeguinte }
   | { tipo: "proxima" }
   | { tipo: "pular" }
   | { tipo: "desfazer" }
@@ -73,6 +89,7 @@ export function entradaDoRascunho(r: Rascunho): AvaliacaoEntrada | null {
     ...(comentario ? { comentario } : {}),
     ...(r.versao ? { versaoLuigi: r.versao } : {}),
     ...(Object.keys(r.toques).length > 0 ? { toques: { ...r.toques } } : {}),
+    ...(Object.keys(r.versoesDosToques).length > 0 ? { versoesDosToques: { ...r.versoesDosToques } } : {}),
   };
 }
 
@@ -84,6 +101,7 @@ function rascunhoDaNota(nota: AvaliacaoEntrada | undefined): Rascunho {
     comentario: nota.comentario ?? "",
     versao: nota.versaoLuigi ?? null,
     toques: { ...(nota.toques ?? {}) },
+    versoesDosToques: { ...(nota.versoesDosToques ?? {}) },
   };
 }
 
@@ -143,18 +161,47 @@ export function passo(fluxo: Fluxo, acao: Acao): Passo {
       return { fluxo: { ...fluxo, rascunho: { ...fluxo.rascunho, comentario: acao.texto } }, gravar: [] };
     case "guardar":
       return comRascunho(fluxo.rascunho);
-    case "abrirEditor":
-      return atual ? { fluxo: { ...fluxo, editando: true }, gravar: [] } : nada;
+    case "abrirEditor": {
+      if (!atual || fluxo.editando) return nada;
+      if (!acao.toque) return { fluxo: { ...fluxo, editando: true, editandoToque: undefined }, gravar: [] };
+      // Os toques seguintes só aparecem depois do veredito do t1: a reescrita deles também.
+      if (!fluxo.rascunho.veredito || !TOQUES_SEGUINTES.includes(acao.toque)) return nada;
+      return { fluxo: { ...fluxo, editando: true, editandoToque: acao.toque }, gravar: [] };
+    }
     case "fecharEditor":
-      return { fluxo: { ...fluxo, editando: false }, gravar: [] };
+      return { fluxo: { ...fluxo, editando: false, editandoToque: undefined }, gravar: [] };
     case "salvarVersao": {
       if (!atual) return nada;
       // Reescrever é dizer que do jeito que veio não saía: sem veredito ainda, vira "não enviaria" (ele pode trocar).
       const veredito = fluxo.rascunho.veredito ?? "nao_enviaria";
-      return comRascunho({ ...fluxo.rascunho, veredito, versao: acao.versao }, { editando: false });
+      return comRascunho(
+        { ...fluxo.rascunho, veredito, versao: acao.versao },
+        { editando: false, editandoToque: undefined },
+      );
     }
     case "removerVersao":
-      return comRascunho({ ...fluxo.rascunho, versao: null }, { editando: false });
+      return comRascunho({ ...fluxo.rascunho, versao: null }, { editando: false, editandoToque: undefined });
+    case "salvarVersaoDoToque": {
+      if (!atual || !fluxo.rascunho.veredito || !TOQUES_SEGUINTES.includes(acao.toque)) return nada;
+      const corpo = acao.corpo.trim();
+      if (corpo === "") return nada;
+      // Mesma leitura do t1: reescrever o toque é dizer que do jeito que veio ele não saía.
+      const toques = { ...fluxo.rascunho.toques };
+      toques[acao.toque] ??= "nao_enviaria";
+      return comRascunho(
+        {
+          ...fluxo.rascunho,
+          toques,
+          versoesDosToques: { ...fluxo.rascunho.versoesDosToques, [acao.toque]: { corpo } },
+        },
+        { editando: false, editandoToque: undefined },
+      );
+    }
+    case "removerVersaoDoToque": {
+      if (!atual || !fluxo.rascunho.versoesDosToques[acao.toque]) return nada;
+      const { [acao.toque]: _fora, ...versoesDosToques } = fluxo.rascunho.versoesDosToques;
+      return comRascunho({ ...fluxo.rascunho, versoesDosToques }, { editando: false, editandoToque: undefined });
+    }
     case "proxima": {
       const nota = entradaDoRascunho(fluxo.rascunho);
       if (!atual || !nota || fluxo.editando) return nada;
@@ -202,6 +249,7 @@ export function passo(fluxo: Fluxo, acao: Acao): Passo {
             comentario: anterior?.comentario ?? "",
             versao: anterior?.versaoLuigi ?? null,
             toques: { ...(anterior?.toques ?? {}) },
+            versoesDosToques: { ...(anterior?.versoesDosToques ?? {}) },
           },
           resumo: false,
         },
@@ -270,7 +318,12 @@ export interface EnsinadoNoLote {
   /** Cartas com pelo menos um motivo marcado. */
   comMotivo: number;
   comentarios: number;
+  /** Reescritas do t1. */
   reescritas: number;
+  /** Reescritas de cada toque seguinte (uma carta pode ter as três). */
+  reescritasPorToque: Record<LetterToqueSeguinte, number>;
+  /** Cartas com alguma reescrita (t1 ou toque seguinte): a mesma conta da doação. */
+  cartasReescritas: number;
   /** Cartas com veredito em pelo menos um toque seguinte (t2 a t4). */
   comToques: number;
   /** Assunto escolhido (inclui "nenhum"), entre as cartas que oferecem os três assuntos. */
@@ -293,6 +346,8 @@ export function ensinadoNoLote(
     comMotivo: 0,
     comentarios: 0,
     reescritas: 0,
+    reescritasPorToque: { t2: 0, t3: 0, t4: 0 },
+    cartasReescritas: 0,
     comToques: 0,
     assuntos: 0,
     comAssuntos: 0,
@@ -317,7 +372,24 @@ export function ensinadoNoLote(
     if (nota.motivos.length > 0) r.comMotivo += 1;
     if (nota.comentario?.trim()) r.comentarios += 1;
     if (nota.versaoLuigi) r.reescritas += 1;
+    let reescreveuToque = false;
+    for (const t of TOQUES_SEGUINTES) {
+      if (!nota.versoesDosToques?.[t]) continue;
+      r.reescritasPorToque[t] += 1;
+      reescreveuToque = true;
+    }
+    if (nota.versaoLuigi || reescreveuToque) r.cartasReescritas += 1;
     if (nota.toques && Object.keys(nota.toques).length > 0) r.comToques += 1;
   }
   return r;
+}
+
+/**
+ * Faixa de palavras de um toque seguinte no editor, lida das regras da carta
+ * (regras-carta.ts, as mesmas do revisor e do resumo de limites do guia v4):
+ * t2 e t3 só com teto; t4 com piso e teto.
+ */
+export function faixaDoToque(toque: LetterToqueSeguinte): { min?: number; max: number } {
+  const p = palavrasDoToque(toque);
+  return toque === "t4" ? { min: p.min, max: p.max } : { max: p.max };
 }

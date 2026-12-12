@@ -545,6 +545,13 @@ export interface LetterAvaliacao {
   /** "Eu escreveria assim": o t1 reescrito por ele. É o sinal mais rico da calibragem. */
   versaoLuigi?: { assunto: string; corpo: string };
   /**
+   * "Eu escreveria assim" dos toques seguintes (t2 a t4), por toque. Só o corpo:
+   * o assunto dos follow-ups sai como "Re:" do t1. Ausente = nenhum toque
+   * seguinte reescrito (toda nota antiga lê assim). O nome `versaoLuigi` do t1
+   * é histórico; aqui a nota já é de quem avalia (`avaliacoes[avaliador]`).
+   */
+  versoesDosToques?: LetterVersoesDosToques;
+  /**
    * Veredito rápido dos toques seguintes (PRD-PROSPECT §14, melhoria 5), dado
    * depois do veredito do t1 e sem motivos. `veredito` e `motivos` continuam
    * sendo só do t1. Ausente = os toques seguintes não foram avaliados.
@@ -588,6 +595,12 @@ export interface LetterEscolhaPar {
 export type LetterToqueSeguinte = Exclude<LetterToqueId, "t1">;
 export const TOQUES_SEGUINTES: readonly LetterToqueSeguinte[] = ["t2", "t3", "t4"];
 export type LetterVereditosDosToques = Partial<Record<LetterToqueSeguinte, LetterVeredito>>;
+
+/** A reescrita de um toque seguinte: só o corpo (o assunto é o "Re:" do t1). */
+export interface LetterVersaoDoToque {
+  corpo: string;
+}
+export type LetterVersoesDosToques = Partial<Record<LetterToqueSeguinte, LetterVersaoDoToque>>;
 
 /** Sequência escrita do zero para UM lead, a partir do dossiê redigido (dossie.ts). */
 export interface Letter {

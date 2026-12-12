@@ -160,6 +160,7 @@ describe("compararAvaliadores", () => {
       motivos: ["parece-ia"],
       comentario: "A [NOME] vai achar frio.",
       temVersao: false,
+      toquesReescritos: [],
     });
 
     const texto = relatorioDeComparacao(c);
