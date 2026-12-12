@@ -21,6 +21,8 @@ export interface ItemDoMapa {
   /** O nome que aparece no mapa (a empresa). Nunca e-mail. */
   rotulo: string;
   avaliada: boolean;
+  /** Fase 3: ela reescreveu esta carta (o canteiro planta dourado). */
+  reescrita?: boolean;
 }
 
 const ARRASTO_MIN = 6;
@@ -309,7 +311,11 @@ export function MapaDasCartas({
                     ) : null}
                     {nomeVisivel ? (
                       <text
-                        y={aqui ? (i % 2 ? 50 : -34) : i % 2 ? 36 : -24}
+                        y={aqui ? (i % 2 ? 60 : -40) : i % 2 ? 36 : -24}
+                        stroke="#f1e0b4"
+                        strokeWidth="5"
+                        strokeLinejoin="round"
+                        paintOrder="stroke"
                         textAnchor="middle"
                         fontSize={aqui ? 19 : 16}
                         fontStyle="italic"
@@ -320,7 +326,17 @@ export function MapaDasCartas({
                         {c.rotulo.length > 22 ? `${c.rotulo.slice(0, 21)}…` : c.rotulo}
                       </text>
                     ) : (
-                      <text y={i % 2 ? 32 : -20} textAnchor="middle" fontSize="13" fill={tinta} fillOpacity="0.35">
+                      <text
+                        y={i % 2 ? 32 : -20}
+                        textAnchor="middle"
+                        fontSize="13"
+                        fill={tinta}
+                        fillOpacity="0.45"
+                        stroke="#f1e0b4"
+                        strokeWidth="5"
+                        strokeLinejoin="round"
+                        paintOrder="stroke"
+                      >
                         {i + 1}
                       </text>
                     )}

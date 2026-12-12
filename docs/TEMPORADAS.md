@@ -236,6 +236,21 @@ Cada peça só existe se o tema tiver o bloco dela. Nenhuma cobre a carta: o map
 
 Ordem na tela: uma coisa por vez. Primeiro a reação do clique; depois o selo; por fim o paraquedas (no máximo 3 esperando). No desktop o paraquedas pousa no topo da coluna lateral; no celular, na faixa da barra fixa; na tela final, num cartão no canto de baixo.
 
+## Peças da fase 3
+
+Também opcionais, uma por bloco do tema. Nenhuma lê ou grava veredito, assunto, ideia ou edição; o que fica salvo vai no documento da temporada (`estrelas`, `visual`, `bichos`, `cortes`).
+
+| Efeito            | Bloco             | O que faz                                                                                                                                                                                                                          |
+| ----------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bastao-de-luz`   | `bastao`          | depois da reação de um marco, um bastão de luz pousa na margem (ou na faixa); ela arrasta para os lados ou usa as setas e um mar de luzes acende atrás; no fim, o mar completo com `fraseFinal`; `estrelas` colecionáveis no álbum |
+| `closet`          | `closet`          | cada item destrava com uma figurinha; ela escolhe o visual num painel do cantinho e o MORK usa nos balões e na tela final; item `chibi` põe linhas de velocidade e a `interjeicao` nas falas da reescrita                          |
+| (bichinhos)       | `bichinhos.nomes` | na primeira porção, ela batiza cada bichinho (com sugestões); os nomes entram nas falas (`{bicho1}`, `{bicho2}`, `{bichos}`), na faixa e no certificado de adoção da tela final, com botão de imprimir ou salvar em PDF            |
+| `canteiro`        | `canteiro`        | uma muda em pixel art por carta avaliada (reescrita vira dourada), calendário de estações com a `atual`; no fim, colheita animada                                                                                                  |
+| `caneca`          | `caneca`          | a caneca enche a cada `aCada` cartas (das notas reais); a `conquista` exige as figurinhas listadas e as canecas cheias, e dá a figurinha dela                                                                                      |
+| `caneta-vermelha` | `caneta`          | no editor, o "modo editora" mostra o original com as palavras cortadas riscadas (diff por palavra, só visual); as palavras salvas somam na temporada e passar do `limiar` dá a figurinha do `selo`                                 |
+
+Ordem na tela continua uma coisa por vez: reação, selo, bastão, paraquedas. O certificado imprime só ele mesmo (o resto da página some na impressão).
+
 ## Arte SVG: o que passa no saneamento
 
 **Passa:**

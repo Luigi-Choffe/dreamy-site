@@ -46,7 +46,7 @@ export function DesenhoDoParaquedas({ cor, tamanho = 110 }: { cor: string; taman
   );
 }
 
-function useLugar(): LugarDaReacao | null {
+export function useLugar(): LugarDaReacao | null {
   const [lugar, setLugar] = useState<LugarDaReacao | null>(null);
   useEffect(() => {
     const medir = () => setLugar(lugarSeguro(null));

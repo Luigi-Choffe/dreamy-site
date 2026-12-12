@@ -873,3 +873,74 @@
     transform: none;
   }
 }
+
+/* ─── Fase 3: bastão de luz, canteiro e caneta vermelha ─────────────────── */
+
+/* Palavra cortada: o risco vermelho é desenhado da esquerda para a direita. */
+.riscada {
+  color: #9b2234;
+  background-image: linear-gradient(#d0142f, #d0142f);
+  background-repeat: no-repeat;
+  background-position: 0 58%;
+  background-size: 100% 2px;
+  text-decoration: none;
+}
+.riscadaParada {
+  background-size: 100% 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .luzPisca {
+    animation: luzPisca 1.6s ease-in-out infinite;
+  }
+  .plantaCresce {
+    transform-box: view-box;
+    animation: plantaCresce 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+  .colhe {
+    animation: colhe 900ms ease-in-out both;
+  }
+  .riscada {
+    animation: risco 380ms cubic-bezier(0.6, 0, 0.3, 1) both;
+  }
+}
+
+@keyframes luzPisca {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes plantaCresce {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes colhe {
+  0% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-9px);
+  }
+  70% {
+    transform: translateY(2px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+@keyframes risco {
+  from {
+    background-size: 0% 2px;
+  }
+  to {
+    background-size: 100% 2px;
+  }
+}

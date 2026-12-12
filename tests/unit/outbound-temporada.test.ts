@@ -193,6 +193,9 @@ describe("persistência por avaliador (só experiência)", () => {
       quadro: {},
       selos: [],
       presentesAbertos: 0,
+      estrelas: 0,
+      bichos: [],
+      cortes: {},
     });
     const docs = salvarNaColecao([], "marina", lido, new Date("2026-12-11T12:00:00Z"));
     const outra = salvarNaColecao(docs, "ana", TEMPORADA_VAZIA, new Date("2026-12-11T12:00:00Z"));

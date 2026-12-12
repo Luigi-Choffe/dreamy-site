@@ -12,3 +12,4 @@ export * from "./mapa";
 export * from "./quadro";
 export * from "./traco";
 export * from "./paraquedas";
+export * from "./fase3";

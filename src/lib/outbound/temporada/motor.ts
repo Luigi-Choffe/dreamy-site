@@ -1,4 +1,13 @@
 import { AVALIADOR_PADRAO } from "../types";
+import {
+  conquistaPronta,
+  estrelasAte,
+  lerBichos,
+  lerCortes,
+  nomesDosBichos,
+  totalCortado,
+  visualDoMork,
+} from "./fase3";
 import type { OrigemDoPresente } from "./paraquedas";
 import { lerPosicoes, type PosicaoNoQuadro } from "./quadro";
 import { lerSelos, type SeloDesenhado } from "./traco";
@@ -42,6 +51,14 @@ export interface EstadoDaTemporada {
   selos: SeloDesenhado[];
   /** Fase 2: presentes de paraquedas já abertos. */
   presentesAbertos: number;
+  /** Fase 3: estrelas colecionadas (nunca diminuem, nem ao desfazer). */
+  estrelas: number;
+  /** Fase 3: o item do closet que o MORK está usando. */
+  visual?: string;
+  /** Fase 3: os nomes que ela deu aos bichinhos (na ordem das artes). */
+  bichos: string[];
+  /** Fase 3: palavras salvas (cortadas do original) por carta reescrita. */
+  cortes: Record<string, number>;
 }
 
 export const TEMPORADA_VAZIA: EstadoDaTemporada = Object.freeze({
@@ -55,6 +72,9 @@ export const TEMPORADA_VAZIA: EstadoDaTemporada = Object.freeze({
   quadro: {},
   selos: [],
   presentesAbertos: 0,
+  estrelas: 0,
+  bichos: [],
+  cortes: {},
 }) as EstadoDaTemporada;
 
 const ID_RE = /^[a-z0-9-]{1,40}$/;
@@ -71,7 +91,15 @@ const contagem = (n: unknown, max = 999) =>
 
 /** Lê o que veio do store ou da tela com defesa: campo estranho cai, número fora do limite é cortado. */
 export function lerEstado(raw: unknown): EstadoDaTemporada {
-  const vazio: EstadoDaTemporada = { ...TEMPORADA_VAZIA, figurinhas: {}, marcos: [], quadro: {}, selos: [] };
+  const vazio: EstadoDaTemporada = {
+    ...TEMPORADA_VAZIA,
+    figurinhas: {},
+    marcos: [],
+    quadro: {},
+    selos: [],
+    bichos: [],
+    cortes: {},
+  };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return vazio;
   const r = raw as Record<string, unknown>;
   const figurinhas: Record<string, number> = {};
@@ -102,6 +130,10 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     quadro: lerPosicoes(r.quadro),
     selos: lerSelos(r.selos),
     presentesAbertos: contagem(r.presentesAbertos),
+    estrelas: contagem(r.estrelas, 12),
+    ...(typeof r.visual === "string" && ID_RE.test(r.visual) ? { visual: r.visual } : {}),
+    bichos: lerBichos(r.bichos),
+    cortes: lerCortes(r.cortes),
   };
 }
 
@@ -195,7 +227,7 @@ export type EventoDaAvaliacao =
   | { tipo: "nao_enviaria" }
   | { tipo: "assunto" }
   | { tipo: "ideia" }
-  | { tipo: "reescreveu" }
+  | { tipo: "reescreveu"; cortes?: { letterId: string; palavras: number } }
   | { tipo: "avancou" }
   | { tipo: "alimentou" }
   | { tipo: "pausa"; aceitou: boolean }
@@ -224,6 +256,8 @@ export interface Resultado {
   oferecerPausa?: boolean;
   /** Fase 2: este evento é um momento forte que merece paraquedas. */
   presente?: OrigemDoPresente;
+  /** Fase 3: marco com bastão de luz para balançar. */
+  bastao?: boolean;
 }
 
 /** Fala em rodízio: a 1ª na 1ª vez, depois as outras (determinístico, sem sorteio). */
@@ -246,16 +280,15 @@ export function acessorioDoMork(
     .sort((a, b) => b.cartas - a.cartas)[0]?.acessorio;
 }
 
-export function aplicarEvento(
-  estado: EstadoDaTemporada,
-  evento: EventoDaAvaliacao,
-  ctx: Contexto,
-  tema: Tema,
-): Resultado {
+function aplicarEventoBase(estado: EstadoDaTemporada, evento: EventoDaAvaliacao, ctx: Contexto, tema: Tema): Resultado {
   let atual = estado;
   const novas: FigurinhaDoTema[] = [];
   const casaDaPessoa = (id: string | undefined) => tema.casas?.find((c) => c.id === id)?.nome;
-  const valores: Record<string, string | number> = { nome: ctx.nome, total: ctx.total };
+  const valores: Record<string, string | number> = {
+    nome: ctx.nome,
+    total: ctx.total,
+    ...nomesDosBichos(estado, tema),
+  };
   const casaAtual = casaDaPessoa(estado.casa);
   if (casaAtual) valores.casa = casaAtual;
   const ganhar = (id: string | undefined): number => {
@@ -361,6 +394,80 @@ export function aplicarEvento(
       };
     }
   }
+}
+
+/**
+ * O evento, com as camadas da fase 3 por cima da base: palavras salvas e selo
+ * da caneta, interjeição do visual chibi, estrelas, bastão nos marcos e a
+ * conquista da caneca. Continua PURO e sem nenhum dado de calibragem.
+ */
+export function aplicarEvento(
+  estado: EstadoDaTemporada,
+  evento: EventoDaAvaliacao,
+  ctx: Contexto,
+  tema: Tema,
+): Resultado {
+  const r = aplicarEventoBase(estado, evento, ctx, tema);
+  let atual = r.estado;
+  const novas = [...r.novas];
+  const extras: string[] = [];
+  let destaque = "";
+  let fala = r.fala;
+  const ganhar = (id: string | undefined) => {
+    const f = figurinhaDoTema(tema, id);
+    if (!f) return;
+    const antes = atual.figurinhas[f.id] ?? 0;
+    atual = { ...atual, figurinhas: { ...atual.figurinhas, [f.id]: antes + 1 } };
+    if (antes === 0) {
+      novas.push(f);
+      extras.push(`Figurinha ${f.rara ? "rara" : "nova"}: ${f.nome}.`);
+    }
+  };
+
+  if (evento.tipo === "reescreveu") {
+    const c = evento.cortes;
+    if (c && /^[\w-]{1,120}$/.test(c.letterId)) {
+      const antes = totalCortado(atual.cortes);
+      const cortes = lerCortes({ ...atual.cortes, [c.letterId]: c.palavras });
+      atual = { ...atual, cortes };
+      const caneta = tema.caneta;
+      if (caneta && antes < caneta.limiar && totalCortado(cortes) >= caneta.limiar) {
+        destaque ||= caneta.selo.titulo;
+        extras.push(caneta.selo.titulo);
+        ganhar(caneta.selo.figurinha);
+      }
+    }
+    const visual = visualDoMork(atual, tema);
+    if (visual?.chibi && tema.closet?.interjeicao && fala) fala = `${tema.closet.interjeicao} ${fala}`;
+  }
+
+  if (evento.tipo === "avancou") {
+    const cfg = tema.bastao?.estrelas;
+    const e = estrelasAte(ctx.avaliadas, cfg);
+    if (cfg && e > atual.estrelas) {
+      atual = { ...atual, estrelas: e };
+      extras.push(`${cfg.nome} ${e} de ${cfg.total}.`);
+    }
+  }
+
+  const conquista = tema.caneca?.conquista;
+  if (conquista && conquistaPronta(atual, ctx.avaliadas, tema)) {
+    destaque ||= conquista.titulo;
+    extras.push(conquista.titulo);
+    ganhar(conquista.figurinha);
+  }
+
+  // Conquista sem reação própria no clique: o MORK fala o título, para o cartão aparecer.
+  if (!r.reacao && !fala && destaque) fala = destaque;
+  const bastao = evento.tipo === "avancou" && Boolean(r.marco) && Boolean(tema.bastao);
+  return {
+    ...r,
+    estado: atual,
+    novas,
+    fala,
+    anuncio: [r.anuncio, ...extras].filter(Boolean).join(" "),
+    ...(bastao ? { bastao: true } : {}),
+  };
 }
 
 /** Quantas figurinhas distintas a pessoa tem, de quantas. */

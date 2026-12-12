@@ -42,6 +42,7 @@ import {
   artesNeutras,
   dadosDaDoacao,
   kgDoados,
+  palavrasCortadas,
   TEMA_NEUTRO,
   TEMPORADA_VAZIA,
   type EstadoDaTemporada,
@@ -57,6 +58,7 @@ import {
   type LoteDaTemporada,
   type Temporada,
 } from "./temporada/motor-cliente";
+import { ModoEditora } from "./temporada/fase3";
 import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
 import { fluxoInicial, passo, type Acao, type Fluxo } from "./fluxo";
 import { LeituraCalibragem, PlacarDaCalibragem } from "./leitura";
@@ -475,11 +477,14 @@ function Editor({
   inicial,
   aoSalvar,
   aoCancelar,
+  extra,
 }: {
   carta: CartaNaTela;
   inicial: { assunto: string; corpo: string };
   aoSalvar: (versao: { assunto: string; corpo: string }) => void;
   aoCancelar: () => void;
+  /** Temporada (fase 3): um painel só visual abaixo do corpo (modo editora). Não mexe no texto. */
+  extra?: (corpo: string) => React.ReactNode;
 }) {
   const id = useId();
   const [assunto, setAssunto] = useState(inicial.assunto);
@@ -556,6 +561,7 @@ function Editor({
             FOCO,
           )}
         />
+        {extra ? extra(corpo) : null}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <p className="text-xs text-foreground-muted tabular-nums" aria-live="polite">
             {depois} palavras
@@ -1001,6 +1007,7 @@ export function Calibrador({
           id: c.id,
           rotulo: c.empresa || `Carta ${i + 1}`,
           avaliada: Boolean(fluxo.avaliacoes[c.id]),
+          reescrita: Boolean(fluxo.avaliacoes[c.id]?.versaoLuigi) || (c.id === atual?.id && Boolean(rascunho.versao)),
         })),
         ...(!fluxo.resumo && atual ? { atualId: atual.id } : {}),
         cartas: cartas.map((c, i) => cartaParaQuadro(c, escolhas[c.id], i)),
@@ -1341,12 +1348,27 @@ export function Calibrador({
                   despachar({ tipo: "salvarVersao", versao });
                   setAviso("Sua versão foi salva.");
                   if (temporadaAtiva) {
-                    temporada.reagir({ tipo: "reescreveu" }, ancora, avaliadasDepois(depois));
+                    // Fase 3: as palavras que ela cortou do original (só contagem da temporada).
+                    temporada.reagir(
+                      {
+                        tipo: "reescreveu",
+                        cortes: { letterId: atual.id, palavras: palavrasCortadas(atual.corpo, versao.corpo) },
+                      },
+                      ancora,
+                      avaliadasDepois(depois),
+                    );
                     // Fase 2: a versão JÁ foi para a fila de gravação; o selo desenhado vem depois e é só álbum.
                     temporada.pedirSelo(atual.id);
                   }
                 }}
                 aoCancelar={() => despachar({ tipo: "fecharEditor" })}
+                {...(temporadaAtiva && temporada.carregado.tema.caneta
+                  ? {
+                      extra: (corpo: string) => (
+                        <ModoEditora temporada={temporada} letterId={atual.id} original={atual.corpo} corpo={corpo} />
+                      ),
+                    }
+                  : {})}
               />
             ) : (
               <>

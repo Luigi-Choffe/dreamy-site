@@ -172,6 +172,35 @@ export const temaSchema = z.object({
         .default([]),
       adotados: texto(80),
       rotuloAdotados: texto(24),
+      /**
+       * Fase 3. Batizar os bichinhos na primeira interação: um campo por arte,
+       * com sugestões. Os nomes entram nas falas ({bicho1}, {bicho2}, {bichos})
+       * e no certificado de adoção da tela final.
+       */
+      nomes: z
+        .object({
+          titulo: texto(60),
+          texto: texto(160),
+          botao: texto(24),
+          depois: texto(24),
+          /** Como chamar cada um enquanto não tem nome (na ordem das artes). */
+          padrao: z.array(texto(30)).min(1).max(3),
+          /** Rótulo do campo de cada um (na ordem das artes). */
+          rotulos: z.array(texto(30)).min(1).max(3),
+          sugestoes: z
+            .array(z.array(texto(20)).max(6))
+            .max(3)
+            .default([]),
+          certificado: z.object({
+            titulo: texto(60),
+            /** Marcadores: {nome}, {bichos}, {kg}, {ong}, {data}. */
+            texto: texto(320),
+            semOng: texto(60),
+            assinatura: texto(80),
+            botao: texto(40),
+          }),
+        })
+        .optional(),
     })
     .optional(),
   doacao: z
@@ -252,6 +281,100 @@ export const temaSchema = z.object({
       quando: z
         .object({ marco: z.boolean(), rara: z.boolean(), fim: z.boolean(), abertura: z.boolean() })
         .default({ marco: true, rara: true, fim: true, abertura: true }),
+    })
+    .optional(),
+  /**
+   * Fase 3. BASTÃO DE LUZ (efeito `bastao-de-luz`): nos marcos ela balança um
+   * bastão e um mar de luzes acende; no fim, o mar completo com `fraseFinal`.
+   * Estrelas colecionáveis: uma a cada `aCada` cartas, até `total`.
+   */
+  bastao: z
+    .object({
+      titulo: texto(60),
+      instrucao: texto(140),
+      pronto: texto(24),
+      cor: cor,
+      fraseFinal: texto(120),
+      balancos: z.number().int().min(2).max(20).default(6),
+      estrelas: z
+        .object({ total: z.number().int().min(1).max(12), aCada: z.number().int().min(1).max(10), nome: texto(30) })
+        .optional(),
+    })
+    .optional(),
+  /**
+   * Fase 3. CLOSET do MORK (efeito `closet`): cada item destrava com uma
+   * figurinha; o escolhido aparece no MORK dos balões e da tela final.
+   * `chibi`: o MORK pequeno com linhas de velocidade, e a `interjeicao` na reescrita.
+   */
+  closet: z
+    .object({
+      rotuloBotao: texto(24),
+      titulo: texto(60),
+      interjeicao: texto(20).optional(),
+      itens: z
+        .array(
+          z.object({
+            id: idSimples,
+            nome: texto(30),
+            figurinha: idSimples,
+            arte: nomeDeArte.optional(),
+            posicao: z.enum(["canto", "topo"]).default("canto"),
+            chibi: z.boolean().default(false),
+          }),
+        )
+        .min(1)
+        .max(8),
+    })
+    .optional(),
+  /**
+   * Fase 3. CANTEIRO (efeito `canteiro`): cada carta avaliada planta uma muda
+   * em pixel art; reescrita vira planta dourada; colheita no fim. Calendário de
+   * estações com a `atual` destacada.
+   */
+  canteiro: z
+    .object({
+      titulo: texto(40),
+      colheita: texto(140),
+      estacoes: z
+        .array(z.object({ nome: texto(20), texto: texto(60) }))
+        .min(2)
+        .max(6),
+      atual: z.number().int().min(0).max(5).default(0),
+    })
+    .optional(),
+  /**
+   * Fase 3. CANECA (efeito `caneca`): enche a cada `aCada` cartas. A conquista
+   * exige as figurinhas listadas e `canecasCheias` canecas; dá a `figurinha`.
+   */
+  caneca: z
+    .object({
+      rotulo: texto(30),
+      aCada: z.number().int().min(1).max(10).default(4),
+      conquista: z
+        .object({
+          titulo: texto(60),
+          figurinha: idSimples,
+          exige: z.object({
+            figurinhas: z.array(idSimples).max(4).default([]),
+            canecasCheias: z.number().int().min(0).max(10).default(1),
+          }),
+          /** Rótulo de cada exigência, para a lista de "falta". */
+          itens: z.array(texto(40)).max(5).default([]),
+        })
+        .optional(),
+    })
+    .optional(),
+  /**
+   * Fase 3. CANETA VERMELHA (efeito `caneta-vermelha`): no editor, o modo
+   * editora risca o que ela cortou do original (só visual). Palavras salvas
+   * somam na temporada; passar do `limiar` dá a figurinha do selo.
+   */
+  caneta: z
+    .object({
+      rotulo: texto(30),
+      contador: texto(30),
+      limiar: z.number().int().min(1).max(2000).default(30),
+      selo: z.object({ titulo: texto(60), figurinha: idSimples }),
     })
     .optional(),
   final: z.object({

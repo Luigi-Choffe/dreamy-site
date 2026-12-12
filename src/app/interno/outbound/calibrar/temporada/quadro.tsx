@@ -79,10 +79,19 @@ export function QuadroDeInvestigacao({
 
   if (!textos) return null;
 
-  // O quadro cresce com o LOTE (fixo), assim as posições salvas, em fração, não andam.
-  const ALTURA = Math.max(640, 80 + linhasDoQuadro(cartas.length) * ALTURA_DA_LINHA);
+  // As frações valem sobre a altura do LOTE inteiro (fixa): posição salva nunca anda. O que
+  // aparece é só a parte com fichas, e o quadro cresce conforme as fichas chegam (ou descem).
+  const altura = Math.max(640, 80 + linhasDoQuadro(cartas.length) * ALTURA_DA_LINHA);
+  const alturaVisivel = Math.min(
+    altura,
+    Math.max(
+      420,
+      80 + linhasDoQuadro(fichas.length) * ALTURA_DA_LINHA,
+      ...fichas.map((f) => f.pos.y * altura + ALTURA_DA_LINHA),
+    ),
+  );
   const larguraFicha = Math.round(largura * FRACAO_DA_FICHA);
-  const pino = (p: PosicaoNoQuadro) => ({ x: p.x * largura + larguraFicha / 2, y: p.y * ALTURA + 10 });
+  const pino = (p: PosicaoNoQuadro) => ({ x: p.x * largura + larguraFicha / 2, y: p.y * altura + 10 });
   const guardar = (id: string, pos: PosicaoNoQuadro) =>
     temporada.mudar((e) => ({ ...e, quadro: { ...e.quadro, [id]: limitarNoQuadro(pos) } }));
   const valores = { nome, total: cartas.length };
@@ -120,7 +129,7 @@ export function QuadroDeInvestigacao({
             aria-label="Quadro de investigação"
             className={cn("max-h-[72vh] overflow-auto", FOCO)}
           >
-            <div className={cn("relative", s.cortica)} style={{ width: largura, height: ALTURA }}>
+            <div className={cn("relative", s.cortica)} style={{ width: largura, height: alturaVisivel }}>
               {fichas.length === 0 ? (
                 <p className="absolute inset-x-0 top-1/3 mx-auto max-w-md rounded-xl bg-[#fffdf5] px-5 py-4 text-center text-small text-[#3b2a12] shadow-lg">
                   {preencher(textos.vazio, valores)}
@@ -130,7 +139,7 @@ export function QuadroDeInvestigacao({
                 aria-hidden
                 focusable="false"
                 width={largura}
-                height={ALTURA}
+                height={alturaVisivel}
                 className="pointer-events-none absolute inset-0 z-[1]"
               >
                 {fichas.slice(1).map((f, i) => {
@@ -167,7 +176,7 @@ export function QuadroDeInvestigacao({
                     )}
                     style={{
                       left: f.pos.x * largura,
-                      top: f.pos.y * ALTURA,
+                      top: f.pos.y * altura,
                       width: larguraFicha,
                       zIndex: topo === f.id ? 4 : 2,
                       rotate: `${inclinacao}deg`,
@@ -186,7 +195,7 @@ export function QuadroDeInvestigacao({
                       const dy = e.clientY - a.y0;
                       if (!a.moveu && Math.hypot(dx, dy) < 4) return;
                       a.moveu = true;
-                      const pos = moverFicha(a.base, dx / largura, dy / ALTURA);
+                      const pos = moverFicha(a.base, dx / largura, dy / altura);
                       setLocais((l) => ({ ...l, [f.id]: pos }));
                     }}
                     onPointerUp={() => {

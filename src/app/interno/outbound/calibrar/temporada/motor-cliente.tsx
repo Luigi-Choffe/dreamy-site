@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
-  acessorioDoMork,
   abrirPresente,
   aplicarEvento,
   duracaoDe,
@@ -29,10 +28,21 @@ import {
   type TemaCarregado,
 } from "@/lib/outbound/temporada";
 import { cn } from "@/lib/utils/cn";
-import { MorkCrt } from "../../mork-crt";
 import { gravarTemporadaAction } from "../actions";
 import { FOCO, lugarSeguro, useMovimentoReduzido, type LugarDaReacao } from "./comum";
 import { Arte, DesenhoDoEfeito } from "./efeitos";
+import {
+  BastaoNaTela,
+  BatizarBichinhos,
+  Caneca,
+  Canteiro,
+  CertificadoDeAdocao,
+  ClosetDoMork,
+  ConquistaDaCaneca,
+  EstrelasDaTemporada,
+  MarCompleto,
+  MorkVestido,
+} from "./fase3";
 import { MapaDasCartas, type ItemDoMapa } from "./mapa";
 import { ParaquedasNaTela } from "./paraquedas";
 import { QuadroDeInvestigacao } from "./quadro";
@@ -138,6 +148,11 @@ export interface Temporada {
   /** `d` vazio = selou sem desenhar (vale a arte do tema). */
   selar: (d: string) => void;
   fecharSelo: () => void;
+  /** Fase 3: o bastão de luz espera ser balançado (depois de um marco). */
+  bastao: boolean;
+  fecharBastao: () => void;
+  /** Fase 3: anúncio para o leitor de tela, sem mudar o estado. */
+  anunciar: (texto: string) => void;
 }
 
 export function useTemporada({
@@ -170,6 +185,7 @@ export function useTemporada({
   const reduzido = useMovimentoReduzido();
   const [presentes, setPresentes] = useState<Array<{ chave: number; origem: OrigemDoPresente }>>([]);
   const [seloPara, setSeloPara] = useState<string | null>(null);
+  const [bastao, setBastao] = useState(false);
 
   // Grava em segundo plano, agrupando cliques seguidos (nada recarrega).
   const salvar = useCallback(
@@ -237,6 +253,7 @@ export function useTemporada({
       if (r.anuncio) setAnuncio(r.anuncio);
       if (r.oferecerPausa) setPausa(true);
       if (evento.tipo === "alimentou" && r.reacao) setFelizAte(Date.now() + 1500);
+      if (r.bastao) setBastao(true);
       // Momento forte: um paraquedas entra na espera (no máximo 3; o presente só é decidido ao abrir).
       if (r.presente && presenteDe(r.presente, r.estado, carregado.tema)) {
         const origem = r.presente;
@@ -314,23 +331,16 @@ export function useTemporada({
     },
     selar,
     fecharSelo: () => setSeloPara(null),
+    bastao,
+    fecharBastao: () => setBastao(false),
+    anunciar: setAnuncio,
   };
   return { temporada, atual, anuncio, reduzido };
 }
 
-/** O MORK pequeno, com o acessório do último marco que tiver um. */
+/** O MORK pequeno, vestido pelo closet (ou com o acessório do último marco). */
 function MorkComAcessorio({ temporada, px }: { temporada: Temporada; px: number }) {
-  const acessorio = acessorioDoMork(temporada.estado, temporada.carregado.tema);
-  return (
-    <span aria-hidden className="relative inline-flex shrink-0">
-      <MorkCrt tamanho="sm" px={px} estado="ok" />
-      {acessorio ? (
-        <span className="absolute rotate-12" style={{ top: -px * 0.22, right: -px * 0.3 }}>
-          <Arte nome={acessorio} artes={temporada.carregado.artes} tamanho={Math.round(px * 0.6)} />
-        </span>
-      ) : null}
-    </span>
-  );
+  return <MorkVestido temporada={temporada} px={px} />;
 }
 
 /* ─── A camada das reações (fixa, decorativa) ─────────────────────────────── */
@@ -375,7 +385,8 @@ export function CamadaDaTemporada({
         : null}
       {/* Fase 2: uma coisa por vez. Primeiro a reação; depois o selo; por fim o paraquedas. */}
       {montado && !atual && temporada.seloPara ? <SeloDesenhadoNaTela temporada={temporada} /> : null}
-      {montado && !atual && !temporada.seloPara && temporada.presentes.length > 0 ? (
+      {montado && !atual && !temporada.seloPara && temporada.bastao ? <BastaoNaTela temporada={temporada} /> : null}
+      {montado && !atual && !temporada.seloPara && !temporada.bastao && temporada.presentes.length > 0 ? (
         <ParaquedasNaTela key={temporada.presenteChave} temporada={temporada} reduzido={reduzido} />
       ) : null}
     </>
@@ -581,6 +592,8 @@ export function CantinhoDaTemporada({
 }) {
   const id = useId();
   const [albumAberto, setAlbumAberto] = useState(false);
+  const [closetAberto, setClosetAberto] = useState(false);
+  const [batizando, setBatizando] = useState(false);
   const [agora, setAgora] = useState(0);
   const { estado, cores, carregado } = temporada;
   const { tema, artes } = carregado;
@@ -644,12 +657,21 @@ export function CantinhoDaTemporada({
         </div>
       ) : null}
 
+      {batizando ? <BatizarBichinhos temporada={temporada} aoFechar={() => setBatizando(false)} /> : null}
+
       <div className="flex flex-wrap items-end gap-x-5 gap-y-3 px-4 pt-3 pb-3 sm:px-5">
         {b ? (
-          <div aria-hidden className={cn("flex shrink-0 items-end gap-1", feliz && s.pula)}>
+          <div className={cn("flex shrink-0 items-end gap-1", feliz && s.pula)}>
             {b.artes.map((a, i) => (
-              <span key={a.arte} className={feliz ? undefined : s.respira} style={{ animationDelay: `${i * -1.3}s` }}>
-                <Arte nome={feliz && a.feliz ? a.feliz : a.arte} artes={artes} tamanho={58} />
+              <span key={a.arte} className="flex flex-col items-center">
+                <span aria-hidden className={feliz ? undefined : s.respira} style={{ animationDelay: `${i * -1.3}s` }}>
+                  <Arte nome={feliz && a.feliz ? a.feliz : a.arte} artes={artes} tamanho={58} />
+                </span>
+                {estado.bichos[i] ? (
+                  <span className="max-w-16 truncate text-[0.62rem] font-semibold" style={{ color: cores.acento }}>
+                    {estado.bichos[i]}
+                  </span>
+                ) : null}
               </span>
             ))}
           </div>
@@ -658,7 +680,8 @@ export function CantinhoDaTemporada({
         <div className="min-w-0 flex-1 basis-48">
           <div className="flex items-center gap-2.5">
             <Pote nivel={nivelDoPote(avaliadas, total)} cor={cores.acento} />
-            <div className="min-w-0">
+            {tema.caneca ? <Caneca temporada={temporada} avaliadas={avaliadas} /> : null}
+            <div className="min-w-0 flex-1">
               {d ? (
                 <p className="font-display text-body leading-none font-bold text-foreground tabular-nums">
                   {formatarKg(kg)}
@@ -670,6 +693,32 @@ export function CantinhoDaTemporada({
                 {b ? ` · ${bolsa} ${bolsa === 1 ? b.porcao.singular : b.porcao.plural} na bolsa` : ""}
               </p>
             </div>
+            <button
+              type="button"
+              aria-pressed={estado.som}
+              onClick={(e) => temporada.reagir({ tipo: "som", ligado: !estado.som }, e.currentTarget, avaliadas)}
+              className={cn(
+                "-mt-1 ml-auto grid size-10 shrink-0 place-items-center self-start rounded-full text-foreground-subtle hover:bg-surface-hover hover:text-foreground",
+                FOCO,
+              )}
+              title={estado.som ? "Desligar o som" : "Ligar o som"}
+            >
+              <span className="sr-only">{estado.som ? "Desligar o som" : "Ligar o som"}</span>
+              <svg viewBox="0 0 20 20" className="size-4" aria-hidden focusable="false">
+                <path d="M3 8h3l4-3v10l-4-3H3z" fill="currentColor" />
+                {estado.som ? (
+                  <path
+                    d="M13 7q2 3 0 6M15 5q4 5 0 10"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    fill="none"
+                    strokeLinecap="round"
+                  />
+                ) : (
+                  <path d="M13 8l4 4M17 8l-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                )}
+              </svg>
+            </button>
           </div>
           {d ? (
             <details className="mt-1.5 text-[0.7rem] text-foreground-subtle">
@@ -690,7 +739,11 @@ export function CantinhoDaTemporada({
             <button
               type="button"
               disabled={bolsa === 0}
-              onClick={(e) => temporada.reagir({ tipo: "alimentou" }, e.currentTarget, avaliadas)}
+              onClick={(e) => {
+                temporada.reagir({ tipo: "alimentou" }, e.currentTarget, avaliadas);
+                // Fase 3: na primeira interação com os bichinhos sem nome, ela pode batizá-los.
+                if (b.nomes && estado.bichos.every((n) => !n)) setBatizando(true);
+              }}
               className={cn(
                 "inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50",
                 FOCO,
@@ -699,6 +752,21 @@ export function CantinhoDaTemporada({
               title={bolsa === 0 ? "Avalie uma carta para ganhar uma porção" : "Servir uma porção da bolsa"}
             >
               {b.botao}
+            </button>
+          ) : null}
+          {tema.closet ? (
+            <button
+              type="button"
+              aria-expanded={closetAberto}
+              aria-controls={`${id}-closet`}
+              onClick={() => setClosetAberto((v) => !v)}
+              className={cn(
+                "inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border-strong px-2.5 pr-3.5 text-xs font-semibold text-foreground hover:bg-surface-hover",
+                FOCO,
+              )}
+            >
+              <MorkVestido temporada={temporada} px={22} />
+              {tema.closet.rotuloBotao}
             </button>
           ) : null}
           {tema.figurinhas.length > 0 ? (
@@ -718,38 +786,33 @@ export function CantinhoDaTemporada({
               </span>
             </button>
           ) : null}
-          <button
-            type="button"
-            aria-pressed={estado.som}
-            onClick={(e) => temporada.reagir({ tipo: "som", ligado: !estado.som }, e.currentTarget, avaliadas)}
-            className={cn(
-              "grid size-10 place-items-center rounded-full text-foreground-subtle hover:bg-surface-hover hover:text-foreground",
-              FOCO,
-            )}
-            title={estado.som ? "Desligar o som" : "Ligar o som"}
-          >
-            <span className="sr-only">{estado.som ? "Desligar o som" : "Ligar o som"}</span>
-            <svg viewBox="0 0 20 20" className="size-4" aria-hidden focusable="false">
-              <path d="M3 8h3l4-3v10l-4-3H3z" fill="currentColor" />
-              {estado.som ? (
-                <path
-                  d="M13 7q2 3 0 6M15 5q4 5 0 10"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  fill="none"
-                  strokeLinecap="round"
-                />
-              ) : (
-                <path d="M13 8l4 4M17 8l-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              )}
-            </svg>
-          </button>
         </div>
       </div>
+
+      {tema.canteiro && lote ? (
+        <div className="border-t px-4 py-2.5 sm:px-5" style={{ borderColor: `${cores.acento}22` }}>
+          <Canteiro temporada={temporada} itens={lote.itens} />
+        </div>
+      ) : null}
+
+      {closetAberto && tema.closet ? (
+        <div id={`${id}-closet`} className="border-t px-4 py-3 sm:px-5" style={{ borderColor: `${cores.acento}22` }}>
+          <ClosetDoMork temporada={temporada} />
+        </div>
+      ) : null}
 
       {albumAberto ? (
         <div id={`${id}-album`} className="border-t px-4 py-3 sm:px-5" style={{ borderColor: `${cores.acento}22` }}>
           <Album temporada={temporada} />
+          {tema.bastao?.estrelas || tema.caneca?.conquista ? (
+            <div
+              className="mt-3 flex flex-wrap gap-x-8 gap-y-3 border-t pt-3"
+              style={{ borderColor: `${cores.acento}22` }}
+            >
+              <EstrelasDaTemporada temporada={temporada} />
+              <ConquistaDaCaneca temporada={temporada} avaliadas={avaliadas} />
+            </div>
+          ) : null}
           {tema.selo ? (
             <div className="mt-3 border-t pt-3" style={{ borderColor: `${cores.acento}22` }}>
               <AlbumDeSelos temporada={temporada} {...(lote ? { rotulos: rotulosDo(lote) } : {})} />
@@ -1084,6 +1147,9 @@ export function FinalDaTemporada({
         ) : null}
       </div>
 
+      {tema.bastao && fechou ? <MarCompleto temporada={temporada} /> : null}
+      {fechou && tema.bichinhos?.nomes ? <CertificadoDeAdocao temporada={temporada} kg={kg} /> : null}
+
       {tema.final.recado.length > 0 ? (
         <div className="border-t px-5 py-4 sm:px-7" style={{ borderColor: `${cores.acento}22` }}>
           <div className="flex items-start gap-3">
@@ -1101,6 +1167,12 @@ export function FinalDaTemporada({
               ))}
             </div>
           </div>
+        </div>
+      ) : null}
+
+      {tema.canteiro && lote ? (
+        <div className="border-t px-5 py-4 sm:px-7" style={{ borderColor: `${cores.acento}22` }}>
+          <Canteiro temporada={temporada} itens={lote.itens} colher={fechou} />
         </div>
       ) : null}
 
@@ -1126,6 +1198,12 @@ export function FinalDaTemporada({
           {verAlbum ? (
             <div className="mt-3">
               <Album temporada={temporada} grande />
+              {tema.bastao?.estrelas || tema.caneca?.conquista ? (
+                <div className="mt-4 flex flex-wrap gap-x-8 gap-y-3">
+                  <EstrelasDaTemporada temporada={temporada} />
+                  <ConquistaDaCaneca temporada={temporada} avaliadas={avaliadas} />
+                </div>
+              ) : null}
               {tema.selo ? (
                 <div className="mt-4">
                   <AlbumDeSelos temporada={temporada} {...(lote ? { rotulos: rotulosDo(lote) } : {})} />
