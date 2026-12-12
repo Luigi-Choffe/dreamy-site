@@ -233,3 +233,91 @@ export function passo(fluxo: Fluxo, acao: Acao): Passo {
     }
   }
 }
+
+/**
+ * O que ainda deixaria a nota da carta mais rica, lido ANTES de seguir para a
+ * próxima. É só aviso (a tela nunca bloqueia): o primeiro "Próxima" mostra o
+ * que falta, o segundo segue assim mesmo.
+ * - `assunto`: a carta traz os três assuntos do guia v4 e nenhum foi escolhido;
+ * - `porque`: "não enviaria" sem motivo, sem comentário e sem reescrita (a nota
+ *   diz que não, mas não ensina o porquê).
+ */
+export type PendenciaDaCarta = "assunto" | "porque";
+
+export function pendenciasDaCarta(
+  rascunho: Pick<Rascunho, "veredito" | "motivos" | "comentario" | "versao">,
+  opcoes: { temAssuntos: boolean; assuntoEscolhido: boolean },
+): PendenciaDaCarta[] {
+  const out: PendenciaDaCarta[] = [];
+  if (opcoes.temAssuntos && !opcoes.assuntoEscolhido) out.push("assunto");
+  if (
+    rascunho.veredito === "nao_enviaria" &&
+    rascunho.motivos.length === 0 &&
+    rascunho.comentario.trim() === "" &&
+    !rascunho.versao
+  ) {
+    out.push("porque");
+  }
+  return out;
+}
+
+/** As contagens do que a pessoa ensinou no lote (tela final, antes da festa da temporada). */
+export interface EnsinadoNoLote {
+  avaliadas: number;
+  total: number;
+  enviaria: number;
+  naoEnviaria: number;
+  /** Cartas com pelo menos um motivo marcado. */
+  comMotivo: number;
+  comentarios: number;
+  reescritas: number;
+  /** Cartas com veredito em pelo menos um toque seguinte (t2 a t4). */
+  comToques: number;
+  /** Assunto escolhido (inclui "nenhum"), entre as cartas que oferecem os três assuntos. */
+  assuntos: number;
+  comAssuntos: number;
+  ideias: number;
+  comIdeias: number;
+}
+
+export function ensinadoNoLote(
+  cartas: ReadonlyArray<{ id: string; assuntosAlternativos?: unknown[]; ideias?: unknown[] }>,
+  avaliacoes: Fluxo["avaliacoes"],
+  escolhas: Readonly<Record<string, { assunto?: unknown; ideia?: unknown } | undefined>>,
+): EnsinadoNoLote {
+  const r: EnsinadoNoLote = {
+    avaliadas: 0,
+    total: cartas.length,
+    enviaria: 0,
+    naoEnviaria: 0,
+    comMotivo: 0,
+    comentarios: 0,
+    reescritas: 0,
+    comToques: 0,
+    assuntos: 0,
+    comAssuntos: 0,
+    ideias: 0,
+    comIdeias: 0,
+  };
+  for (const c of cartas) {
+    const nota = avaliacoes[c.id];
+    const escolha = escolhas[c.id];
+    if (c.assuntosAlternativos?.length === 3) {
+      r.comAssuntos += 1;
+      if (escolha?.assunto !== undefined) r.assuntos += 1;
+    }
+    if (c.ideias && c.ideias.length > 0) {
+      r.comIdeias += 1;
+      if (escolha?.ideia !== undefined) r.ideias += 1;
+    }
+    if (!nota) continue;
+    r.avaliadas += 1;
+    if (nota.veredito === "enviaria") r.enviaria += 1;
+    else r.naoEnviaria += 1;
+    if (nota.motivos.length > 0) r.comMotivo += 1;
+    if (nota.comentario?.trim()) r.comentarios += 1;
+    if (nota.versaoLuigi) r.reescritas += 1;
+    if (nota.toques && Object.keys(nota.toques).length > 0) r.comToques += 1;
+  }
+  return r;
+}

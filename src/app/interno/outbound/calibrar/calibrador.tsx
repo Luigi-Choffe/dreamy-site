@@ -60,7 +60,16 @@ import {
 } from "./temporada/motor-cliente";
 import { ModoEditora } from "./temporada/fase3";
 import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
-import { fluxoInicial, passo, type Acao, type Fluxo } from "./fluxo";
+import { chaveDoLote, memoriaLocal, type VersaoGuardada } from "./memoria-local";
+import {
+  ensinadoNoLote,
+  fluxoInicial,
+  passo,
+  pendenciasDaCarta,
+  type Acao,
+  type Fluxo,
+  type PendenciaDaCarta,
+} from "./fluxo";
 import { LeituraCalibragem, PlacarDaCalibragem } from "./leitura";
 
 /**
@@ -99,6 +108,8 @@ export interface CartaNaTela {
   ideias?: LetterIdeia[];
   /** A escolha rápida de quem está avaliando (assunto e ideia). */
   escolha?: EscolhaNaTela;
+  /** Guia v4: a mensagem do LinkedIn (sai depois do t1). Só leitura no Calibrador. */
+  linkedin?: string;
 }
 
 /** O que a outra pessoa do seletor respondeu, por carta: só a tela final usa (antes, enviesaria). */
@@ -123,6 +134,14 @@ const VEREDITO: Record<LetterVeredito, { rotulo: string; carimbo: string }> = {
   enviaria: { rotulo: "Enviaria", carimbo: "border-brand-strong text-brand-strong" },
   nao_enviaria: { rotulo: "Não enviaria", carimbo: "border-error text-error" },
 };
+
+/** As pendências em uma frase ("o assunto que você abriria e um motivo ou comentário"). */
+function textoDasPendencias(p: readonly PendenciaDaCarta[]): string {
+  const partes = p.map((x) =>
+    x === "assunto" ? "falta o assunto que você abriria" : "falta dizer por que não enviaria",
+  );
+  return partes.join(" e ");
+}
 
 // ─── Ícones ──────────────────────────────────────────────────────────────────
 
@@ -472,23 +491,55 @@ function CartaComoEmail({
 
 // ─── "Eu escreveria assim" ───────────────────────────────────────────────────
 
+/** Faixa de palavras do t1 no guia v4 (GUIA-VOZ-V4.md, "A sequência"). */
+export const FAIXA_T1_V4 = { min: 80, max: 130 } as const;
+
+/** O original da carta, para comparar com a reescrita (coluna lateral no desktop, recolhido no celular). */
+function OriginalParaComparar({ carta, className }: { carta: CartaNaTela; className?: string }) {
+  return (
+    <div className={className}>
+      <p className={ROTULO}>Original · {contarPalavras(carta.corpo)} palavras</p>
+      <p className="mt-1.5 [font-family:Arial,Helvetica,sans-serif] text-small font-bold text-foreground">
+        {carta.assunto}
+      </p>
+      <p className="mt-2 [font-family:Arial,Helvetica,sans-serif] text-small leading-relaxed whitespace-pre-wrap text-foreground">
+        {carta.corpo}
+      </p>
+    </div>
+  );
+}
+
 function Editor({
   carta,
   inicial,
+  base,
+  recuperado,
+  faixa,
   aoSalvar,
   aoCancelar,
+  aoGuardarRascunho,
   extra,
 }: {
   carta: CartaNaTela;
   inicial: { assunto: string; corpo: string };
+  /** O que já está gravado (a versão salva ou o original): igual a isto, não há rascunho a guardar. */
+  base: { assunto: string; corpo: string };
+  /** O texto inicial veio de um rascunho não salvo, guardado no navegador. */
+  recuperado: boolean;
+  /** Faixa de palavras do guia para o corpo (ausente: sem faixa). */
+  faixa?: { min: number; max: number };
   aoSalvar: (versao: { assunto: string; corpo: string }) => void;
   aoCancelar: () => void;
+  /** Guarda o rascunho no navegador enquanto digita (`null` = nada a guardar). */
+  aoGuardarRascunho: (versao: { assunto: string; corpo: string } | null) => void;
   /** Temporada (fase 3): um painel só visual abaixo do corpo (modo editora). Não mexe no texto. */
   extra?: (corpo: string) => React.ReactNode;
 }) {
   const id = useId();
   const [assunto, setAssunto] = useState(inicial.assunto);
   const [corpo, setCorpo] = useState(inicial.corpo);
+  // "Voltar ao original" guarda o texto de antes para dar para desfazer.
+  const [antesDeVoltar, setAntesDeVoltar] = useState<{ assunto: string; corpo: string } | null>(null);
   const campo = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -498,13 +549,26 @@ function Editor({
     el.setSelectionRange(0, 0);
   }, []);
 
+  // Rascunho automático: cada mudança vai para o navegador na hora (fechar a aba não perde nada).
+  useEffect(() => {
+    const igualABase = assunto.trim() === base.assunto.trim() && corpo.trim() === base.corpo.trim();
+    aoGuardarRascunho(igualABase ? null : { assunto, corpo });
+  }, [assunto, corpo, base.assunto, base.corpo, aoGuardarRascunho]);
+
   const antes = contarPalavras(carta.corpo);
   const depois = contarPalavras(corpo);
   const diferenca = depois - antes;
   const igual = assunto.trim() === carta.assunto.trim() && corpo.trim() === carta.corpo.trim();
+  const semMudanca = assunto.trim() === base.assunto.trim() && corpo.trim() === base.corpo.trim();
   const vazio = assunto.trim() === "" || corpo.trim() === "";
+  const foraDaFaixa = faixa ? depois < faixa.min || depois > faixa.max : false;
   const salvar = () => {
     if (!vazio && !igual) aoSalvar({ assunto: assunto.trim(), corpo: corpo.trim() });
+  };
+  const voltarAoOriginal = () => {
+    setAntesDeVoltar({ assunto, corpo });
+    setAssunto(carta.assunto);
+    setCorpo(carta.corpo);
   };
 
   return (
@@ -528,10 +592,22 @@ function Editor({
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-5 py-3 sm:px-8">
         <p className="font-display text-body font-bold text-foreground">Eu escreveria assim</p>
         <p className="text-xs text-foreground-muted">
-          Mexa no que quiser. O original fica guardado ao lado da sua versão.
+          É o sinal mais rico para o NIX: mostre como a carta deveria ser. O rascunho fica guardado enquanto você
+          escreve.
         </p>
       </div>
       <div className="px-5 py-4 sm:px-8 sm:py-5">
+        {recuperado ? (
+          <p role="status" className="mb-3 rounded-lg bg-brand-soft px-3 py-2 text-xs text-foreground">
+            Recuperamos o rascunho que você não tinha salvado.
+          </p>
+        ) : null}
+        <details className="mb-4 rounded-xl border border-border bg-surface px-4 py-3 lg:hidden">
+          <summary className={cn("cursor-pointer rounded-sm text-small font-semibold text-foreground", FOCO)}>
+            Ver o original para comparar
+          </summary>
+          <OriginalParaComparar carta={carta} className="mt-3" />
+        </details>
         <label htmlFor={`${id}-assunto`} className={ROTULO}>
           Assunto
         </label>
@@ -540,22 +616,28 @@ function Editor({
           type="text"
           value={assunto}
           maxLength={300}
-          onChange={(e) => setAssunto(e.target.value)}
+          onChange={(e) => {
+            setAntesDeVoltar(null);
+            setAssunto(e.target.value);
+          }}
           className={cn(
             "mt-1 w-full rounded-lg border border-border-strong bg-white px-3 py-2 [font-family:Arial,Helvetica,sans-serif] text-[1.0625rem] font-bold text-foreground",
             FOCO,
           )}
         />
         <label htmlFor={`${id}-corpo`} className={cn(ROTULO, "mt-4 block")}>
-          Corpo
+          Corpo do primeiro e-mail
         </label>
         <textarea
           id={`${id}-corpo`}
           ref={campo}
           value={corpo}
           maxLength={8000}
-          rows={Math.min(22, Math.max(10, corpo.split("\n").length + 6))}
-          onChange={(e) => setCorpo(e.target.value)}
+          rows={Math.min(24, Math.max(12, corpo.split("\n").length + 6))}
+          onChange={(e) => {
+            setAntesDeVoltar(null);
+            setCorpo(e.target.value);
+          }}
           className={cn(
             "mt-1 w-full resize-y rounded-lg border border-border-strong bg-white px-3 py-2.5 [font-family:Arial,Helvetica,sans-serif] text-[1rem] leading-[1.65] text-foreground sm:text-[1.0625rem]",
             FOCO,
@@ -563,13 +645,42 @@ function Editor({
         />
         {extra ? extra(corpo) : null}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <p className="text-xs text-foreground-muted tabular-nums" aria-live="polite">
-            {depois} palavras
-            {diferenca === 0
-              ? ", o mesmo tamanho do original"
-              : `, ${Math.abs(diferenca)} a ${diferenca < 0 ? "menos" : "mais"} que o original`}
-            {igual ? ". Nada mudou ainda." : ""}
-          </p>
+          <div className="text-xs text-foreground-muted tabular-nums">
+            <p aria-live="polite">
+              <span className={cn("font-semibold", foraDaFaixa ? "text-error" : "text-foreground")}>
+                {depois} palavras
+              </span>
+              {faixa ? ` (o guia pede de ${faixa.min} a ${faixa.max})` : ""}
+              {diferenca === 0
+                ? ", o mesmo tamanho do original"
+                : `, ${Math.abs(diferenca)} a ${diferenca < 0 ? "menos" : "mais"} que o original`}
+              {igual ? ". Nada mudou ainda." : "."}
+            </p>
+            {antesDeVoltar ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAssunto(antesDeVoltar.assunto);
+                  setCorpo(antesDeVoltar.corpo);
+                  setAntesDeVoltar(null);
+                }}
+                className={cn("mt-1 rounded-sm font-semibold text-foreground underline underline-offset-2", FOCO)}
+              >
+                Desfazer: trazer de volta o meu texto
+              </button>
+            ) : !igual ? (
+              <button
+                type="button"
+                onClick={voltarAoOriginal}
+                className={cn(
+                  "mt-1 rounded-sm text-foreground-muted underline underline-offset-2 hover:text-foreground",
+                  FOCO,
+                )}
+              >
+                Voltar ao original
+              </button>
+            ) : null}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -579,7 +690,7 @@ function Editor({
                 FOCO,
               )}
             >
-              Cancelar <Tecla className="ml-1">Esc</Tecla>
+              {semMudanca ? "Fechar" : "Fechar sem salvar"} <Tecla className="ml-1">Esc</Tecla>
             </button>
             <button
               type="submit"
@@ -589,10 +700,15 @@ function Editor({
                 FOCO,
               )}
             >
-              Salvar minha versão
+              Salvar minha versão <Tecla className="ml-1">⌘ Enter</Tecla>
             </button>
           </div>
         </div>
+        {!semMudanca ? (
+          <p className="mt-2 text-right text-xs text-foreground-subtle">
+            Fechar sem salvar não apaga: o rascunho volta quando você abrir de novo.
+          </p>
+        ) : null}
       </div>
     </form>
   );
@@ -669,6 +785,7 @@ function Resumo({
         </div>
       ) : null}
 
+      <OQueVoceEnsinou cartas={cartas} fluxo={fluxo} escolhas={escolhas} />
       {temporada ? (
         <FinalDaTemporada
           temporada={temporada.api}
@@ -757,6 +874,66 @@ function Resumo({
         </p>
       </section>
     </div>
+  );
+}
+
+/**
+ * Tela final, antes da festa da temporada: as contagens do que a pessoa
+ * ensinou neste lote (vereditos, assuntos, ideias, motivos, comentários,
+ * reescritas). Só leitura do que já está na tela.
+ */
+function OQueVoceEnsinou({
+  cartas,
+  fluxo,
+  escolhas,
+}: {
+  cartas: CartaNaTela[];
+  fluxo: Fluxo;
+  escolhas: Record<string, EscolhaNaTela>;
+}) {
+  const e = ensinadoNoLote(cartas, fluxo.avaliacoes, escolhas);
+  if (e.avaliadas === 0) return null;
+  const itens: Array<{ rotulo: string; valor: string; nota?: string }> = [
+    {
+      rotulo: "Cartas com veredito",
+      valor: `${e.avaliadas} de ${e.total}`,
+      nota: `${e.enviaria} enviaria, ${e.naoEnviaria} não`,
+    },
+    ...(e.comAssuntos > 0
+      ? [
+          {
+            rotulo: "Assuntos escolhidos",
+            valor: `${e.assuntos} de ${e.comAssuntos}`,
+            nota: "vão para o teste do primeiro envio",
+          },
+        ]
+      : []),
+    ...(e.comIdeias > 0
+      ? [{ rotulo: "Ideias marcadas", valor: `${e.ideias} de ${e.comIdeias}`, nota: "opcional" }]
+      : []),
+    { rotulo: "Com motivo", valor: String(e.comMotivo), nota: e.comMotivo === 1 ? "carta" : "cartas" },
+    { rotulo: "Comentários", valor: String(e.comentarios) },
+    { rotulo: "Reescritas", valor: String(e.reescritas), nota: "o sinal mais rico" },
+    ...(e.comToques > 0 ? [{ rotulo: "Sequências julgadas", valor: String(e.comToques), nota: "t2 a t4" }] : []),
+  ];
+  return (
+    <section
+      aria-labelledby="o-que-ensinou"
+      className="rounded-2xl border border-border bg-surface px-5 py-4 shadow-sm"
+    >
+      <h2 id="o-que-ensinou" className="font-display text-h4 font-bold">
+        O que você ensinou neste lote
+      </h2>
+      <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        {itens.map((i) => (
+          <div key={i.rotulo} className="rounded-xl border border-border bg-white px-4 py-3">
+            <dt className="text-xs font-semibold text-foreground-muted">{i.rotulo}</dt>
+            <dd className="mt-0.5 font-display text-h4 font-bold text-foreground tabular-nums">{i.valor}</dd>
+            {i.nota ? <dd className="text-xs text-foreground-muted">{i.nota}</dd> : null}
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
@@ -860,15 +1037,18 @@ function ehToqueSeguinte(id: string): id is LetterToqueSeguinte {
  */
 function ToquesSeguintes({
   toques,
+  linkedin,
   vereditos,
   aoDecidir,
 }: {
   toques: CartaNaTela["demaisToques"];
+  /** Guia v4: a mensagem do LinkedIn, só para ler (sem veredito próprio). */
+  linkedin?: string;
   vereditos: Partial<Record<LetterToqueSeguinte, LetterVeredito>>;
   aoDecidir: (toque: LetterToqueSeguinte, veredito: LetterVeredito) => void;
 }) {
   const avaliaveis = toques.filter((t) => ehToqueSeguinte(t.id));
-  if (avaliaveis.length === 0) return null;
+  if (avaliaveis.length === 0 && !linkedin) return null;
   const feitos = avaliaveis.filter((t) => vereditos[t.id as LetterToqueSeguinte]).length;
   return (
     <section
@@ -894,8 +1074,13 @@ function ToquesSeguintes({
             <p className={ROTULO}>
               {t.id.toUpperCase()} · {t.offsetDays} {t.offsetDays === 1 ? "dia útil" : "dias úteis"} depois do anterior
             </p>
-            <p className="mt-1 text-small font-semibold text-foreground">{t.assunto}</p>
-            <p className="mt-1 max-w-[64ch] text-small whitespace-pre-wrap text-foreground">{t.corpo}</p>
+            <p className="mt-1 [font-family:Arial,Helvetica,sans-serif] text-small font-semibold text-foreground">
+              {t.assunto}
+            </p>
+            <p className="mt-1 max-w-[64ch] [font-family:Arial,Helvetica,sans-serif] text-[0.9375rem] leading-relaxed whitespace-pre-wrap text-foreground">
+              {t.corpo}
+            </p>
+            <p className="mt-1 text-xs text-foreground-subtle tabular-nums">{contarPalavras(t.corpo)} palavras</p>
             <div role="group" aria-label={`Veredito do ${t.id.toUpperCase()}`} className="mt-3 flex flex-wrap gap-2">
               {(["nao_enviaria", "enviaria"] as const).map((v) => {
                 const ativo = atual === v;
@@ -924,6 +1109,17 @@ function ToquesSeguintes({
           </article>
         );
       })}
+      {linkedin ? (
+        <article className="mt-4 border-t border-border pt-4">
+          <p className={ROTULO}>LinkedIn · sai depois do primeiro e-mail</p>
+          <p className="mt-1 max-w-[64ch] text-[0.9375rem] leading-relaxed whitespace-pre-wrap text-foreground">
+            {linkedin}
+          </p>
+          <p className="mt-1 text-xs text-foreground-subtle">
+            Só para ler. Se algo nela incomodar, conte no comentário.
+          </p>
+        </article>
+      ) : null}
     </section>
   );
 }
@@ -1030,6 +1226,64 @@ export function Calibrador({
     return true;
   };
 
+  // Memória do navegador (memoria-local.ts): recarregar no meio de uma carta volta para ela.
+  const chave = chaveDoLote(isDemo, lote, avaliador);
+  const fluxoRef = useRef(fluxo);
+  useEffect(() => {
+    fluxoRef.current = fluxo;
+  }, [fluxo]);
+  const retomou = useRef(false);
+  useEffect(() => {
+    if (retomou.current) return;
+    retomou.current = true;
+    if (abrirNoResumo) return;
+    const aberta = memoriaLocal.cartaAberta(chave);
+    const f = fluxoRef.current;
+    if (!aberta || !f.avaliacoes[aberta] || f.fila[0] === aberta) return;
+    const r = passo(f, { tipo: "rever", id: aberta });
+    if (r.fluxo !== f) setFluxo(r.fluxo);
+  }, [abrirNoResumo, chave]);
+  // A carta da tela com veredito e ainda sem "Próxima" é a que volta depois de recarregar.
+  const abertaComNota = !fluxo.resumo && atual && rascunho.veredito ? atual.id : null;
+  useEffect(() => {
+    if (!retomou.current) return;
+    memoriaLocal.guardarCartaAberta(chave, abertaComNota);
+  }, [chave, abertaComNota]);
+
+  // Comentário: grava sozinho um instante depois de parar de digitar (antes, só ao sair do campo).
+  const comentarioDaTela = rascunho.comentario;
+  useEffect(() => {
+    const t = window.setTimeout(() => enfileirar(passo(fluxoRef.current, { tipo: "guardar" }).gravar), 900);
+    return () => window.clearTimeout(t);
+  }, [comentarioDaTela, enfileirar]);
+
+  // Rascunho da reescrita guardado no navegador (só da carta na tela).
+  const [rascunhoDaReescrita, setRascunhoDaReescrita] = useState<{ id: string; versao: VersaoGuardada } | null>(null);
+  const idNaTela = atual?.id ?? null;
+  useEffect(() => {
+    if (!idNaTela) return;
+    const v = memoriaLocal.reescrita(chave, idNaTela);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage só existe depois da hidratação
+    setRascunhoDaReescrita(v ? { id: idNaTela, versao: v } : null);
+  }, [chave, idNaTela, fluxo.editando]);
+  const reescritaGuardada = rascunhoDaReescrita?.id === idNaTela ? rascunhoDaReescrita?.versao : undefined;
+  const guardarReescrita = useCallback(
+    (versao: VersaoGuardada | null) => {
+      if (idNaTela) memoriaLocal.guardarReescrita(chave, idNaTela, versao);
+    },
+    [chave, idNaTela],
+  );
+
+  // Aviso suave antes de seguir (nunca bloqueia): mostrado uma vez por carta.
+  const [avisoNaCarta, setAvisoNaCarta] = useState<string | null>(null);
+  const pendencias = atual
+    ? pendenciasDaCarta(rascunho, {
+        temAssuntos: atual.assuntosAlternativos?.length === 3,
+        assuntoEscolhido: escolhas[atual.id]?.assunto !== undefined,
+      })
+    : [];
+  const avisando = Boolean(atual && avisoNaCarta === atual.id && pendencias.length > 0);
+
   /** A contagem honesta logo depois de uma ação (o fluxo é puro: dá para calcular antes). */
   const avaliadasDepois = (depois: Fluxo): number => {
     const id = depois.fila[0];
@@ -1052,6 +1306,11 @@ export function Calibrador({
     }
   };
   const proxima = () => {
+    if (atual && rascunho.veredito && pendencias.length > 0 && avisoNaCarta !== atual.id) {
+      setAvisoNaCarta(atual.id);
+      setAviso(`Antes de seguir: ${textoDasPendencias(pendencias)}. Próxima de novo segue assim mesmo.`);
+      return;
+    }
     const ancora = temporadaAtiva ? proximaRef.current : null;
     const depois = passo(fluxo, { tipo: "proxima" }).fluxo;
     if (!despachar({ tipo: "proxima" })) return;
@@ -1072,6 +1331,17 @@ export function Calibrador({
     window.scrollTo({ top: 0 });
     tituloRef.current?.focus({ preventScroll: true });
   }, [cartaNaTela]);
+
+  // Tela final: começa do topo (com o resumo do que ela ensinou), não no meio herdado da última carta.
+  const naTelaFinal = fluxo.resumo || !atual;
+  const primeiraPintura = useRef(true);
+  useEffect(() => {
+    if (primeiraPintura.current) {
+      primeiraPintura.current = false;
+      return;
+    }
+    if (naTelaFinal) window.scrollTo({ top: 0 });
+  }, [naTelaFinal]);
 
   // Veredito dado: o foco vai para "Próxima", então Enter segue em frente.
   const fase2 = Boolean(rascunho.veredito) && !fluxo.editando && !fluxo.resumo;
@@ -1104,6 +1374,8 @@ export function Calibrador({
     if (temporadaAtiva && !temporada.estado.aberturaVista) return;
     if (e.altKey || e.defaultPrevented) return;
     const alvo = e.target as HTMLElement | null;
+    // Janela aberta por cima (mapa, quadro, selo, álbum): os atalhos não agem na carta escondida atrás.
+    if (alvo?.closest?.('[role="dialog"]') || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
     const digitando =
       alvo instanceof HTMLInputElement ||
       alvo instanceof HTMLTextAreaElement ||
@@ -1171,6 +1443,7 @@ export function Calibrador({
   const podeDesfazer = Boolean(rascunho.veredito) || fluxo.feitas.length > 0;
   const motivos = rascunho.veredito ? MOTIVOS_AVALIACAO[rascunho.veredito] : [];
   const versaoPalavras = rascunho.versao ? contarPalavras(rascunho.versao.corpo) : 0;
+  const ideiaDaCarta = atual?.ideias?.find((x) => x.escolhida)?.oQue;
   const BOTAO_MIUDO = cn(
     "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3 text-xs font-semibold text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45",
     FOCO,
@@ -1192,6 +1465,7 @@ export function Calibrador({
             atual={reacaoAtual}
             anuncio={anuncioDaTemporada}
             reduzido={reduzido}
+            semLateral={fluxo.resumo || !atual}
           />
           {!temporada.estado.aberturaVista && !fluxo.resumo ? (
             <AberturaDaTemporada
@@ -1341,11 +1615,16 @@ export function Calibrador({
               <Editor
                 key={atual.id}
                 carta={atual}
-                inicial={rascunho.versao ?? { assunto: atual.assunto, corpo: atual.corpo }}
+                inicial={reescritaGuardada ?? rascunho.versao ?? { assunto: atual.assunto, corpo: atual.corpo }}
+                base={rascunho.versao ?? { assunto: atual.assunto, corpo: atual.corpo }}
+                recuperado={Boolean(reescritaGuardada)}
+                {...(atual.assuntosAlternativos?.length === 3 ? { faixa: FAIXA_T1_V4 } : {})}
+                aoGuardarRascunho={guardarReescrita}
                 aoSalvar={(versao) => {
                   const ancora = temporadaAtiva ? document.activeElement : null;
                   const depois = passo(fluxo, { tipo: "salvarVersao", versao }).fluxo;
                   despachar({ tipo: "salvarVersao", versao });
+                  guardarReescrita(null);
                   setAviso("Sua versão foi salva.");
                   if (temporadaAtiva) {
                     // Fase 3: as palavras que ela cortou do original (só contagem da temporada).
@@ -1390,6 +1669,8 @@ export function Calibrador({
                   aoMudar={(nova) => setEscolhas((e) => ({ ...e, [atual.id]: nova }))}
                   avaliador={avaliador}
                   isDemo={isDemo}
+                  idDoAssunto={`${id}-assunto-alvo`}
+                  destacarAssunto={avisando && pendencias.includes("assunto")}
                   {...(temporadaAtiva
                     ? {
                         aoReagir: (campo: "assunto" | "ideia", botao: Element) =>
@@ -1397,7 +1678,100 @@ export function Calibrador({
                       }
                     : {})}
                 />
-                {/* Temporada: progresso, doação (se o tema tiver) e álbum, junto da carta. */}
+                {/* Depois do veredito: o porquê (motivos e comentário), no fluxo da página, logo abaixo das escolhas. */}
+                {rascunho.veredito ? (
+                  <section
+                    id={`${id}-porque`}
+                    aria-labelledby={`${id}-porque-titulo`}
+                    className={cn(
+                      "mt-4 rounded-2xl border bg-white px-5 py-4 shadow-sm motion-safe:animate-fade-in sm:px-8",
+                      avisando && pendencias.includes("porque") ? "border-error" : "border-border-strong/60",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                      <h3 id={`${id}-porque-titulo`} className="font-display text-body font-bold text-foreground">
+                        {rascunho.veredito === "enviaria" ? "Por que enviaria?" : "Por que não enviaria?"}
+                      </h3>
+                      <p className="text-xs text-foreground-subtle">
+                        marque quantos quiser<span className="hidden lg:inline">, ou use os números</span>
+                      </p>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="Motivos, marque quantos quiser"
+                      className="mt-3 flex flex-wrap gap-1.5 sm:gap-2"
+                    >
+                      {motivos.map((m, i) => {
+                        const marcado = rascunho.motivos.includes(m.id);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            aria-pressed={marcado}
+                            data-enter-segue
+                            onClick={() => despachar({ tipo: "motivo", id: m.id })}
+                            className={cn(
+                              "inline-flex min-h-10 items-center gap-1 rounded-full border px-3 text-small font-semibold sm:gap-1.5",
+                              FOCO,
+                              marcado
+                                ? "border-foreground bg-foreground text-background"
+                                : "border-border-strong bg-white text-foreground hover:bg-surface-hover",
+                            )}
+                          >
+                            {marcado ? <Icone nome="visto" className="size-3.5" /> : null}
+                            {m.rotulo}
+                            <Tecla>{i + 1}</Tecla>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <label htmlFor={`${id}-comentario`} className={cn(ROTULO, "mt-4 block")}>
+                      Comentário <span className="font-normal tracking-normal normal-case">(opcional)</span>
+                    </label>
+                    <textarea
+                      id={`${id}-comentario`}
+                      ref={comentarioRef}
+                      rows={2}
+                      maxLength={2000}
+                      value={rascunho.comentario}
+                      placeholder="O que pesou? Ex.: a ideia é boa, mas a abertura soa como anúncio."
+                      onChange={(e) => despachar({ tipo: "comentario", texto: e.target.value })}
+                      onBlur={() => despachar({ tipo: "guardar" })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          proxima();
+                        }
+                      }}
+                      className={cn(
+                        "mt-1 block [field-sizing:content] max-h-48 min-h-16 w-full resize-y rounded-xl border border-border-strong bg-white px-3 py-2.5 text-small leading-relaxed text-foreground placeholder:text-foreground-subtle",
+                        FOCO,
+                      )}
+                    />
+                    <p className="mt-1 text-xs text-foreground-subtle">
+                      Grava sozinho enquanto você escreve. Enter segue para a próxima; Shift com Enter quebra a linha.
+                    </p>
+                  </section>
+                ) : null}
+              </>
+            )}
+
+            {/* Toques seguintes: veredito rápido, só depois do veredito do primeiro e-mail. */}
+            {rascunho.veredito && !fluxo.editando && (atual.demaisToques.length > 0 || atual.linkedin) ? (
+              <ToquesSeguintes
+                key={`${atual.id}-seguintes`}
+                toques={atual.demaisToques}
+                {...(atual.linkedin ? { linkedin: atual.linkedin } : {})}
+                vereditos={rascunho.toques}
+                aoDecidir={(toque, veredito) => despachar({ tipo: "vereditoToque", toque, veredito })}
+              />
+            ) : null}
+
+            {fluxo.editando ? null : (
+              <>
+                {/* Temporada: o presente do paraquedas pousa aqui no celular, no fluxo, longe dos botões. */}
+                {temporadaAtiva ? <div data-paraquedas-fluxo="" className="mt-4 empty:hidden lg:hidden" /> : null}
+                {/* Temporada: progresso, doação (se o tema tiver) e álbum, depois da tarefa. */}
                 {temporadaAtiva ? (
                   <CantinhoDaTemporada
                     temporada={temporada}
@@ -1419,17 +1793,7 @@ export function Calibrador({
               </>
             )}
 
-            {/* Toques seguintes: veredito rápido, só depois do veredito do primeiro e-mail. */}
-            {rascunho.veredito && !fluxo.editando && atual.demaisToques.length > 0 ? (
-              <ToquesSeguintes
-                key={`${atual.id}-seguintes`}
-                toques={atual.demaisToques}
-                vereditos={rascunho.toques}
-                aoDecidir={(toque, veredito) => despachar({ tipo: "vereditoToque", toque, veredito })}
-              />
-            ) : null}
-
-            {/* Doca de decisão: fixa embaixo no celular, logo abaixo da carta no desktop. */}
+            {/* Doca de decisão: fixa embaixo no celular, presa ao pé da tela no desktop. Só o essencial. */}
             {fluxo.editando ? null : (
               <div
                 ref={docaRef}
@@ -1440,13 +1804,25 @@ export function Calibrador({
                 {temporadaAtiva ? <div data-faixa-temporada="" /> : null}
                 {rascunho.veredito === null ? (
                   <div>
+                    {atual.assuntosAlternativos?.length === 3 ? (
+                      <p
+                        className={cn(
+                          "mb-2 text-center text-xs text-foreground-muted",
+                          // No celular, só nas primeiras cartas: depois a barra volta a ser só os dois botões.
+                          jaAvaliadas >= 2 && "hidden lg:block",
+                        )}
+                      >
+                        <span className="font-semibold text-foreground">Critério do guia:</span> enviaria se a ideia é
+                        desta empresa, soa como gente e o convite é leve.
+                      </p>
+                    ) : null}
                     <div className="grid grid-cols-2 gap-3">
                       <button
                         type="button"
                         data-veredito="nao_enviaria"
                         onClick={() => decidir("nao_enviaria")}
                         className={cn(
-                          "inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-foreground px-3 font-display text-body font-bold text-background transition-transform duration-(--duration-fast) hover:opacity-90 active:scale-[0.98] motion-reduce:transition-none",
+                          "inline-flex min-h-13 items-center justify-center gap-2 rounded-2xl bg-foreground px-3 font-display text-body font-bold text-background transition-transform duration-(--duration-fast) hover:opacity-90 active:scale-[0.98] motion-reduce:transition-none",
                           FOCO,
                         )}
                       >
@@ -1459,7 +1835,7 @@ export function Calibrador({
                         data-veredito="enviaria"
                         onClick={() => decidir("enviaria")}
                         className={cn(
-                          "inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-brand px-3 font-display text-body font-bold text-brand-ink transition-transform duration-(--duration-fast) hover:bg-brand-hover active:scale-[0.98] motion-reduce:transition-none",
+                          "inline-flex min-h-13 items-center justify-center gap-2 rounded-2xl bg-brand px-3 font-display text-body font-bold text-brand-ink transition-transform duration-(--duration-fast) hover:bg-brand-hover active:scale-[0.98] motion-reduce:transition-none",
                           FOCO,
                         )}
                       >
@@ -1468,110 +1844,86 @@ export function Calibrador({
                         <Tecla className="ml-1">→</Tecla>
                       </button>
                     </div>
-                    <p className="mt-2 text-center text-xs text-foreground-muted lg:hidden">
-                      Toque num botão ou arraste a carta para o lado.
-                    </p>
+                    {jaAvaliadas === 0 && posicao === 1 ? (
+                      <p className="mt-2 text-center text-xs text-foreground-muted lg:hidden">
+                        Toque num botão ou arraste a carta para o lado.
+                      </p>
+                    ) : null}
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-3 lg:p-1">
-                    <div role="group" aria-label="Veredito" className="grid grid-cols-2 gap-2">
-                      {(["nao_enviaria", "enviaria"] as const).map((v) => {
-                        const ativo = rascunho.veredito === v;
-                        return (
-                          <button
-                            key={v}
-                            type="button"
-                            aria-pressed={ativo}
-                            data-enter-segue
-                            data-veredito={v}
-                            onClick={() => decidir(v)}
-                            className={cn(
-                              "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full border px-3 text-small font-semibold",
-                              FOCO,
-                              ativo
-                                ? v === "enviaria"
-                                  ? "border-brand-strong bg-brand-soft-strong text-foreground"
-                                  : "border-error bg-error-soft text-error"
-                                : "border-border-strong text-foreground-muted hover:bg-surface-hover hover:text-foreground",
-                            )}
-                          >
-                            <Icone nome={v === "enviaria" ? "enviar" : "x"} className="size-4" />
-                            {VEREDITO[v].rotulo}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div
-                      role="group"
-                      aria-label="Motivos, marque quantos quiser"
-                      className="flex flex-wrap gap-1.5 sm:gap-2"
-                    >
-                      {motivos.map((m, i) => {
-                        const marcado = rascunho.motivos.includes(m.id);
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            aria-pressed={marcado}
-                            data-enter-segue
-                            onClick={() => despachar({ tipo: "motivo", id: m.id })}
-                            className={cn(
-                              "inline-flex min-h-9 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold sm:gap-1.5 sm:px-3 sm:text-small",
-                              FOCO,
-                              marcado
-                                ? "border-foreground bg-foreground text-background"
-                                : "border-border-strong bg-white text-foreground hover:bg-surface-hover",
-                            )}
-                          >
-                            {marcado ? <Icone nome="visto" className="size-3.5" /> : null}
-                            {m.rotulo}
-                            <Tecla>{i + 1}</Tecla>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-end gap-2">
-                      <div className="min-w-0 flex-1">
-                        <label htmlFor={`${id}-comentario`} className="sr-only">
-                          Comentário, se quiser
-                        </label>
-                        <textarea
-                          id={`${id}-comentario`}
-                          ref={comentarioRef}
-                          rows={1}
-                          maxLength={2000}
-                          value={rascunho.comentario}
-                          placeholder="Comentário, se quiser"
-                          onChange={(e) => despachar({ tipo: "comentario", texto: e.target.value })}
-                          onBlur={() => despachar({ tipo: "guardar" })}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && !e.shiftKey) {
-                              e.preventDefault();
-                              proxima();
-                            }
-                          }}
-                          className={cn(
-                            "block [field-sizing:content] max-h-28 min-h-11 w-full resize-none rounded-xl border border-border-strong bg-white px-3 py-2.5 text-small text-foreground placeholder:text-foreground-subtle",
-                            FOCO,
-                          )}
-                        />
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center gap-2">
+                      <div role="group" aria-label="Veredito" className="grid min-w-0 flex-1 grid-cols-2 gap-2">
+                        {(["nao_enviaria", "enviaria"] as const).map((v) => {
+                          const ativo = rascunho.veredito === v;
+                          return (
+                            <button
+                              key={v}
+                              type="button"
+                              aria-pressed={ativo}
+                              data-enter-segue
+                              data-veredito={v}
+                              onClick={() => decidir(v)}
+                              className={cn(
+                                "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border px-2 text-xs font-semibold whitespace-nowrap sm:text-small",
+                                FOCO,
+                                ativo
+                                  ? v === "enviaria"
+                                    ? "border-brand-strong bg-brand-soft-strong text-foreground"
+                                    : "border-error bg-error-soft text-error"
+                                  : "border-border-strong text-foreground-muted hover:bg-surface-hover hover:text-foreground",
+                              )}
+                            >
+                              <Icone nome={v === "enviaria" ? "enviar" : "x"} className="hidden size-4 sm:block" />
+                              {VEREDITO[v].rotulo}
+                            </button>
+                          );
+                        })}
                       </div>
                       <button
                         ref={proximaRef}
                         type="button"
                         onClick={proxima}
                         className={cn(
-                          "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-foreground px-5 font-display text-body font-bold text-background hover:opacity-90 active:scale-[0.98] sm:px-6",
+                          "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-foreground px-4 font-display text-body font-bold text-background hover:opacity-90 active:scale-[0.98] sm:px-6",
                           FOCO,
                         )}
                       >
-                        {fluxo.fila.length > 1 ? "Próxima" : "Concluir"}
+                        {avisando ? "Seguir assim" : fluxo.fila.length > 1 ? "Próxima" : "Concluir"}
                         <Icone nome="seta" />
                         <Tecla>Enter</Tecla>
                       </button>
                     </div>
+                    {pendencias.length > 0 ? (
+                      <p
+                        className={cn(
+                          "rounded-lg px-3 py-1.5 text-xs",
+                          avisando ? "bg-warning-soft font-semibold text-foreground" : "text-foreground-muted",
+                        )}
+                      >
+                        {avisando ? "Antes de seguir: " : "Para a nota ensinar mais: "}
+                        {pendencias.map((pd, i) => (
+                          <span key={pd}>
+                            {i > 0 ? " e " : ""}
+                            <a
+                              href={pd === "assunto" ? `#${id}-assunto-alvo` : `#${id}-porque`}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                const alvo = document.getElementById(
+                                  pd === "assunto" ? `${id}-assunto-alvo` : `${id}-porque`,
+                                );
+                                alvo?.scrollIntoView({ block: "center", behavior: reduzido ? "auto" : "smooth" });
+                                if (pd === "porque") comentarioRef.current?.focus({ preventScroll: true });
+                              }}
+                              className={cn("rounded-sm underline underline-offset-2", FOCO)}
+                            >
+                              {pd === "assunto" ? "escolha o assunto que você abriria" : "diga por que não enviaria"}
+                            </a>
+                          </span>
+                        ))}
+                        .{avisando ? " Ou siga assim mesmo." : ""}
+                      </p>
+                    ) : null}
                   </div>
                 )}
               </div>
@@ -1579,9 +1931,11 @@ export function Calibrador({
           </main>
 
           <aside aria-label="Sobre esta carta" className="flex min-w-0 flex-col gap-3">
-            {/* Temporada (fase 2): o paraquedas pousa aqui no desktop, no fluxo, sem cobrir nada. */}
-            {temporadaAtiva ? <div data-paraquedas-lateral="" className="empty:hidden" /> : null}
-            {fluxo.editando ? null : rascunho.versao ? (
+            {fluxo.editando ? (
+              <div className="hidden rounded-xl border border-border bg-surface px-4 py-3 lg:sticky lg:top-4 lg:block lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+                <OriginalParaComparar carta={atual} />
+              </div>
+            ) : rascunho.versao ? (
               <div className="rounded-xl border border-foreground/25 bg-surface px-4 py-3">
                 <p className="text-small font-semibold text-foreground">Sua versão está salva</p>
                 <p className="mt-0.5 text-xs text-foreground-muted tabular-nums">
@@ -1590,7 +1944,7 @@ export function Calibrador({
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button type="button" onClick={() => despachar({ tipo: "abrirEditor" })} className={BOTAO_QUIETO}>
                     <Icone nome="lapis" className="size-4" />
-                    Editar
+                    {reescritaGuardada ? "Continuar editando" : "Editar"}
                     <Tecla>E</Tecla>
                   </button>
                   <button type="button" onClick={() => despachar({ tipo: "removerVersao" })} className={BOTAO_QUIETO}>
@@ -1603,70 +1957,90 @@ export function Calibrador({
                 type="button"
                 onClick={() => despachar({ tipo: "abrirEditor" })}
                 className={cn(
-                  "inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl border-2 border-foreground bg-white px-4 font-display text-body font-bold text-foreground hover:bg-surface-hover",
+                  "inline-flex min-h-12 flex-col items-center justify-center rounded-2xl border-2 border-foreground bg-white px-4 py-1.5 font-display text-body font-bold text-foreground hover:bg-surface-hover",
                   FOCO,
                 )}
               >
-                <Icone nome="lapis" />
-                Eu escreveria assim
-                <Tecla>E</Tecla>
+                <span className="inline-flex items-center gap-2">
+                  <Icone nome="lapis" />
+                  {reescritaGuardada ? "Continuar meu rascunho" : "Eu escreveria assim"}
+                  <Tecla>E</Tecla>
+                </span>
+                {reescritaGuardada ? (
+                  <span className="font-sans text-xs font-normal text-foreground-muted">
+                    há um rascunho seu não salvo
+                  </span>
+                ) : null}
               </button>
             )}
 
-            <details
-              open={porQueAberto}
-              onToggle={(e) => setPorQueAberto(e.currentTarget.open)}
-              className="rounded-xl border border-border bg-surface px-4 py-3"
-            >
-              <summary className={cn("cursor-pointer rounded-sm text-small font-semibold text-foreground", FOCO)}>
-                Por que esta carta <Tecla className="ml-1">I</Tecla>
-              </summary>
-              <dl className="mt-3 flex flex-col gap-3 text-small">
-                <div>
-                  <dt className={ROTULO}>Para</dt>
-                  <dd className="mt-0.5 text-foreground">
-                    {atual.foraDaBase ? (
-                      "O contato saiu da base: sem nome nem fatos para mostrar."
-                    ) : (
-                      <>
-                        <span className="font-semibold">{atual.primeiroNome}</span>
-                        {atual.cargo ? `, ${atual.cargo}` : ""}
-                        {atual.empresa ? ` · ${atual.empresa}` : ""}
-                      </>
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt className={ROTULO}>Motivo para escrever</dt>
-                  <dd className="mt-0.5 text-foreground">{atual.motivo}</dd>
-                </div>
-                <div>
-                  <dt className={ROTULO}>Fatos usados</dt>
-                  <dd className="mt-1">
-                    {atual.fatos.length === 0 ? (
-                      <span className="text-foreground-muted">A carta não cita nenhum fato do dossiê.</span>
-                    ) : (
-                      <ul className="flex flex-col gap-1.5 text-foreground">
-                        {atual.fatos.map((f, i) => (
-                          <li key={i} className="border-l-2 border-border-strong pl-2.5">
-                            {f}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </dd>
-                </div>
-              </dl>
-            </details>
+            {fluxo.editando ? null : (
+              <section
+                aria-labelledby={`${id}-porque-carta`}
+                className="rounded-xl border border-border bg-surface px-4 py-3"
+              >
+                <h2 id={`${id}-porque-carta`} className="text-small font-semibold text-foreground">
+                  Por que esta carta
+                </h2>
+                <dl className="mt-2 flex flex-col gap-2 text-small">
+                  <div>
+                    <dt className={ROTULO}>Para</dt>
+                    <dd className="mt-0.5 text-foreground">
+                      {atual.foraDaBase ? (
+                        "O contato saiu da base: sem nome nem fatos para mostrar."
+                      ) : (
+                        <>
+                          <span className="font-semibold">{atual.primeiroNome}</span>
+                          {atual.cargo ? `, ${atual.cargo}` : ""}
+                          {atual.empresa ? ` · ${atual.empresa}` : ""}
+                        </>
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className={ROTULO}>Gatilho</dt>
+                    <dd className="mt-0.5 leading-snug text-foreground">{atual.motivo}</dd>
+                  </div>
+                  {ideiaDaCarta ? (
+                    <div>
+                      <dt className={ROTULO}>A ideia da carta</dt>
+                      <dd className="mt-0.5 leading-snug text-foreground">{ideiaDaCarta}</dd>
+                    </div>
+                  ) : null}
+                </dl>
+                <details
+                  open={porQueAberto}
+                  onToggle={(e) => setPorQueAberto(e.currentTarget.open)}
+                  className="mt-2 border-t border-border pt-2"
+                >
+                  <summary className={cn("cursor-pointer rounded-sm text-xs font-semibold text-foreground", FOCO)}>
+                    Fatos do dossiê ({atual.fatos.length}) <Tecla className="ml-1">I</Tecla>
+                  </summary>
+                  {atual.fatos.length === 0 ? (
+                    <p className="mt-2 text-xs text-foreground-muted">A carta não cita nenhum fato do dossiê.</p>
+                  ) : (
+                    <ul className="mt-2 flex flex-col gap-1.5 text-xs text-foreground">
+                      {atual.fatos.map((f, i) => (
+                        <li key={i} className="border-l-2 border-border-strong pl-2.5">
+                          {f}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </details>
+              </section>
+            )}
 
-            {!fluxo.editando && !rascunho.veredito && atual.demaisToques.length > 0 ? (
+            {!fluxo.editando && !rascunho.veredito && (atual.demaisToques.length > 0 || atual.linkedin) ? (
               <details key={`${atual.id}-toques`} className="rounded-xl border border-border bg-surface px-4 py-3">
                 <summary className={cn("cursor-pointer rounded-sm text-small font-semibold text-foreground", FOCO)}>
-                  Mais {atual.demaisToques.length} {atual.demaisToques.length === 1 ? "toque" : "toques"} na sequência
+                  {atual.demaisToques.length > 0
+                    ? `Mais ${atual.demaisToques.length} ${atual.demaisToques.length === 1 ? "toque" : "toques"} na sequência`
+                    : "A mensagem do LinkedIn"}
                 </summary>
                 <p className="mt-2 text-xs text-foreground-muted">
-                  Comece pelo primeiro e-mail, acima. Depois do veredito dele, cada toque seguinte ganha um veredito
-                  rápido. Eles só saem se o lead não responder.
+                  Comece pelo primeiro e-mail. Depois do veredito dele, cada toque seguinte ganha um veredito rápido.
+                  Eles só saem se o lead não responder.
                 </p>
                 {atual.demaisToques.map((t) => (
                   <div key={t.id} className="mt-3 border-t border-border pt-3">
@@ -1677,6 +2051,12 @@ export function Calibrador({
                     <p className="mt-1 max-w-[64ch] text-small whitespace-pre-wrap text-foreground">{t.corpo}</p>
                   </div>
                 ))}
+                {atual.linkedin ? (
+                  <div className="mt-3 border-t border-border pt-3">
+                    <p className={ROTULO}>LinkedIn · depois do primeiro e-mail</p>
+                    <p className="mt-1 max-w-[64ch] text-small whitespace-pre-wrap text-foreground">{atual.linkedin}</p>
+                  </div>
+                ) : null}
               </details>
             ) : null}
 
@@ -1711,10 +2091,15 @@ export function Calibrador({
               </div>
             ) : null}
 
-            <p className="hidden text-xs leading-relaxed text-foreground-subtle lg:block">
-              Teclado: seta esquerda ou J, não enviaria. Seta direita ou K, enviaria. Números marcam os motivos, C abre
-              o comentário, Enter segue. Shift com Enter quebra linha no comentário.
-            </p>
+            {fluxo.editando ? null : (
+              <p className="hidden text-xs leading-relaxed text-foreground-subtle lg:block">
+                Teclado: seta esquerda ou J, não enviaria. Seta direita ou K, enviaria. Números marcam os motivos, C vai
+                ao comentário, E abre a reescrita, I mostra os fatos, Enter segue. Os atalhos não agem enquanto você
+                digita.
+              </p>
+            )}
+            {/* Temporada (fase 2): no desktop o paraquedas pousa no pé da coluna, depois do que ajuda a julgar. */}
+            {temporadaAtiva ? <div data-paraquedas-lateral="" className="empty:hidden" /> : null}
           </aside>
         </div>
       )}

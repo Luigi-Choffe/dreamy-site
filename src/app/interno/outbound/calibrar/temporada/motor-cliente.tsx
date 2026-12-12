@@ -350,11 +350,17 @@ export function CamadaDaTemporada({
   atual,
   anuncio,
   reduzido,
+  semLateral = false,
 }: {
   temporada: Temporada;
   atual: ReacaoNaTela | null;
   anuncio: string;
   reduzido: boolean;
+  /**
+   * A coluna da carta saiu da tela (tela final): o cartão lateral, medido ao lado
+   * dela, cairia em cima do texto. Aí só o anúncio para leitor de tela fica.
+   */
+  semLateral?: boolean;
 }) {
   const montado = useSyncExternalStore(
     nadaParaOuvir,
@@ -367,7 +373,7 @@ export function CamadaDaTemporada({
       <p aria-live="polite" className="sr-only">
         {anuncio}
       </p>
-      {montado && atual
+      {montado && atual && !(semLateral && atual.lugar.modo === "lateral")
         ? createPortal(
             <div aria-hidden data-reacao="" className={atual.lugar.modo === "base" ? undefined : s.camada}>
               <CartaoDaReacao

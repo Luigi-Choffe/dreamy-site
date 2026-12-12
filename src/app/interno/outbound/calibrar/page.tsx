@@ -203,6 +203,7 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
       // Guia v4: assuntos alternativos e ideias candidatas (sem PII: é texto da carta).
       ...(letter.assuntosAlternativos?.length === 3 ? { assuntosAlternativos: letter.assuntosAlternativos } : {}),
       ...(letter.ideias?.length ? { ideias: letter.ideias } : {}),
+      ...(letter.linkedin?.trim() ? { linkedin: letter.linkedin.trim() } : {}),
       ...(letter.escolhasRapidas?.[avaliador]
         ? {
             escolha: {

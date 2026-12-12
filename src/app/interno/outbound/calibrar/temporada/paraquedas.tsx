@@ -182,6 +182,24 @@ export function ParaquedasNaTela({ temporada, reduzido }: { temporada: Temporada
       encaixe,
     );
   }
+  // Estreito: primeiro o encaixe no fluxo da página (depois da tarefa); a faixa da barra fixa só se não houver.
+  const fluxo = lateral ? null : document.querySelector("[data-paraquedas-fluxo]");
+  if (fluxo) {
+    return createPortal(
+      <div
+        data-paraquedas=""
+        className={aberto ? undefined : "overflow-hidden rounded-2xl border"}
+        style={
+          aberto
+            ? undefined
+            : { borderColor: `${cores.acento}44`, background: `linear-gradient(180deg, ${cores.suave}, #ffffff)` }
+        }
+      >
+        {conteudo}
+      </div>,
+      fluxo,
+    );
+  }
   const faixa = lateral ? null : document.querySelector("[data-faixa-temporada]");
   if (!faixa) {
     // Sem encaixe nem barra (a tela final): um cartão fixo no canto de baixo, com margem.

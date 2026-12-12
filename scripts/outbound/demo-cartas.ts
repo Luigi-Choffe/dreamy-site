@@ -492,6 +492,7 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
       ],
       ideias: modelo.ideias.map((x, k) => ({ ...x, escolhida: k === escolhida })),
       assuntosAlternativos: [...assuntos],
+      linkedin: `Oi ${nome}, te mandei um e-mail com uma ideia para a ${empresa}. Se fizer sentido, adoraria conversar.`,
       avaliacoes,
       avaliacao: avaliacoes.luigi,
       escolhasRapidas: {

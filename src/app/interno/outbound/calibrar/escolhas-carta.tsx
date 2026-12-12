@@ -43,6 +43,8 @@ export function EscolhasDaCarta({
   avaliador,
   isDemo,
   aoReagir,
+  idDoAssunto,
+  destacarAssunto = false,
 }: {
   letterId: string;
   assuntos?: string[];
@@ -53,6 +55,10 @@ export function EscolhasDaCarta({
   isDemo: boolean;
   /** Temporada (docs/TEMPORADAS.md): a escolha vira reação junto do botão tocado. Não muda o que é gravado. */
   aoReagir?: (campo: "assunto" | "ideia", botao: Element) => void;
+  /** Âncora do bloco do assunto (o aviso "falta o assunto" leva até aqui). */
+  idDoAssunto?: string;
+  /** Aviso suave: o veredito foi dado e o assunto ainda não. */
+  destacarAssunto?: boolean;
 }) {
   const id = useId();
   const [erro, setErro] = useState("");
@@ -101,13 +107,23 @@ export function EscolhasDaCarta({
       className="mt-4 rounded-2xl border border-border-strong/60 bg-white px-5 py-4 shadow-sm sm:px-8"
     >
       {assuntos && assuntos.length === 3 ? (
-        <div>
+        <div
+          id={idDoAssunto}
+          className={cn(
+            "scroll-mt-6 rounded-xl transition-shadow",
+            destacarAssunto && "ring-2 ring-warning ring-offset-8 ring-offset-white",
+          )}
+        >
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h3 id={`${id}-titulo`} className="font-display text-body font-bold text-foreground">
               Qual assunto você abriria?
             </h3>
             <p className="text-xs text-foreground-subtle">um toque grava; toque de novo para desfazer</p>
           </div>
+          <p className="mt-1 text-xs text-foreground-muted">
+            Imagine a carta chegando na sua caixa de entrada, onde só o assunto aparece. Os assuntos mais escolhidos vão
+            para o teste do primeiro envio.
+          </p>
           <div role="group" aria-labelledby={`${id}-titulo`} className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {ordem.map((i) => {
               const ativo = escolha.assunto === i;
@@ -173,7 +189,9 @@ export function EscolhasDaCarta({
               {escolha.ideia !== undefined ? (
                 <span className="text-xs font-semibold text-brand-strong">você marcou a {escolha.ideia + 1}</span>
               ) : (
-                <span className="text-xs text-foreground-subtle">qual você preferiria?</span>
+                <span className="text-xs text-foreground-subtle">
+                  opcional: qual faria o dono pensar &ldquo;que legal, ninguém tinha me mostrado isso&rdquo;?
+                </span>
               )}
             </span>
             <span aria-hidden className="text-foreground-subtle transition-transform group-open:rotate-180">
