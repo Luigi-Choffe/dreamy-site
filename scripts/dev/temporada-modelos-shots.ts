@@ -23,6 +23,12 @@
  *   --t 0.42               com --cena: UM quadro exato, na fração pedida (`cena-<id>-t042.png`)
  *   --vila 1,8,20          o DIORAMA da janela grande com as N primeiras construções do tema, de dia e de
  *                          noite (`vila-08-dia.png`...), e os quadros por segundo de cada um
+ *   --jogo                 o JOGO da vila no diorama: `jogo-vila.png` (a vila inteira com uma etiqueta em cada
+ *                          coisa clicável: nome e quantas interações; em âmbar, quem cai na interação padrão)
+ *                          e `jogo-<alvo>.png` (a coisa em foco, com o aro, o balão da primeira fala e o menu
+ *                          com todos os verbos). Sem --alvo, as seis coisas com mais interações
+ *   --alvo a,b|todos       com --jogo: quais coisas pôr em foco (id da construção, morador, personagem ou
+ *                          adereço, ou `enfeite:<modelo>`)
  *   --tela 1280x720        tamanho da tela dos quadros (ex.: 390x844 para o celular)
  *   --ceu dia|tarde|noite  o céu das cenas com `ceu: "agora"` (padrão: dia)
  *   --casa <id>            a casa escolhida (padrão: a da cena, ou a primeira do tema)
@@ -38,7 +44,13 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { chromium } from "@playwright/test";
-import { ceuDaCena, dadosDoPalco, preencherSemSobra } from "../../src/lib/outbound/temporada";
+import {
+  INTERACAO_PADRAO,
+  ceuDaCena,
+  dadosDoPalco,
+  nomeDeEnfeite,
+  preencherSemSobra,
+} from "../../src/lib/outbound/temporada";
 import { validarTemaLocal } from "../../src/lib/outbound/temporada/local";
 import type { CenaDoCinema, ConstrucaoDoTema, MoradorDoTema, Tema } from "../../src/lib/outbound/temporada/tema";
 
@@ -51,7 +63,7 @@ function opcao(nome: string): string | undefined {
   const valor = i >= 0 ? args[i + 1] : undefined;
   return valor && !valor.startsWith("--") ? valor : undefined;
 }
-const SEM_VALOR = new Set(["gira", "gpu"]);
+const SEM_VALOR = new Set(["gira", "gpu", "jogo"]);
 const avaliador = args.find((a, i) => {
   if (a.startsWith("--")) return false;
   const antes = args[i - 1];
@@ -172,7 +184,8 @@ async function main() {
     if (umModelo && !modelos[umModelo]) {
       throw new Error(`o tema não tem o modelo "${umModelo}" (tem: ${ids.join(", ") || "nenhum"})`);
     }
-    if (so !== "cenas" && !opcao("cena") && !opcao("vila") && ids.length > 0) {
+    const soJogo = args.includes("--jogo");
+    if (so !== "cenas" && !opcao("cena") && !opcao("vila") && !soJogo && ids.length > 0) {
       const VISTAS = [
         [0, "frente e direita"],
         [90, "direita e costas"],
@@ -217,7 +230,7 @@ async function main() {
         );
       }
     }
-    if (so !== "modelos" && !umModelo && !(opcao("vila") && !pedidas)) {
+    if (so !== "modelos" && !umModelo && !((opcao("vila") || soJogo) && !pedidas)) {
       for (const cena of cenas) {
         if (pedidas && !pedidas.includes(cena.id)) continue;
         const casa = opcao("casa") ?? cena.casa ?? tema.casas?.[0]?.id;
@@ -303,6 +316,60 @@ async function main() {
       }
       if (n < quantas) log(`  aviso: o tema só tem ${doTema.length} construções para esta casa (pediu ${quantas})`);
     }
+    /* O jogo da vila: tudo o que se clica, e uma coisa em foco de cada vez. */
+    if (soJogo) {
+      const casa = opcao("casa") ?? tema.casas?.[0]?.id;
+      const nomes = nomesDeExemplo(tema);
+      const alvos = alvosDoAutor(tema, casa, nomes, valoresDeExemplo(tema, avaliador, casa, 0));
+      if (alvos.length === 0) throw new Error('o tema não tem "mundo": não há vila para o jogo');
+      const dados = dadosDoPalco({
+        tema,
+        artes,
+        casa,
+        feitas: "todas",
+        presentes: "todos",
+        nomes,
+        festa: coresDaCasa(tema, casa),
+      });
+      const periodo = opcao("ceu") ?? "dia";
+      await pagina.evaluate(`window.__autor.abrirVila(${JSON.stringify(dados)}, ${JSON.stringify(periodo)}, 0)`);
+      const fora = (await pagina.evaluate(`window.__autor.rotulosDaVila(${JSON.stringify(alvos)})`)) as string[];
+      await pagina.screenshot({ path: path.join(pasta, "jogo-vila.png") });
+      const padrao = alvos.filter((a) => !a.propria);
+      log(
+        `jogo: ${alvos.length} coisas clicáveis, ${alvos.reduce((n, a) => n + a.acoes.length, 0)} interações em ${path.join(pasta, "jogo-vila.png")}`,
+      );
+      if (padrao.length > 0) {
+        log(`  aviso: sem fala própria (caem na interação padrão): ${padrao.map((a) => a.ref).join(", ")}`);
+      }
+      if (fora.length > 0) log(`  aviso: fora do quadro ou ausentes do diorama: ${fora.join(", ")}`);
+      const pedidos = opcao("alvo");
+      const emFoco =
+        pedidos === "todos"
+          ? alvos
+          : pedidos
+            ? pedidos.split(",").map((ref) => {
+                const alvo = alvos.find((a) => a.ref === ref);
+                if (!alvo) throw new Error(`a vila não tem "${ref}" (tem: ${alvos.map((a) => a.ref).join(", ")})`);
+                return alvo;
+              })
+            : [...alvos].sort((a, b) => b.acoes.length - a.acoes.length).slice(0, 6);
+      for (const alvo of emFoco) {
+        const achou = (await pagina.evaluate(`window.__autor.focoDaVila(${JSON.stringify(alvo)})`)) as boolean;
+        if (!achou) {
+          problemas.push(`jogo: "${alvo.ref}" não está no diorama (sem modelo 3D, ou fora da casa escolhida)`);
+          continue;
+        }
+        const arquivo = path.join(pasta, `jogo-${alvo.ref.replace(":", "-")}.png`);
+        await pagina.screenshot({ path: arquivo });
+        log(
+          `jogo: "${alvo.ref}" em foco, ${alvo.acoes.length} ${alvo.acoes.length === 1 ? "verbo" : "verbos"} em ${arquivo}`,
+        );
+      }
+      log(
+        "jogo: caderno, acusação, missões e troféus são telas da página: os prints saem de scripts/dev/temporada-jogo-shots.ts",
+      );
+    }
     await pagina.evaluate("window.__autor.fecharVila()");
     await writeFile(
       path.join(pasta, "LEIA.txt"),
@@ -316,6 +383,64 @@ async function main() {
     process.exit(1);
   }
   log("pronto, sem problemas");
+}
+
+/**
+ * Tudo o que se clica na vila, como o tema descreve (sem estado: aparece também o que só vale depois, com
+ * a marca "depois"). A ordem do menu é a da tela: pista, missões, falas.
+ */
+function alvosDoAutor(
+  tema: Tema,
+  casa: string | undefined,
+  nomes: Record<string, string>,
+  valores: Record<string, string | number>,
+) {
+  const m = tema.mundo;
+  if (!m) return [];
+  const lista: Array<{ ref: string; nome: string; papel?: string }> = [
+    ...m.construcoes.filter((c) => !c.casa || c.casa === casa).map((c) => ({ ref: c.id, nome: c.nome })),
+    ...(m.personagens ?? []).map((x) => ({ ref: x.id, nome: x.nome, ...(x.papel ? { papel: x.papel } : {}) })),
+    ...m.moradores.map((x) => ({ ref: x.id, nome: nomes[x.id] ?? x.nome })),
+    ...(m.aderecos ?? []).map((x) => ({ ref: x.id, nome: x.nome })),
+  ];
+  const tipos = new Set<string>();
+  for (const d of m.decoracao ?? []) {
+    if (tipos.has(d.modelo)) continue;
+    tipos.add(d.modelo);
+    lista.push({ ref: `enfeite:${d.modelo}`, nome: d.nome ?? nomeDeEnfeite(d.modelo) });
+  }
+  const padrao = m.interacaoPadrao ?? INTERACAO_PADRAO;
+  return lista.map((alvo) => {
+    const doTema = m.interacoes?.[alvo.ref] ?? [];
+    const falas = doTema.filter((i) => !i.missao && !i.carinho && !i.racao);
+    const comMissao = new Set(doTema.map((i) => i.missao));
+    const acoes = [
+      ...(tema.caso?.pistas ?? [])
+        .filter((p) => p.onde === alvo.ref)
+        .map((p) => ({ rotulo: tema.caso?.investigar ?? "Investigar", tipo: "pista", depois: Boolean(p.quando) })),
+      ...doTema.filter((i) => i.missao).map((i) => ({ rotulo: i.rotulo, tipo: "missao", depois: true })),
+      ...(tema.missoes?.itens ?? [])
+        .filter((x) => x.de === alvo.ref && !comMissao.has(x.id))
+        .map((x) => ({ rotulo: x.titulo.slice(0, 28), tipo: "missao", depois: Boolean(x.quando) })),
+      ...doTema
+        .filter((i) => !i.missao)
+        .map((i) => ({
+          rotulo: i.rotulo,
+          tipo: i.carinho ? "carinho" : i.racao ? "racao" : "fala",
+          depois: Boolean(i.quando),
+        })),
+      ...(falas.length === 0 ? [{ rotulo: padrao.rotulo, tipo: "fala", depois: false }] : []),
+    ];
+    const primeira = falas[0];
+    const fala = primeira?.falas?.[0] ?? padrao.falas[0] ?? "";
+    return {
+      ...alvo,
+      acoes,
+      fala: preencherSemSobra(fala, { ...valores, alvo: alvo.nome }),
+      ...(primeira?.quem ? { quem: preencherSemSobra(primeira.quem, valores) } : {}),
+      propria: falas.length > 0,
+    };
+  });
 }
 
 /** As cores da casa (acento e suave), para o confete sem cor própria. */

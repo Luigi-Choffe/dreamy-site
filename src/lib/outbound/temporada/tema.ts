@@ -58,6 +58,44 @@ export const VEREDITOS = ["enviaria", "nao_enviaria"] as const;
 /** Como uma charada pode ter terminado (para as cenas do roteiro). */
 export const RESULTADOS_DA_CHARADA = ["certa", "errada", "pulada"] as const;
 
+/** Um alvo da vila: id de construção, morador, personagem ou adereço; ou `enfeite:<id do modelo>`. */
+export const ALVO_DA_VILA_RE = /^(enfeite:)?[a-z0-9-]{1,40}$/;
+const alvoDaVila = z
+  .string()
+  .regex(ALVO_DA_VILA_RE, 'alvo da vila: um id (letras minúsculas, números e hífen) ou "enfeite:<id do modelo>"');
+const contaOuTodas = (max: number) => z.union([z.number().int().min(1).max(max), z.literal("todas")]);
+
+/**
+ * Os gatilhos do JOGO da vila (temporada/jogo.ts): o que ela fez na vila, no
+ * caso, nas missões e nos troféus. Valem em toda parte (roteiro, cinema,
+ * mundo, interações, missões, troféus). Nenhum olha o veredito de uma carta.
+ */
+const GATILHOS_DO_JOGO = [
+  /** Achou a pista (id de `caso.pistas`). */
+  z.strictObject({ pista: idSimples }),
+  /** Tem N pistas achadas, ou todas. */
+  z.strictObject({ pistas: contaOuTodas(24) }),
+  /** "aberto": abriu o caderno; "resolvido": acertou o culpado; "de-primeira": acertou sem errar. */
+  z.strictObject({ caso: z.enum(["aberto", "resolvido", "de-primeira"]) }),
+  /** Entregou a missão (id de `missoes.itens`). */
+  z.strictObject({ missao: idSimples }),
+  z.strictObject({ missoes: contaOuTodas(24) }),
+  /** Viu ao menos uma interação do alvo (ou aquela interação). */
+  z.strictObject({ viu: alvoDaVila, interacao: idSimples.optional() }),
+  /** Interações vistas no total, ou todas as que ela pode alcançar. */
+  z.strictObject({ interacoes: contaOuTodas(500) }),
+  z.strictObject({ construcoes: z.literal("todas") }),
+  /** Figurinhas diferentes no álbum. */
+  z.strictObject({ figurinhas: z.number().int().min(1).max(200) }),
+  z.strictObject({ carinhos: z.number().int().min(1).max(999) }),
+  z.strictObject({ racoes: z.number().int().min(1).max(999) }),
+  /** Ganhou o troféu (id de `trofeus.itens`). */
+  z.strictObject({ trofeu: idSimples }),
+  z.strictObject({ platina: z.literal(true) }),
+] as const;
+const NOMES_DO_JOGO =
+  "pista, pistas, caso, missao, missoes, viu, interacoes, construcoes, figurinhas, carinhos, racoes, trofeu ou platina";
+
 /**
  * QUANDO uma cena do roteiro acontece: um objeto com exatamente UM gatilho
  * (objetos estritos: dois gatilhos juntos não casam com nenhuma forma).
@@ -76,8 +114,11 @@ export const quandoSchema = z.union(
     z.strictObject({ volta: z.literal(true) }),
     /** Quando todas as cartas têm nota. */
     z.strictObject({ fim: z.literal(true) }),
+    ...GATILHOS_DO_JOGO,
   ],
-  { error: "quando: exatamente um gatilho (cartas, evento, seguidas, charada, volta ou fim), sem campo a mais" },
+  {
+    error: `quando: exatamente um gatilho (cartas, evento, seguidas, charada, volta, fim; ou do jogo: ${NOMES_DO_JOGO}), sem campo a mais`,
+  },
 );
 export type QuandoDaCena = z.infer<typeof quandoSchema>;
 
@@ -96,10 +137,58 @@ export const quandoDoMundoSchema = z.union(
     /** Ao começar a temporada. */
     z.strictObject({ abertura: z.literal(true) }),
     z.strictObject({ fim: z.literal(true) }),
+    ...GATILHOS_DO_JOGO,
   ],
-  { error: "quando: exatamente um gatilho (cartas, evento, charada, figurinha, abertura ou fim), sem campo a mais" },
+  {
+    error: `quando: exatamente um gatilho (cartas, evento, charada, figurinha, abertura, fim; ou do jogo: ${NOMES_DO_JOGO}), sem campo a mais`,
+  },
 );
 export type QuandoDoMundo = z.infer<typeof quandoDoMundoSchema>;
+
+/** Os eventos que NÃO são veredito de carta (os únicos que o jogo aceita). */
+export const EVENTOS_NEUTROS = ["assunto", "ideia", "reescreveu", "alimentou"] as const;
+
+/** O gatilho olha o veredito de uma carta? (enviaria, nao_enviaria, seguidas) */
+export function gatilhoDeVeredito(quando: unknown): boolean {
+  if (!quando || typeof quando !== "object") return false;
+  const q = quando as Record<string, unknown>;
+  return "seguidas" in q || "veredito" in q || q.evento === "enviaria" || q.evento === "nao_enviaria";
+}
+
+export const ERRO_DE_VEREDITO =
+  "o jogo não pode depender do veredito das cartas (enviaria, nao_enviaria, seguidas): use cartas fechadas, reescritas, charadas, figurinhas ou as ações do próprio jogo";
+
+/**
+ * QUANDO do JOGO (interações, personagens, adereços, pistas, acusação,
+ * missões e troféus): os gatilhos do mundo, MENOS tudo o que olha veredito.
+ * A regra de ouro do jogo: ele nunca empurra a nota de uma carta.
+ */
+export const quandoDoJogoSchema = z
+  .unknown()
+  .transform((v, ctx) => {
+    if (gatilhoDeVeredito(v)) {
+      ctx.addIssue({ code: "custom", message: ERRO_DE_VEREDITO });
+      return z.NEVER;
+    }
+    return v;
+  })
+  .pipe(
+    z.union(
+      [
+        z.strictObject({ cartas: z.number().int().min(1).max(500) }),
+        z.strictObject({ evento: z.enum(EVENTOS_NEUTROS), vez: z.number().int().min(1).max(500).optional() }),
+        z.strictObject({ charada: idSimples, resultado: z.enum(RESULTADOS_DA_CHARADA).optional() }),
+        z.strictObject({ figurinha: idSimples }),
+        z.strictObject({ abertura: z.literal(true) }),
+        z.strictObject({ fim: z.literal(true) }),
+        ...GATILHOS_DO_JOGO,
+      ],
+      {
+        error: `quando: exatamente um gatilho (cartas, evento, charada, figurinha, abertura, fim; ou do jogo: ${NOMES_DO_JOGO}), sem campo a mais`,
+      },
+    ),
+  );
+export type QuandoDoJogo = z.infer<typeof quandoDoJogoSchema>;
 
 /* ─── 3D low poly: modelos feitos de primitivas ───────────────────────────── */
 
@@ -259,6 +348,242 @@ export const seletorSchema = z.object({
 });
 export type SeletorDoTema = z.infer<typeof seletorSchema>;
 
+/* ─── Jogo da vila: gente, coisas, interações, caso, missões e troféus ────── */
+
+/** Gente que fica num posto e conversa. */
+export const personagemSchema = z.object({
+  id: idSimples,
+  nome: texto(40),
+  /** Vai na etiqueta, depois do nome. */
+  papel: texto(60).optional(),
+  modelo: idSimples,
+  /** Id de construção: ele fica na frente dela. Sem posto, anda pela praça. */
+  posto: idSimples.optional(),
+  quando: quandoDoJogoSchema.optional(),
+  ate: quandoDoJogoSchema.optional(),
+});
+export type PersonagemDoTema = z.infer<typeof personagemSchema>;
+
+/** Uma coisa solta no chão. */
+export const aderecoSchema = z
+  .object({
+    id: idSimples,
+    nome: texto(40),
+    modelo: idSimples,
+    /** Id de construção: fica ao lado dela. */
+    perto: idSimples.optional(),
+    /** Lugar fixo, [x, z] a partir do centro da praça. */
+    em: z.tuple([z.number().min(-200).max(200), z.number().min(-200).max(200)]).optional(),
+    /** Sem `perto` nem `em`: o motor acha um lugar livre nesta faixa. */
+    faixa: z.enum(["dentro", "borda", "fora"]).default("fora"),
+    escala: z.number().min(0.1).max(10).optional(),
+    quando: quandoDoJogoSchema.optional(),
+    ate: quandoDoJogoSchema.optional(),
+  })
+  .refine((a) => !(a.perto && a.em), 'use "perto" ou "em", não os dois');
+export type AderecoDoTema = z.infer<typeof aderecoSchema>;
+
+export const GESTOS_DA_VILA = ["pular", "girar", "balancar", "tremer", "crescer", "acender", "dormir"] as const;
+export const EFEITOS_DA_VILA = ["coracoes", "brilho", "confete", "folhas", "poeira", "estrelas", "fumaca"] as const;
+
+/** Uma coisa que dá para fazer com um alvo da vila. */
+export const interacaoSchema = z
+  .object({
+    /** Único dentro do alvo. */
+    id: idSimples,
+    /** O verbo do botão e da etiqueta: "Conversar", "Bater na porta". */
+    rotulo: texto(28),
+    quando: quandoDoJogoSchema.optional(),
+    ate: quandoDoJogoSchema.optional(),
+    /** Quem fala no balão (padrão: o nome do alvo). */
+    quem: texto(40).optional(),
+    /** Um clique, uma fala. Marcadores da temporada e {alvo}. */
+    falas: z.array(texto(220)).min(1).max(6).optional(),
+    /** Depois de vista: "roda" volta à primeira fala; "ultima" fica na última. */
+    repete: z.enum(["roda", "ultima"]).default("ultima"),
+    gesto: z.enum(GESTOS_DA_VILA).optional(),
+    efeito: z.enum(EFEITOS_DA_VILA).optional(),
+    /** Uma vez só, na primeira vez que ela vê a interação inteira. */
+    da: z.object({ figurinha: idSimples.optional(), pista: idSimples.optional() }).optional(),
+    /** Esta interação oferece (e depois recebe) a missão (id de `missoes.itens`). */
+    missao: idSimples.optional(),
+    /** Só morador com barras: fazem o que os botões da vista 2D fazem. */
+    carinho: z.boolean().optional(),
+    racao: z.boolean().optional(),
+  })
+  .superRefine((i, ctx) => {
+    const tipos = [Boolean(i.missao), i.carinho === true, i.racao === true].filter(Boolean).length;
+    if (tipos > 1) ctx.addIssue({ code: "custom", message: 'use só um entre "missao", "carinho" e "racao"' });
+    if (tipos === 0 && !i.falas) {
+      ctx.addIssue({ code: "custom", path: ["falas"], message: "a interação precisa de falas (1 a 6)" });
+    }
+  });
+export type InteracaoDoTema = z.infer<typeof interacaoSchema>;
+
+export const TIPOS_DE_PISTA = ["objeto", "testemunho", "documento", "foto", "pegada"] as const;
+
+/** O mistério: pistas liberadas pelo trabalho, achadas na vila, e a acusação no fim. */
+export const casoSchema = z.object({
+  titulo: texto(60),
+  chapeu: texto(30).optional(),
+  /** Como o jogo chama ela. Marcadores valem. */
+  detetive: texto(40).optional(),
+  /** O que aconteceu: aparece ao abrir o caderno pela primeira vez. */
+  abertura: texto(480),
+  rotuloBotao: texto(28).optional(),
+  /** O verbo de pegar uma pista num alvo da vila (padrão "Investigar"). */
+  investigar: texto(28).optional(),
+  /** O aviso discreto de pista liberada (padrão "Pista nova na vila"). Marcador: {n}. */
+  aviso: texto(60).optional(),
+  /** O botão do cartão da pista achada (padrão "Anotar no caderno"). */
+  anotar: texto(28).optional(),
+  /** A linha de contagem do quadro (padrão "{n} de {total} pistas no caderno"). Marcadores: {n}, {total}. */
+  contagem: texto(60).optional(),
+  vitima: z
+    .object({ nome: texto(40), texto: texto(200), modelo: idSimples.optional(), arte: nomeDeArte.optional() })
+    .optional(),
+  suspeitos: z
+    .array(
+      z.object({
+        id: idSimples,
+        nome: texto(40),
+        papel: texto(60).optional(),
+        /** Liga ao boneco da vila (id de `mundo.personagens`). */
+        personagem: idSimples.optional(),
+        /** Retrato: o modelo fotografado (ou a arte); sem nenhum, a inicial. */
+        modelo: idSimples.optional(),
+        arte: nomeDeArte.optional(),
+        ficha: texto(240).optional(),
+        alibi: texto(200).optional(),
+      }),
+    )
+    .min(3)
+    .max(6)
+    .refine((l) => new Set(l.map((x) => x.id)).size === l.length, "ids repetidos"),
+  pistas: z
+    .array(
+      z.object({
+        id: idSimples,
+        titulo: texto(50),
+        texto: texto(320),
+        /** Só muda o ícone. */
+        tipo: z.enum(TIPOS_DE_PISTA).default("objeto"),
+        /** Libera a pista. Ausente: liberada desde o começo. */
+        quando: quandoDoJogoSchema.optional(),
+        /** Onde ela acha (alvo da vila). Sem `onde`, entra direto no caderno quando libera. */
+        onde: alvoDaVila.optional(),
+        /** O objeto que aparece no lugar até ela pegar. */
+        modelo: idSimples.optional(),
+        /** O que quem está ali diz ao entregar. */
+        fala: texto(220).optional(),
+        /** Quem diz a `fala` no balão (padrão: o nome do alvo de `onde`). Marcadores valem. */
+        quem: texto(40).optional(),
+        /** Para o motor explicar um erro. Não aparece para ela. */
+        inocenta: z.array(idSimples).max(6).optional(),
+        aponta: z.array(idSimples).max(6).optional(),
+      }),
+    )
+    .min(3)
+    .max(24)
+    .refine((l) => new Set(l.map((x) => x.id)).size === l.length, "ids repetidos"),
+  culpado: idSimples,
+  acusacao: z.object({
+    /** Quando o botão de acusar aparece (padrão: fim do lote). */
+    quando: quandoDoJogoSchema.optional(),
+    /** A frase que chama ela de volta quando a acusação libera (faixa, tela final, aviso). Padrão "A acusação está liberada". */
+    chamado: texto(60).optional(),
+    rotulo: texto(28).optional(),
+    pergunta: texto(120).optional(),
+    /** Marcador: {suspeito}. */
+    confirmar: texto(60).optional(),
+    /** Aviso se ainda há pista liberada e não achada (ela pode acusar assim mesmo). */
+    faltam: texto(160).optional(),
+    certo: z.object({ titulo: texto(60), texto: texto(400) }),
+    errado: z.object({
+      titulo: texto(60),
+      /** Genérico. Marcador: {suspeito}. */
+      texto: texto(240),
+      porSuspeito: z.record(idSimples, texto(240)).optional(),
+    }),
+    /** O que acontece com o culpado: aparece no acerto. */
+    pena: texto(200).optional(),
+  }),
+});
+export type CasoDoTema = z.infer<typeof casoSchema>;
+
+/** O que uma missão pede (um por missão). Nenhum olha veredito. */
+export const objetivoSchema = z.union(
+  [
+    /** Fechar N cartas DEPOIS de aceitar. */
+    z.strictObject({ cartas: z.number().int().min(1).max(500) }),
+    z.strictObject({ reescritas: z.number().int().min(1).max(500) }),
+    /** Ver uma interação de cada alvo depois de aceitar. */
+    z.strictObject({ visitar: z.array(alvoDaVila).min(1).max(8) }),
+    /** Clicar em N enfeites DIFERENTES daquele modelo. */
+    z.strictObject({ enfeites: idSimples, quantos: z.number().int().min(1).max(40) }),
+    z.strictObject({ carinho: z.number().int().min(1).max(99) }),
+    z.strictObject({ racao: z.number().int().min(1).max(99) }),
+    /** Ter N pistas achadas. */
+    z.strictObject({ pistas: z.number().int().min(1).max(24) }),
+    /** N charadas respondidas (certas ou erradas). */
+    z.strictObject({ charadas: z.number().int().min(1).max(24) }),
+  ],
+  {
+    error:
+      "objetivo: exatamente um (cartas, reescritas, visitar, enfeites + quantos, carinho, racao, pistas ou charadas); nada de veredito",
+  },
+);
+export type ObjetivoDaMissao = z.infer<typeof objetivoSchema>;
+
+export const missoesSchema = z.object({
+  rotulo: texto(24).optional(),
+  itens: z
+    .array(
+      z.object({
+        id: idSimples,
+        titulo: texto(50),
+        /** O alvo da vila que dá (e recebe) a missão. */
+        de: alvoDaVila,
+        quando: quandoDoJogoSchema.optional(),
+        pedido: z.array(texto(220)).min(1).max(4),
+        aceitar: texto(28).optional(),
+        objetivo: objetivoSchema,
+        /** Marcadores: {feito}, {total}. */
+        andamento: texto(80).optional(),
+        feita: z.array(texto(220)).min(1).max(4),
+        premio: z.object({ figurinha: idSimples.optional(), pista: idSimples.optional() }).optional(),
+      }),
+    )
+    .min(1)
+    .max(24)
+    .refine((l) => new Set(l.map((x) => x.id)).size === l.length, "ids repetidos"),
+});
+export type MissaoDoTema = z.infer<typeof missoesSchema>["itens"][number];
+
+export const trofeusSchema = z.object({
+  rotulo: texto(24).optional(),
+  itens: z
+    .array(
+      z.object({
+        id: idSimples,
+        titulo: texto(50),
+        texto: texto(140),
+        /** Título e texto escondidos até ganhar. */
+        secreto: z.boolean().optional(),
+        arte: nomeDeArte.optional(),
+        quando: quandoDoJogoSchema,
+      }),
+    )
+    .min(1)
+    .max(40)
+    .refine((l) => new Set(l.map((x) => x.id)).size === l.length, "ids repetidos"),
+  /** Ganha quando TODOS os itens estiverem ganhos. */
+  platina: z
+    .object({ titulo: texto(50), texto: texto(200), figurinha: idSimples.optional(), arte: nomeDeArte.optional() })
+    .optional(),
+});
+export type TrofeuDoTema = z.infer<typeof trofeusSchema>["itens"][number];
+
 /* ─── Cinema: cutscenes em 3D ─────────────────────────────────────────────── */
 
 /** Os gatilhos do mundo, mais `{ casa: true }`: logo depois de a casa ser confirmada. */
@@ -271,10 +596,10 @@ export const quandoDoCinemaSchema = z.union(
     z.strictObject({ abertura: z.literal(true) }),
     z.strictObject({ fim: z.literal(true) }),
     z.strictObject({ casa: z.literal(true) }),
+    ...GATILHOS_DO_JOGO,
   ],
   {
-    error:
-      "quando: exatamente um gatilho (cartas, evento, charada, figurinha, abertura, fim ou casa), sem campo a mais",
+    error: `quando: exatamente um gatilho (cartas, evento, charada, figurinha, abertura, fim, casa; ou do jogo: ${NOMES_DO_JOGO}), sem campo a mais`,
   },
 );
 export type QuandoDoCinema = z.infer<typeof quandoDoCinemaSchema>;
@@ -889,14 +1214,51 @@ export const temaSchema = z
               modelo: idSimples,
               quantidade: z.number().int().min(1).max(40).default(1),
               faixa: z.enum(["dentro", "borda", "fora"]).default("fora"),
+              /** Jogo: como a etiqueta chama este enfeite (sem ele, o id do modelo). */
+              nome: texto(40).optional(),
             }),
           )
           .max(16)
           .optional(),
+        /** Jogo: gente que fica num posto (ou anda pela praça) e conversa. */
+        personagens: z
+          .array(personagemSchema)
+          .max(16)
+          .refine((l) => new Set(l.map((x) => x.id)).size === l.length, "ids repetidos")
+          .optional(),
+        /** Jogo: coisas soltas no chão. */
+        aderecos: z
+          .array(aderecoSchema)
+          .max(24)
+          .refine((l) => new Set(l.map((x) => x.id)).size === l.length, "ids repetidos")
+          .optional(),
+        /**
+         * Jogo: o que dá para fazer com cada coisa da vila. A chave é o id de construção, morador,
+         * personagem ou adereço; ou "enfeite:<id do modelo>" para todos os enfeites daquele modelo.
+         */
+        interacoes: z
+          .record(
+            alvoDaVila,
+            z
+              .array(interacaoSchema)
+              .min(1)
+              .max(8)
+              .refine((l) => new Set(l.map((x) => x.id)).size === l.length, "ids repetidos"),
+          )
+          .refine((r) => Object.keys(r).length <= 120, "até 120 alvos com interação")
+          .optional(),
+        /** Jogo: a interação de quem não tem nenhuma (nada na vila fica mudo). Marcador: {alvo}. */
+        interacaoPadrao: z.object({ rotulo: texto(28), falas: z.array(texto(220)).min(1).max(3) }).optional(),
         /** Frase do fim do lote, quando o mundo inteiro comemora. */
         festa: texto(120).optional(),
       })
       .optional(),
+    /** CASO (temporada/jogo.ts): um mistério de detetive, com pistas achadas na vila e a acusação no fim. */
+    caso: casoSchema.optional(),
+    /** MISSÕES (temporada/jogo.ts): quem mora na vila pede coisas. */
+    missoes: missoesSchema.optional(),
+    /** TROFÉUS (temporada/jogo.ts): conquistas do jogo, com platina. */
+    trofeus: trofeusSchema.optional(),
     /**
      * MODELOS (temporada/modelos.ts): peças 3D low poly feitas de primitivas,
      * por id. Origem do modelo = centro da base, no chão (y = 0); y para cima;
@@ -969,13 +1331,77 @@ export const temaSchema = z
     const figurinhas = new Set(tema.figurinhas.map((f) => f.id));
     const erro = (path: Array<string | number>, message: string) => ctx.addIssue({ code: "custom", path, message });
     /** As referências de um `quando` do mundo: charada e figurinha citadas precisam existir. */
-    const conferirQuando = (q: QuandoDoMundo | undefined, path: Array<string | number>) => {
+    // Jogo da vila: quem existe (para as referências) e o que só existe por causa de um veredito.
+    const mundoDoJogo = tema.mundo;
+    const alvos = new Set<string>([
+      ...(mundoDoJogo?.construcoes ?? []).map((c) => c.id),
+      ...(mundoDoJogo?.moradores ?? []).map((m) => m.id),
+      ...(mundoDoJogo?.personagens ?? []).map((x) => x.id),
+      ...(mundoDoJogo?.aderecos ?? []).map((x) => x.id),
+      ...(mundoDoJogo?.decoracao ?? []).map((d) => `enfeite:${d.modelo}`),
+    ]);
+    const porVeredito = new Set<string>([
+      ...(mundoDoJogo?.construcoes ?? []).filter((c) => gatilhoDeVeredito(c.quando)).map((c) => c.id),
+      ...(mundoDoJogo?.moradores ?? []).filter((m) => gatilhoDeVeredito(m.quando)).map((m) => m.id),
+    ]);
+    const figurinhasDeVeredito = new Set(
+      [tema.eventos.enviaria?.figurinha, tema.eventos.nao_enviaria?.figurinha].filter((f): f is string => Boolean(f)),
+    );
+    const pistasDoCaso = new Set((tema.caso?.pistas ?? []).map((p) => p.id));
+    const suspeitos = new Set((tema.caso?.suspeitos ?? []).map((x) => x.id));
+    const missoes = new Set((tema.missoes?.itens ?? []).map((x) => x.id));
+    const trofeus = new Set((tema.trofeus?.itens ?? []).map((x) => x.id));
+    /** Um alvo que o JOGO exige: precisa existir e não pode depender de veredito. */
+    const conferirAlvo = (alvo: string, path: Array<string | number>) => {
+      if (!alvos.has(alvo)) {
+        erro(path, `"${alvo}" não é construção, morador, personagem, adereço nem "enfeite:<modelo>" da vila`);
+      } else if (porVeredito.has(alvo)) {
+        erro(path, `"${alvo}" só existe com um gatilho de veredito: ${ERRO_DE_VEREDITO}`);
+      }
+    };
+    /**
+     * As referências de um `quando`: charada, figurinha e, nos gatilhos do jogo, pista, missão, troféu e
+     * alvo citados precisam existir. Com `doJogo`, nada pode depender de veredito, nem por tabela.
+     */
+    const conferirQuando = (
+      q: QuandoDoMundo | QuandoDaCena | undefined,
+      path: Array<string | number>,
+      doJogo = false,
+    ) => {
       if (!q) return;
       if ("charada" in q && !charadas.has(q.charada)) {
         erro([...path, "charada"], `charada "${q.charada}" não existe em "charadas.itens"`);
       }
-      if ("figurinha" in q && !figurinhas.has(q.figurinha)) {
-        erro([...path, "figurinha"], `figurinha "${q.figurinha}" não existe em "figurinhas"`);
+      if ("figurinha" in q) {
+        if (!figurinhas.has(q.figurinha)) {
+          erro([...path, "figurinha"], `figurinha "${q.figurinha}" não existe em "figurinhas"`);
+        } else if (doJogo && figurinhasDeVeredito.has(q.figurinha)) {
+          erro([...path, "figurinha"], `a figurinha "${q.figurinha}" vem de um veredito: ${ERRO_DE_VEREDITO}`);
+        }
+      }
+      if ("pista" in q && !pistasDoCaso.has(q.pista)) {
+        erro([...path, "pista"], `pista "${q.pista}" não existe em "caso.pistas"`);
+      }
+      if (("pistas" in q || "caso" in q) && !tema.caso) erro(path, 'este gatilho precisa do bloco "caso"');
+      if ("missao" in q && !missoes.has(q.missao)) {
+        erro([...path, "missao"], `missão "${q.missao}" não existe em "missoes.itens"`);
+      }
+      if ("missoes" in q && !tema.missoes) erro(path, 'este gatilho precisa do bloco "missoes"');
+      if ("trofeu" in q && !trofeus.has(q.trofeu)) {
+        erro([...path, "trofeu"], `troféu "${q.trofeu}" não existe em "trofeus.itens"`);
+      }
+      if ("platina" in q && !tema.trofeus?.platina) erro(path, 'este gatilho precisa de "trofeus.platina"');
+      if ("viu" in q) {
+        if (!alvos.has(q.viu)) {
+          erro(
+            [...path, "viu"],
+            `"${q.viu}" não é construção, morador, personagem, adereço nem "enfeite:<modelo>" da vila`,
+          );
+        } else if (doJogo && porVeredito.has(q.viu)) {
+          erro([...path, "viu"], `"${q.viu}" só existe com um gatilho de veredito: ${ERRO_DE_VEREDITO}`);
+        } else if (q.interacao && !mundoDoJogo?.interacoes?.[q.viu]?.some((i) => i.id === q.interacao)) {
+          erro([...path, "interacao"], `"${q.viu}" não tem a interação "${q.interacao}"`);
+        }
       }
     };
     (tema.mundo?.construcoes ?? []).forEach((c, i) => {
@@ -1000,6 +1426,152 @@ export const temaSchema = z
     (tema.mundo?.construcoes ?? []).forEach((c, i) => semModelo(c.modelo, ["mundo", "construcoes", i, "modelo"]));
     (tema.mundo?.moradores ?? []).forEach((m, i) => semModelo(m.modelo, ["mundo", "moradores", i, "modelo"]));
     (tema.mundo?.decoracao ?? []).forEach((d, i) => semModelo(d.modelo, ["mundo", "decoracao", i, "modelo"]));
+
+    // Jogo da vila: gente, coisas e interações.
+    const idsDaVila = new Map<string, string>();
+    const semRepetir = (id: string, onde: string, path: Array<string | number>) => {
+      const antes = idsDaVila.get(id);
+      if (antes)
+        erro(
+          path,
+          `id "${id}" repetido na vila (já é ${antes}): construção, morador, personagem e adereço não repetem id`,
+        );
+      else idsDaVila.set(id, onde);
+    };
+    (mundoDoJogo?.construcoes ?? []).forEach((c) => idsDaVila.set(c.id, "construção"));
+    (mundoDoJogo?.moradores ?? []).forEach((m, i) => semRepetir(m.id, "morador", ["mundo", "moradores", i, "id"]));
+    const idsDeAdereco = new Set((mundoDoJogo?.aderecos ?? []).map((x) => x.id));
+    const idsDeConstrucao = new Set((mundoDoJogo?.construcoes ?? []).map((c) => c.id));
+    (mundoDoJogo?.personagens ?? []).forEach((x, i) => {
+      const base = ["mundo", "personagens", i];
+      semRepetir(x.id, "personagem", [...base, "id"]);
+      semModelo(x.modelo, [...base, "modelo"]);
+      if (x.posto && !idsDeConstrucao.has(x.posto) && !idsDeAdereco.has(x.posto)) {
+        erro([...base, "posto"], `posto "${x.posto}" não é construção nem adereço do mundo`);
+      }
+      conferirQuando(x.quando, [...base, "quando"], true);
+      conferirQuando(x.ate, [...base, "ate"], true);
+    });
+    (mundoDoJogo?.aderecos ?? []).forEach((x, i) => {
+      const base = ["mundo", "aderecos", i];
+      semRepetir(x.id, "adereço", [...base, "id"]);
+      semModelo(x.modelo, [...base, "modelo"]);
+      if (x.perto && !idsDeConstrucao.has(x.perto)) {
+        erro([...base, "perto"], `construção "${x.perto}" não existe em "mundo.construcoes"`);
+      }
+      conferirQuando(x.quando, [...base, "quando"], true);
+      conferirQuando(x.ate, [...base, "ate"], true);
+    });
+    const comBarras = new Set(
+      (mundoDoJogo?.moradores ?? []).filter((m) => m.necessidades && mundoDoJogo?.necessidades).map((m) => m.id),
+    );
+    for (const [alvo, interacoes] of Object.entries(mundoDoJogo?.interacoes ?? {})) {
+      const base = ["mundo", "interacoes", alvo];
+      if (!alvos.has(alvo)) {
+        erro(base, `"${alvo}" não é construção, morador, personagem, adereço nem "enfeite:<modelo>" da vila`);
+      }
+      interacoes.forEach((x, i) => {
+        conferirQuando(x.quando, [...base, i, "quando"], true);
+        conferirQuando(x.ate, [...base, i, "ate"], true);
+        if (x.da?.figurinha && !figurinhas.has(x.da.figurinha)) {
+          erro([...base, i, "da", "figurinha"], `figurinha "${x.da.figurinha}" não existe em "figurinhas"`);
+        }
+        if (x.da?.pista && !pistasDoCaso.has(x.da.pista)) {
+          erro([...base, i, "da", "pista"], `pista "${x.da.pista}" não existe em "caso.pistas"`);
+        }
+        if (x.missao && !missoes.has(x.missao)) {
+          erro([...base, i, "missao"], `missão "${x.missao}" não existe em "missoes.itens"`);
+        }
+        if ((x.carinho || x.racao) && !comBarras.has(alvo)) {
+          erro(
+            [...base, i],
+            '"carinho" e "racao" só valem para morador com "necessidades" (e com o bloco "mundo.necessidades")',
+          );
+        }
+      });
+    }
+
+    // Jogo da vila: o caso.
+    const caso = tema.caso;
+    if (caso) {
+      if (!suspeitos.has(caso.culpado)) erro(["caso", "culpado"], `"${caso.culpado}" não está em "caso.suspeitos"`);
+      const personagens = new Set((mundoDoJogo?.personagens ?? []).map((x) => x.id));
+      semModelo(caso.vitima?.modelo, ["caso", "vitima", "modelo"]);
+      caso.suspeitos.forEach((x, i) => {
+        semModelo(x.modelo, ["caso", "suspeitos", i, "modelo"]);
+        if (x.personagem && !personagens.has(x.personagem)) {
+          erro(
+            ["caso", "suspeitos", i, "personagem"],
+            `personagem "${x.personagem}" não existe em "mundo.personagens"`,
+          );
+        }
+      });
+      caso.pistas.forEach((x, i) => {
+        const base = ["caso", "pistas", i];
+        conferirQuando(x.quando, [...base, "quando"], true);
+        if (x.onde) conferirAlvo(x.onde, [...base, "onde"]);
+        semModelo(x.modelo, [...base, "modelo"]);
+        for (const campo of ["inocenta", "aponta"] as const) {
+          (x[campo] ?? []).forEach((id, j) => {
+            if (!suspeitos.has(id)) erro([...base, campo, j], `"${id}" não está em "caso.suspeitos"`);
+          });
+        }
+      });
+      conferirQuando(caso.acusacao.quando, ["caso", "acusacao", "quando"], true);
+      for (const id of Object.keys(caso.acusacao.errado.porSuspeito ?? {})) {
+        if (!suspeitos.has(id))
+          erro(["caso", "acusacao", "errado", "porSuspeito", id], `"${id}" não está em "caso.suspeitos"`);
+      }
+    }
+
+    // Jogo da vila: missões e troféus.
+    const enfeitesPorModelo = new Map<string, number>();
+    for (const d of mundoDoJogo?.decoracao ?? []) {
+      enfeitesPorModelo.set(d.modelo, (enfeitesPorModelo.get(d.modelo) ?? 0) + d.quantidade);
+    }
+    (tema.missoes?.itens ?? []).forEach((x, i) => {
+      const base = ["missoes", "itens", i];
+      conferirAlvo(x.de, [...base, "de"]);
+      conferirQuando(x.quando, [...base, "quando"], true);
+      const o = x.objetivo;
+      if ("visitar" in o) o.visitar.forEach((alvo, j) => conferirAlvo(alvo, [...base, "objetivo", "visitar", j]));
+      if ("enfeites" in o) {
+        const quantos = enfeitesPorModelo.get(o.enfeites);
+        if (quantos === undefined) {
+          erro([...base, "objetivo", "enfeites"], `o modelo "${o.enfeites}" não está em "mundo.decoracao"`);
+        } else if (o.quantos > quantos) {
+          erro(
+            [...base, "objetivo", "quantos"],
+            `só há ${quantos} enfeites "${o.enfeites}" na decoração (pediu ${o.quantos})`,
+          );
+        }
+      }
+      if (("carinho" in o || "racao" in o) && comBarras.size === 0) {
+        erro([...base, "objetivo"], "este objetivo precisa de morador com barras (necessidades)");
+      }
+      if ("pistas" in o && o.pistas > pistasDoCaso.size) {
+        erro([...base, "objetivo", "pistas"], `o caso só tem ${pistasDoCaso.size} pistas (pediu ${o.pistas})`);
+      }
+      if ("charadas" in o && o.charadas > charadas.size) {
+        erro([...base, "objetivo", "charadas"], `o tema só tem ${charadas.size} charadas (pediu ${o.charadas})`);
+      }
+      if (x.premio?.figurinha && !figurinhas.has(x.premio.figurinha)) {
+        erro([...base, "premio", "figurinha"], `figurinha "${x.premio.figurinha}" não existe em "figurinhas"`);
+      }
+      if (x.premio?.pista && !pistasDoCaso.has(x.premio.pista)) {
+        erro([...base, "premio", "pista"], `pista "${x.premio.pista}" não existe em "caso.pistas"`);
+      }
+    });
+    (tema.trofeus?.itens ?? []).forEach((x, i) => {
+      conferirQuando(x.quando, ["trofeus", "itens", i, "quando"], true);
+      if ("trofeu" in x.quando && x.quando.trofeu === x.id) {
+        erro(["trofeus", "itens", i, "quando", "trofeu"], "o troféu não pode depender dele mesmo");
+      }
+    });
+    const figurinhaDaPlatina = tema.trofeus?.platina?.figurinha;
+    if (figurinhaDaPlatina && !figurinhas.has(figurinhaDaPlatina)) {
+      erro(["trofeus", "platina", "figurinha"], `figurinha "${figurinhaDaPlatina}" não existe em "figurinhas"`);
+    }
     const construcoes = new Set((tema.mundo?.construcoes ?? []).map((c) => c.id));
     const moradores = new Set((tema.mundo?.moradores ?? []).map((m) => m.id));
     (tema.cinema?.cenas ?? []).forEach((cena, i) => {
@@ -1015,8 +1587,11 @@ export const temaSchema = z
         erro([...base, "quando", "figurinha"], `figurinha "${cena.quando.figurinha}" não existe em "figurinhas"`);
       }
       const elenco = new Set(cena.elenco.map((e) => e.id));
-      const existe = (id: string) => elenco.has(id) || construcoes.has(id) || moradores.has(id);
-      const ninguem = (id: string) => `"${id}" não é elenco desta cena, construção nem morador do mundo`;
+      const existe = (id: string) =>
+        elenco.has(id) || construcoes.has(id) || moradores.has(id) || (alvos.has(id) && !id.startsWith("enfeite:"));
+      const ninguem = (id: string) =>
+        `"${id}" não é elenco desta cena, construção, morador, personagem nem adereço do mundo`;
+      if (!("casa" in cena.quando)) conferirQuando(cena.quando, [...base, "quando"]);
       cena.elenco.forEach((e, j) => semModelo(e.modelo, [...base, "elenco", j, "modelo"]));
       cena.camera.forEach((q, j) => {
         if ("alvo" in q && !existe(q.alvo)) erro([...base, "camera", j, "alvo"], ninguem(q.alvo));
@@ -1063,6 +1638,8 @@ export const temaSchema = z
           message: `charada "${cena.quando.charada}" não existe em "charadas.itens"`,
         });
       }
+      // Gatilho do jogo numa cena: a pista, a missão, o troféu e o alvo citados precisam existir.
+      if (!("charada" in cena.quando)) conferirQuando(cena.quando, ["roteiro", "cenas", i, "quando"]);
     });
   });
 
@@ -1078,11 +1655,27 @@ export interface TemaCarregado {
   origem: "local" | "neutro";
 }
 
+/**
+ * O valor de um marcador que ABRE a frase ganha maiúscula ("o gatinho se
+ * enroscou" vira "O gatinho se enroscou"): começo do texto, depois de ponto,
+ * exclamação, interrogação ou quebra de linha. No meio da frase fica como veio,
+ * e texto que é só o marcador também.
+ */
+const ABRE_A_FRASE = /(^|[.!?…]\s+|\n)[\s"“‘'(¡¿]*$/;
+function valorNoLugar(valor: string, modelo: string, posicao: number): string {
+  const primeira = valor.charAt(0);
+  if (primeira === primeira.toUpperCase() || !ABRE_A_FRASE.test(modelo.slice(0, posicao))) return valor;
+  // Texto que é SÓ o marcador ("{bicho1}") é um apelido, não uma frase: quem o usar no meio de outra
+  // frase recebe como veio.
+  if (/^\s*\{\w*\}\s*$/.test(modelo)) return valor;
+  return primeira.toUpperCase() + valor.slice(1);
+}
+
 /** Troca {chave} pelos valores; marcador sem valor fica como está. */
 export function preencher(modelo: string, valores: Record<string, string | number | undefined>): string {
-  return modelo.replace(/\{(\w+)\}/g, (inteiro, chave: string) => {
+  return modelo.replace(/\{(\w+)\}/g, (inteiro, chave: string, posicao: number) => {
     const v = valores[chave];
-    return v === undefined ? inteiro : String(v);
+    return v === undefined ? inteiro : valorNoLugar(String(v), modelo, posicao);
   });
 }
 
@@ -1097,11 +1690,11 @@ export function preencherSemSobra(
   valores: Readonly<Record<string, string | number | undefined>>,
 ): string {
   let sumiu = false;
-  const texto = modelo.replace(/\{(\w*)\}/g, (_, chave: string) => {
+  const texto = modelo.replace(/\{(\w*)\}/g, (_, chave: string, posicao: number) => {
     const v = valores[chave];
     const t = v === undefined ? "" : String(v);
     if (t === "") sumiu = true;
-    return t;
+    return valorNoLugar(t, modelo, posicao);
   });
   if (!sumiu) return texto.trim();
   return texto

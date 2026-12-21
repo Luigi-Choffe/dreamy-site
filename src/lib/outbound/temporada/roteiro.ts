@@ -1,6 +1,7 @@
 import { placarDasCharadas, type RespostaDaCharada } from "./charadas";
 import { nomesDosBichos } from "./fase3";
 import { gatilhoAtingido } from "./gatilhos";
+import type { TotaisDoJogo } from "./jogo";
 import { construcoesDoTema, type EstadoDoMundo } from "./mundo";
 import {
   EVENTOS,
@@ -20,8 +21,16 @@ import {
  * assunto, uma ideia ou uma edição. PURO.
  */
 
-export type GatilhoDaCena = "cartas" | "evento" | "seguidas" | "charada" | "volta" | "fim";
-export const GATILHOS_DA_CENA: readonly GatilhoDaCena[] = ["cartas", "evento", "seguidas", "charada", "volta", "fim"];
+export type GatilhoDaCena = "cartas" | "evento" | "seguidas" | "charada" | "volta" | "fim" | "jogo";
+export const GATILHOS_DA_CENA: readonly GatilhoDaCena[] = [
+  "cartas",
+  "evento",
+  "seguidas",
+  "charada",
+  "volta",
+  "fim",
+  "jogo",
+];
 
 export function gatilhoDe(quando: QuandoDaCena): GatilhoDaCena {
   if ("cartas" in quando) return "cartas";
@@ -29,7 +38,9 @@ export function gatilhoDe(quando: QuandoDaCena): GatilhoDaCena {
   if ("seguidas" in quando) return "seguidas";
   if ("charada" in quando) return "charada";
   if ("volta" in quando) return "volta";
-  return "fim";
+  if ("fim" in quando) return "fim";
+  // Os gatilhos do jogo da vila (pista, caso, missão, troféu...): cena própria, como a de cartas.
+  return "jogo";
 }
 
 /**
@@ -160,6 +171,8 @@ export interface MomentoDoRoteiro {
   avaliadas: number;
   total: number;
   agora: Date;
+  /** As contas do jogo da vila, para as cenas com gatilho dele (temporada/jogo.ts). */
+  jogo?: TotaisDoJogo | undefined;
 }
 
 /** A condição da cena vale agora? (sem olhar se ela já foi vista) */
@@ -174,7 +187,9 @@ function condicaoVale(cena: CenaDoTema, estado: EstadoDoRoteiro, acao: AcaoDoRot
   if ("seguidas" in q) {
     return acao.tipo === q.veredito && estado.sequencia?.evento === q.veredito && estado.sequencia.n >= q.seguidas;
   }
-  return false;
+  if ("volta" in q) return false;
+  // Gatilho do jogo: vale enquanto valer (como o de cartas), e sai na primeira ação depois disso.
+  return gatilhoAtingido(q, estado, { ...base, jogo: m.jogo });
 }
 
 /**

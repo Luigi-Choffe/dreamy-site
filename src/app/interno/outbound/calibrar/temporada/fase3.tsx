@@ -252,6 +252,10 @@ function MarDeLuzes({ cor, fracao, n, reduzido }: { cor: string; fracao: number;
 }
 
 /** Nos marcos: ela balança o bastão (arrastando ou com as setas) e o mar acende atrás. */
+/** Quanto o bastão fica na tela depois de o mar acender, e sem ninguém mexer nele. */
+const BASTAO_ACESO_MS = 4000;
+const BASTAO_PARADO_MS = 20_000;
+
 export function BastaoNaTela({ temporada }: { temporada: Temporada }) {
   const textos = temporada.carregado.tema.bastao;
   const reduzido = useMovimentoReduzido();
@@ -262,6 +266,16 @@ export function BastaoNaTela({ temporada }: { temporada: Temporada }) {
   const arrasto = useRef<{ x0: number } | null>(null);
   const anunciou = useRef(false);
   const contados = useRef(0);
+  // O bastão sai sozinho: uns segundos depois de o mar acender inteiro, ou se ela não mexer nele por um
+  // tempo. Sem isso, quem seguia sem clicar em "pronto" ficava sem cenas, charadas e paraquedas.
+  const fecharBastao = temporada.fecharBastao;
+  const aceso = Boolean(textos) && balancos >= (textos?.balancos ?? Infinity);
+  useEffect(() => {
+    const t = window.setTimeout(fecharBastao, aceso ? BASTAO_ACESO_MS : BASTAO_PARADO_MS);
+    return () => window.clearTimeout(t);
+    // Recomeça a cada balanço (ela está brincando) e quando acende.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [balancos, aceso]);
   if (!textos || !lugar) return null;
   const meta = textos.balancos;
   const fracao = marAceso(balancos, meta);

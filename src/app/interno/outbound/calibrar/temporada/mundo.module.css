@@ -757,6 +757,11 @@
 .palco3d:active {
   cursor: grabbing;
 }
+/* Jogo: em cima de uma coisa que responde, a mão. */
+.palco3dSobre,
+.palco3dSobre:active {
+  cursor: pointer;
+}
 .lona3d {
   position: absolute;
   inset: 0;

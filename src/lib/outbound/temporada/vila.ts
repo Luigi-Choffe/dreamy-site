@@ -167,7 +167,7 @@ export interface Ilha {
  * praça e dos lotes à vista. Com uma construção, um chão pequeno; com trinta,
  * a ilha inteira. Os lotes não mudam de lugar: só o chão cresce.
  */
-export function ilhaDaVila(lotes: readonly LoteDaVila[], praca: number): Ilha {
+export function ilhaDaVila(lotes: readonly Pick<LoteDaVila, "x" | "z" | "raio">[], praca: number): Ilha {
   const circulos = [{ x: 0, z: 0, r: praca + 1.6 }];
   for (const l of lotes) circulos.push({ x: l.x, z: l.z, r: Math.max(RAIO_MINIMO, l.raio) + 2 });
   const x0 = Math.min(...circulos.map((c) => c.x - c.r));
@@ -260,8 +260,8 @@ export function espalharDecoracao(
     ilha: Ilha;
     praca: number;
     forma?: "praca" | "rua";
-    /** Todos os lotes do tema (construído ou não: o enfeite nunca tapa uma obra futura). */
-    lotes: readonly LoteDaVila[];
+    /** Todos os lotes do tema (construído ou não: o enfeite nunca tapa uma obra futura) e os dos adereços. */
+    lotes: readonly Pick<LoteDaVila, "x" | "z" | "raio">[];
     caminhos: readonly Caminho[];
   },
 ): Enfeite[] {
@@ -306,9 +306,13 @@ export function espalharDecoracao(
           args.forma === "rua" ? Math.abs(z) < praca * 0.45 + 0.4 + raio : Math.hypot(x, z) < praca + 1 + raio;
         if (d.faixa === "dentro" ? args.forma === "rua" && !naPraca : naPraca) continue;
         // Na praça, a passagem até a porta de cada construção fica livre (um corredor estreito no rumo dela).
+        // Vila cheia (vinte construções em volta): os corredores tomam a beira inteira. Depois de metade das
+        // tentativas o corredor estreita e, no fim, deixa de valer: banco na praça é melhor que banco nenhum.
+        const corredor = tentativa < 14 ? 0.55 + raio : tentativa < 22 ? 0.2 + raio * 0.5 : 0;
         if (
           d.faixa === "dentro" &&
-          lotes.some((l) => longeDoCaminho(x, z, { de: { x: 0, z: 0 }, ate: l }) < 0.55 + raio)
+          corredor > 0 &&
+          lotes.some((l) => longeDoCaminho(x, z, { de: { x: 0, z: 0 }, ate: l }) < corredor)
         ) {
           continue;
         }
@@ -338,4 +342,115 @@ export function espalharDecoracao(
     }
   });
   return postos.map(({ raio: _raio, ...enfeite }) => enfeite);
+}
+
+/* ─── Adereços e personagens: o lugar de cada um ──────────────────────────── */
+
+export interface ItemSolto {
+  id: string;
+  /** Raio do chão que ele ocupa. */
+  raio: number;
+  altura: number;
+  /** Lugar fixo do tema, [x, z]. */
+  em?: readonly [number, number] | undefined;
+  /** Id de construção: fica ao lado dela. */
+  perto?: string | undefined;
+  faixa: "dentro" | "borda" | "fora";
+}
+
+/**
+ * O lugar de cada adereço, sempre o mesmo para o mesmo tema: `em` fixa;
+ * `perto` procura um canto livre colado na construção; sem nenhum, o motor
+ * acha um lugar livre na faixa (na beira da praça, no gramado ou além da
+ * última construção), do tamanho que for (um terreno de 8 de largura cabe).
+ * Cada adereço reserva o lugar dele como um lote: nada nasce em cima.
+ * Na praça ele olha para o meio; fora dela, para a praça, como as construções.
+ */
+export function distribuirAderecos(
+  itens: readonly ItemSolto[],
+  args: { praca: number; forma?: "praca" | "rua" | undefined; lotes: readonly LoteDaVila[] },
+): LoteDaVila[] {
+  const { praca, lotes } = args;
+  const postos: LoteDaVila[] = [];
+  const longeDosLotes = Math.max(praca, ...lotes.map((l) => Math.hypot(l.x, l.z) + Math.max(RAIO_MINIMO, l.raio)));
+  const livre = (x: number, z: number, raio: number, folga: number) =>
+    !lotes.some((l) => Math.hypot(l.x - x, l.z - z) < Math.max(RAIO_MINIMO, l.raio) + raio + folga) &&
+    !postos.some((l) => Math.hypot(l.x - x, l.z - z) < l.raio + raio + folga);
+  const foraDaPraca = (x: number, z: number, raio: number) =>
+    args.forma === "rua" ? Math.abs(z) - raio > praca * 0.45 + 0.6 : Math.hypot(x, z) - raio > praca + 0.9;
+  const por = (item: ItemSolto, x: number, z: number, giro = giroParaOCentro(x, z)) =>
+    postos.push({ id: item.id, x, z, giro, raio: item.raio, anel: -2 });
+  itens.forEach((item, n) => {
+    const raio = Math.max(0.2, item.raio);
+    if (item.em) return por(item, item.em[0], item.em[1]);
+    const vizinha = item.perto ? lotes.find((l) => l.id === item.perto) : undefined;
+    if (vizinha) {
+      // Em volta da construção, começando pelos lados da fachada: o primeiro canto livre.
+      const longe = Math.max(RAIO_MINIMO, vizinha.raio) + raio + 0.3;
+      for (const passo of [70, -70, 110, -110, 150, -150, 180, 35, -35]) {
+        const a = vizinha.giro + (passo * Math.PI) / 180;
+        const x = vizinha.x + Math.sin(a) * longe;
+        const z = vizinha.z + Math.cos(a) * longe;
+        const semVizinha = lotes.filter((l) => l.id !== vizinha.id);
+        const cabe =
+          !semVizinha.some((l) => Math.hypot(l.x - x, l.z - z) < Math.max(RAIO_MINIMO, l.raio) + raio + 0.2) &&
+          !postos.some((l) => Math.hypot(l.x - x, l.z - z) < l.raio + raio + 0.2) &&
+          foraDaPraca(x, z, raio * 0.5);
+        if (cabe) return por(item, x, z, vizinha.giro);
+      }
+    }
+    if (item.faixa === "dentro" && raio <= praca * 0.3) {
+      // Na beira da praça, do lado de dentro. Primeiro fora da passagem até as portas; se a volta
+      // inteira é passagem (vila cheia), onde couber sem encostar em outro adereço.
+      for (const livreDaPassagem of [true, false]) {
+        for (let k = 0; k < 40; k += 1) {
+          const a = (n * 2.399963 + 0.7 + k * 0.31) % (Math.PI * 2);
+          const r = Math.max(0.4, praca * 0.86 - raio * 0.6);
+          const x = Math.sin(a) * r;
+          const z = Math.cos(a) * r;
+          const naPassagem =
+            livreDaPassagem &&
+            lotes.some(
+              (l) => longeDoCaminho(x, z, { de: { x: 0, z: 0 }, ate: l }) < 0.55 + raio && Math.hypot(l.x, l.z) > 0.1,
+            );
+          if (!naPassagem && !postos.some((l) => Math.hypot(l.x - x, l.z - z) < l.raio + raio + 0.3)) {
+            return por(item, x, z);
+          }
+        }
+      }
+    }
+    // No gramado: do anel mais perto para fora ("borda": já além da última construção), o primeiro vão que couber.
+    // Coisa alta prefere o fundo (não tapa a vila da câmera geral); se não couber lá, vale qualquer lado.
+    const comeco = item.faixa === "borda" ? longeDosLotes + raio + 0.8 : praca + raio + 1.2;
+    for (const soFundo of item.altura > ALTO_DEMAIS_PARA_A_FRENTE ? [true, false] : [false]) {
+      for (let r = comeco; r < longeDosLotes + raio * 2 + 14; r += 0.8) {
+        const voltas = Math.max(12, Math.round((2 * Math.PI * r) / 1.2));
+        for (let k = 0; k < voltas; k += 1) {
+          // Começa no fundo (-z) e abre para os dois lados.
+          const lado = k % 2 === 0 ? 1 : -1;
+          const a = Math.PI + n * 0.9 + lado * Math.ceil(k / 2) * ((2 * Math.PI) / voltas);
+          const x = Math.sin(a) * r;
+          const z = Math.cos(a) * r;
+          if (soFundo && (x * FRENTE.x + z * FRENTE.z) / r > 0.2) continue;
+          if (foraDaPraca(x, z, raio) && livre(x, z, raio, 0.6)) return por(item, x, z);
+        }
+      }
+    }
+    // Não coube em lugar nenhum (não deve acontecer): bem longe, no fundo.
+    return por(item, 0, -(longeDosLotes + raio * 2 + 14 + n * (raio * 2 + 1)));
+  });
+  return postos;
+}
+
+/** Onde um personagem fica quando o posto dele existe: na frente, um passo para o lado, olhando para a praça. */
+export function frenteDoPosto(
+  posto: Pick<LoteDaVila, "x" | "z" | "giro" | "raio">,
+  vez: number,
+): { x: number; z: number; giro: number } {
+  const longe = Math.max(RAIO_MINIMO, posto.raio) * 0.85 + 0.75;
+  // O primeiro à direita da porta, o segundo à esquerda, o terceiro mais à direita...
+  const lado = (vez % 2 === 0 ? 1 : -1) * (0.95 + Math.floor(vez / 2) * 0.85);
+  const fx = Math.sin(posto.giro);
+  const fz = Math.cos(posto.giro);
+  return { x: posto.x + fx * longe + fz * lado, z: posto.z + fz * longe - fx * lado, giro: posto.giro };
 }

@@ -1291,6 +1291,21 @@ function ToquesSeguintes({
   );
 }
 
+/**
+ * Verdadeiro enquanto `ativa` valer, por no máximo `ms`: a espera de uma coisa da temporada (a cutscene do
+ * fim) nunca vira uma tela da avaliação presa. Depois do prazo, solta sozinha.
+ */
+function useEsperaCurta(ativa: boolean, ms = 5000): boolean {
+  const [venceu, setVenceu] = useState(false);
+  if (!ativa && venceu) setVenceu(false);
+  useEffect(() => {
+    if (!ativa) return;
+    const t = window.setTimeout(() => setVenceu(true), ms);
+    return () => window.clearTimeout(t);
+  }, [ativa, ms]);
+  return ativa && !venceu;
+}
+
 export function Calibrador({
   lote,
   lotes,
@@ -1394,7 +1409,8 @@ export function Calibrador({
         ...(!fluxo.resumo && atual ? { atualId: atual.id } : {}),
         cartas: cartas.map((c, i) => cartaParaQuadro(c, escolhas[c.id], i)),
         ordem: cartas.filter((c) => fluxo.avaliacoes[c.id]).map((c) => c.id),
-        aoRever: (cartaId) => despachar({ tipo: "rever", id: cartaId }),
+        // `rever` é definido adiante (depois do despacho); o clique só acontece com a tela montada.
+        aoRever: (cartaId) => rever(cartaId),
       }
     : undefined;
 
@@ -1528,6 +1544,9 @@ export function Calibrador({
     );
   };
 
+  // A carta do último veredito que a temporada contou: marcar de novo NA MESMA carta (depois de trocar
+  // ou de desfazer com U) não é "mais uma carta seguida" para o roteiro.
+  const ultimaMarcada = useRef<string | null>(null);
   const decidir = (veredito: LetterVeredito) => {
     // A âncora é lida antes de a doca trocar de fase: a reação nasce no botão tocado.
     const ancora = temporadaAtiva ? document.querySelector(`[data-veredito="${veredito}"]`) : null;
@@ -1538,12 +1557,14 @@ export function Calibrador({
         temporada.reagir(
           {
             tipo: veredito === "enviaria" ? "enviaria" : "nao_enviaria",
-            // Trocar o veredito da mesma carta não conta uma carta a mais nas "seguidas" do roteiro.
-            ...(rascunho.veredito ? { troca: true } : {}),
+            // Trocar o veredito da mesma carta (ou desfazer e marcar de novo) não conta uma carta a mais
+            // nas "seguidas" do roteiro.
+            ...(rascunho.veredito || (atual && ultimaMarcada.current === atual.id) ? { troca: true } : {}),
           },
           ancora,
           avaliadasDepois(depois),
         );
+        ultimaMarcada.current = atual?.id ?? null;
       }
     }
   };
@@ -1559,9 +1580,29 @@ export function Calibrador({
     if (temporadaAtiva) temporada.reagir({ tipo: "avancou" }, ancora, avaliadasDepois(depois));
     setAviso(fluxo.fila.length > 1 ? `Carta ${posicao + 1} de ${total}.` : "Lote avaliado. Veja o que você ensinou.");
   };
+  /**
+   * "Rever esta carta" (mapa, resumo) e "Ver resumo" fecham a carta da tela quando ela já tem veredito:
+   * o fluxo grava a nota inteira (comentário e reescrita junto) e a temporada fica sabendo, como no
+   * "Próxima". Sem o aviso, a carta fechava sem `avancou`: marco, cutscene e cena daquela carta sumiam.
+   */
+  const fechaACartaDaTela = (outra?: string) =>
+    Boolean(atual && rascunho.veredito && !fluxo.resumo && !fluxo.editando && atual.id !== outra);
+  const avisarQueFechou = () => {
+    if (!temporadaAtiva) return;
+    temporada.reagir({ tipo: "avancou" }, null, avaliadasDepois(passo(fluxo, { tipo: "proxima" }).fluxo));
+  };
+  const rever = (cartaId: string) => {
+    const fechou = fechaACartaDaTela(cartaId);
+    if (despachar({ tipo: "rever", id: cartaId }) && fechou) avisarQueFechou();
+  };
+  const verResumo = () => {
+    const fechou = fechaACartaDaTela();
+    if (despachar({ tipo: "resumo", aberto: true }) && fechou) avisarQueFechou();
+  };
   const pular = () => {
     if (despachar({ tipo: "pular" })) setAviso("Carta pulada. Ela volta no fim da fila.");
   };
+  const seguraOFim = useEsperaCurta(temporadaAtiva && !atual && temporada.cinema !== null);
   const desfazer = () => {
     if (despachar({ tipo: "desfazer" })) setAviso("Nota desfeita. A carta está de volta.");
   };
@@ -1842,12 +1883,7 @@ export function Calibrador({
               Pular
               <Tecla>P</Tecla>
             </button>
-            <button
-              type="button"
-              onClick={() => despachar({ tipo: "resumo", aberto: true })}
-              disabled={fluxo.editando}
-              className={BOTAO_MIUDO}
-            >
+            <button type="button" onClick={verResumo} disabled={fluxo.editando} className={BOTAO_MIUDO}>
               Ver resumo
             </button>
           </div>
@@ -1867,27 +1903,31 @@ export function Calibrador({
       ) : null}
 
       {fluxo.resumo || !atual ? (
-        <Resumo
-          lote={lote}
-          cartas={cartas}
-          fluxo={fluxo}
-          escolhas={escolhas}
-          outro={outro}
-          rotuloDoAvaliador={rotuloDoAvaliador}
-          {...(temporadaAtiva
-            ? {
-                temporada: {
-                  api: temporada,
-                  avaliadas: doacao.avaliadas,
-                  kg,
-                  reescritas: doacao.reescritas,
-                  ...(loteDaTemporada ? { lote: loteDaTemporada } : {}),
-                },
-              }
-            : {})}
-          aoRever={(cartaId) => despachar({ tipo: "rever", id: cartaId })}
-          aoVoltar={() => despachar({ tipo: "resumo", aberto: false })}
-        />
+        // Com a cutscene do fim a caminho, a tela final espera por ela (no máximo alguns segundos: a
+        // temporada nunca segura a tela da avaliação).
+        <div {...(seguraOFim ? { inert: true, "aria-hidden": true, style: { visibility: "hidden" as const } } : {})}>
+          <Resumo
+            lote={lote}
+            cartas={cartas}
+            fluxo={fluxo}
+            escolhas={escolhas}
+            outro={outro}
+            rotuloDoAvaliador={rotuloDoAvaliador}
+            {...(temporadaAtiva
+              ? {
+                  temporada: {
+                    api: temporada,
+                    avaliadas: doacao.avaliadas,
+                    kg,
+                    reescritas: doacao.reescritas,
+                    ...(loteDaTemporada ? { lote: loteDaTemporada } : {}),
+                  },
+                }
+              : {})}
+            aoRever={rever}
+            aoVoltar={() => despachar({ tipo: "resumo", aberto: false })}
+          />
+        </div>
       ) : (
         <div className="mt-5 grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1fr)_20.5rem]">
           <main className="min-w-0" data-calibrador-main="">

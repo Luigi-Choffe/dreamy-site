@@ -26,7 +26,9 @@ Ela **não muda a coleta de dados**:
 
 - É lido só no servidor (`temporada/local.ts`), validado com zod e com cada SVG saneado.
 - Chega ao navegador como props.
-- Sem a pasta (CI, outra máquina, deploy), com JSON inválido ou com arte recusada, a tela usa o **tema neutro** e nada quebra.
+- Sem a pasta (CI, outra máquina, deploy), a tela usa o **tema neutro** e nada quebra.
+- **Sem tema não é tema inválido.** Se a pasta existe e o tema não pôde ser usado naquela carga (JSON no meio de uma gravação, erro do esquema, uma arte USADA recusada), a página NÃO monta a temporada e não grava nada dela: montar a neutra sobre o mesmo documento marcaria a abertura como vista, e o tema dela, consertado, nunca mais abriria. A avaliação segue igual, e no uso local a página mostra os erros num aviso (`data-tema-invalido`). Em `local.ts`: `carregarTemaDaTela` devolve `invalido` com os erros.
+- Um SVG ruim que o tema não usa vira aviso (só derruba o tema a arte que ele usa). O teto da pasta `arte/` (80 arquivos) nunca corta arte usada: as usadas vêm primeiro.
 - O build nunca depende desses arquivos.
 
 ## Criar um tema para um avaliador
@@ -600,7 +602,8 @@ Um objeto com **exatamente um** gatilho. Dois gatilhos juntos, ou um campo a mai
 - **Cena de `evento` ou `seguidas`:** a fala da cena entra **no lugar** da fala em rodízio da reação daquele evento. O efeito e a arte da reação continuam, a não ser que a cena traga `arte` ou `efeito` próprios. Assim não vira mais uma coisa na fila. Se o tema não tem reação para o evento (`alimentou` sem bloco), a cena vira a própria reação.
 - **Cena de `cartas`:** sem marco naquele "Próxima", ela é a reação do "Próxima" (efeito padrão `surge`). Com marco, o marco vem primeiro e a cena sai depois dele e do bastão, antes da charada e do paraquedas.
 - **Cena atrasada:** tema novo com o lote no meio faz as cenas de `cartas` já passadas saírem uma por ação, na ordem do tema, até alcançar.
-- **`seguidas`:** conta cartas, não cliques. Trocar o veredito da mesma carta não soma uma carta (a conta volta para antes dela); o veredito contrário zera. Desfazer uma nota e refazer conta como carta nova.
+- **`seguidas`:** conta cartas, não cliques. Trocar o veredito da mesma carta não soma uma carta (a conta volta para antes dela); o veredito contrário zera. Desfazer a nota (U) e marcar de novo na MESMA carta também não soma: a tela avisa o motor com `troca`.
+- **Carta que fecha sem "Próxima" também avisa a temporada.** "Ver resumo" e "Rever esta carta" (mapa) fecham a carta da tela quando ela já tem veredito: a nota vai inteira (comentário e reescrita junto) e o motor recebe o `avancou` daquela carta, com marco, cutscene e cena. E o marco de uma carta que fechou sem aviso (gravação perdida) não some: sai no próximo "Próxima" (o mais alto que ficou para trás; os outros ficam registrados, com a figurinha de cada um).
 - **`volta`:** é a única que repete, no máximo **uma vez por dia** (somando todas as cenas de volta do tema). Primeiro as que ela ainda não viu, na ordem do tema; depois, a vista há mais tempo.
 - **`casa`:** a cena só vale para quem escolheu aquela casa. As outras nem aparecem no diário.
 - **Tempo na tela:** a cena fica o tempo de ler a fala (cresce com o texto, até 9 s) e cede a vez a qualquer reação que chegar: a ação dela vem primeiro, e o texto continua no diário.
@@ -654,7 +657,10 @@ Exemplo de um modelo simples (uma árvore): `{ "pecas": [ { "forma": "cilindro",
 - **Lotes:** sem `lote`, o motor distribui as construções em anéis em volta da praça, de forma determinística pela ordem do tema e pelo tamanho de cada modelo: `frente` mais perto do centro, `meio` depois, `fundo` num anel próprio, mais longe. Poucas formam um arco no fundo da praça, de frente para a câmera; muitas fecham a volta. O lugar de cada uma **não muda** quando outra fica pronta. Com `terreno.forma: "rua"`, elas ficam dos dois lados de uma rua. `lote: [x, z]` fixa o lugar (o motor não confere sobreposição de lote fixo).
 - **A ilha cresce com a vila:** o chão é uma ilha flutuante do tamanho do que ela já construiu (com uma construção, uma ilha pequena; com trinta, a ilha inteira). Grama em dois tons, praça de lajotas, um anel de pedras em volta dela e um caminho de pedras até cada construção pronta.
 - **O que não foi construído não aparece** (sem spoiler). Construção ou morador **sem `modelo`** aparece como um totem: a arte 2D num plano de pé, virado para a câmera.
-- **`decoracao`:** `dentro` = na beira da praça, do lado de dentro, repartidos pela volta e de frente para o meio (banco, poste); `fora` = no gramado (árvore, arbusto, flor); `borda` = na beirada da ilha. Nunca cai em cima de um lote (pronto ou não), de um caminho ou de outro enfeite; na praça, a passagem até a porta de cada construção fica livre; e enfeite alto (mais de 1,8) não nasce na frente, do lado da câmera geral. Enfeite que ficar colado na câmera encolhe e sai da frente. Quem não acha lugar fica de fora, sem erro. Sem `decoracao`, o motor espalha tufos de grama e pedrinhas neutros.
+- **`decoracao`:** `dentro` = na beira da praça, do lado de dentro, repartidos pela volta e de frente para o meio (banco, poste); `fora` = no gramado (árvore, arbusto, flor); `borda` = na beirada da ilha. Nunca cai em cima de um lote (pronto ou não), de um caminho ou de outro enfeite; na praça, a passagem até a porta de cada construção fica livre; e enfeite alto (mais de 1,8) não nasce na frente, do lado da câmera geral. Enfeite que ficar colado na câmera encolhe e sai da frente. Quem não acha lugar fica de fora, sem erro (o validador avisa quando um tipo fica com zero ou com menos da metade). Sem `decoracao`, o motor espalha tufos de grama e pedrinhas neutros.
+- **Lugar e número fixos:** a decoração é sempre espalhada sobre a vila INTEIRA (todos os lotes e caminhos do tema), e cada enfeite tem um lugar e um número que não mudam quando uma construção fica pronta. Da vila de agora só aparecem os que cabem na ilha de agora (ela cresce com as cartas); a cutscene mostra os mesmos. Dois pedidos do mesmo modelo (árvore `fora` e árvore `borda`) são um tipo só, numerado em sequência.
+- **Praça cheia:** com muitas construções em volta, as passagens até as portas tomam a beira inteira da praça. Para o enfeite de `dentro` não ficar sem lugar, a passagem estreita depois de metade das tentativas e, no fim, deixa de valer.
+- **Quem anda:** fica aquém da beira da praça (onde moram os bancos e os postes de `dentro`); na forma `rua`, anda pela faixa livre, sem entrar nos lotes.
 - **Céu e luz** seguem a hora real: dia (06h a 16h), tarde (16h a 19h), noite. `mundo.ceu` e `mundo.chao` tingem o céu e a grama.
 - **Moradores** com `tipo: "anda"` passeiam pela praça com um pulinho, viram para onde vão e, de tempos em tempos, param e olham em volta; `voa` dá voltas no alto batendo asa; `parado` fica num canto da praça.
 - **A janela grande** ("Ver o mundo") abre em 3D quando o tema tem `modelos` e o navegador tem WebGL: arrastar gira, rolar ou pinçar aproxima, dois cliques numa construção chegam perto dela e mostram o nome. No teclado: setas giram e inclinam, `+` e `-` aproximam, `0` volta para a vista geral, e a lista "Já construído" leva a câmera a cada construção (é também o caminho do leitor de tela). O botão "Ver em 2D" volta para a vista de sempre (é nela que se cuida dos moradores). A faixa viva continua em 2D.
@@ -679,7 +685,17 @@ Um filme curto em 3D, em tela cheia, com barras de cinema, cartão de título, l
 - **`trilha`** (sem áudio): `calma` deixa as partículas e a mão mais mansas; `tensa` e `festa`, mais ligeiras.
 - **`legendas`:** uma por vez (se as janelas se cruzam, vale a que começou por último); aceitam os marcadores da fala do roteiro. O cartão de título fica nos primeiros 2,6 s (no máximo 30% do filme) e a legenda espera ele sair.
 
-**Ordem na tela** (uma coisa por vez): reação do clique → **cutscene** → selo → bastão → cena própria do roteiro → charada → paraquedas. Uma cutscene por ação: se duas casam, a segunda toca na ação seguinte. A de `casa` toca logo depois da escolha, mesmo com a apresentação aberta; a de `abertura` espera a apresentação acabar e toca antes da primeira carta; a de `fim` abre a tela final. Se ela estiver escrevendo num campo, a cutscene espera.
+**Ordem na tela** (uma coisa por vez): reação do clique → **cutscene** → selo → bastão → cena própria do roteiro → charada → paraquedas → aviso do jogo. Uma cutscene por ação: se duas casam, a segunda toca na ação seguinte. A de `casa` toca logo depois da escolha, mesmo com a apresentação aberta; a de `abertura` espera a apresentação acabar e toca antes da primeira carta; a de `fim` abre a tela final.
+
+**A fila não perde nada nem atropela ninguém:**
+
+- **A fila mora no documento** (`cinemaNaFila`): a cutscene disparada que ainda não tocou (o prólogo esperando a apresentação, a segunda da mesma ação) volta para a fila ao abrir a página e toca um instante depois. Vista (ou pulada), sai da fila.
+- **Mudança sem evento também dispara.** A resposta de uma charada e a figurinha de um presente entram no documento sem passar por um evento; o motor confere a borda mesmo assim (`aposMudar`): a cutscene de `{ "charada": id }` e a de `{ "figurinha": id }` tocam. Com a charada ou o presente na tela, a cutscene espera ele fechar.
+- **Espera quem ela abriu.** Cutscene e charada não abrem por cima de uma janela que ELA abriu (mapa, diário, quadro, a vila): esperam fechar. A exceção é a cutscene que nasceu de uma ação dentro da vila (o caso resolvido, a platina): toca por cima dela. Ao sair, o foco volta para dentro da janela aberta, nunca para a carta escondida atrás.
+- **Espera ela parar de escrever, de verdade:** cutscene, selo e charada só abrem com o foco fora de um campo de texto há 400 ms e sem botão do mouse apertado (no mousedown em "Salvar" o campo perde o foco antes do click; abrir ali engolia o clique). O foco inicial da cutscene é a cena, não o "Pular": Esc pula, Tab chega aos botões.
+- **Não demora:** com uma cutscene a caminho, a reação que está na tela fica só o mínimo (600 ms). A tela final espera a cutscene do fim por no máximo 5 s (a temporada nunca segura uma tela da avaliação).
+- **O bastão não trava a fila:** ele sai sozinho uns segundos depois de o mar acender, se ela não mexer nele por 20 s, e quando ela dá a próxima nota ou segue para a próxima carta.
+- **"Ver de novo" do diário** fica desligado enquanto outra cutscene toca ou espera a vez.
 
 **Diário:** com `roteiro` no tema, cada cutscene vista aparece no topo do diário (janela e tela final), na ordem em que ela viu, com o botão `rever`. Rever não grava nada.
 
@@ -699,6 +715,198 @@ Um filme curto em 3D, em tela cheia, com barras de cinema, cartão de título, l
 
 `scripts/dev/temporada-cinema-shots.ts <1440|390> <avaliador>` percorre o lote demo inteiro e confere as cutscenes e o diorama na tela de verdade.
 
+## Jogo da vila: interações, caso, missões e troféus
+
+Quatro peças opcionais e NEUTRAS que fazem da vila um jogo: tudo o que existe nela responde ao mouse (`mundo.interacoes`, com `mundo.personagens` e `mundo.aderecos`), um mistério de detetive (`caso`), pedidos de quem mora lá (`missoes`) e conquistas com platina (`trofeus`). As regras são puras e ficam em `src/lib/outbound/temporada/jogo.ts`; a tela, em `calibrar/temporada/vila.tsx`.
+
+### Regra de ouro: o jogo nunca toca na calibragem
+
+- Nada do jogo bloqueia, atrasa ou muda nota. Tudo acontece DENTRO da janela da vila; fora dela, só um aviso curto e não modal ("Pista nova na vila"), que é o último da fila de "uma coisa por vez" e some sozinho.
+- **Nada do jogo pode depender do veredito das cartas.** Em `quando` e `ate` de interação, personagem, adereço, pista, acusação, missão e troféu, o esquema RECUSA `evento: "enviaria"`, `evento: "nao_enviaria"` e `seguidas` (erro com o caminho). O objetivo de missão não tem forma de veredito. Valem: `cartas` (fechadas), `evento` neutro (`assunto`, `ideia`, `reescreveu`, `alimentou`), `charada`, `figurinha`, `abertura`, `fim` e os gatilhos do próprio jogo.
+- A recusa vale também por tabela: pista com `onde`, missão com `de` ou `visitar`, e troféu com `viu` num alvo que só existe por causa de um veredito (construção ou morador com gatilho de veredito) são erro; `figurinha` que é a recompensa de `eventos.enviaria` ou `eventos.nao_enviaria` também. E "todas" (`interacoes`, `construcoes`) nunca conta o que depende de veredito.
+- Fora do jogo nada mudou: construção do mundo, roteiro e cinema continuam aceitando os gatilhos de sempre.
+
+### Quem existe na vila
+
+```jsonc
+"mundo": {
+  // Gente (até 16): fica num posto e conversa.
+  "personagens": [
+    { "id": "id-simples", "nome": "até 40", "papel": "até 60", // opcional, vai na etiqueta
+      "modelo": "<id de modelos>",
+      "posto": "<id de construção OU de adereço>", // opcional
+      "quando": { "caso": "aberto" }, "ate": { "cartas": 12 } } // opcionais
+  ],
+  // Coisas soltas no chão (até 24).
+  "aderecos": [
+    { "id": "id-simples", "nome": "até 40", "modelo": "<id>",
+      "perto": "<id de construção>", "em": [x, z], // um dos dois; sem nenhum, o motor acha lugar na `faixa`
+      "faixa": "dentro|borda|fora", // padrão "fora"
+      "escala": 1, "quando": { ... }, "ate": { ... } }
+  ],
+  "decoracao": [{ "modelo": "arvore", "quantidade": 8, "faixa": "fora", "nome": "Árvore" }], // `nome` (novo, opcional): a etiqueta do enfeite
+  "interacaoPadrao": { "rotulo": "Olhar de perto", "falas": ["{alvo}."] }, // opcional: a de quem não tem nenhuma
+  "interacoes": { "<alvo>": [ { ...interação... } ] } // até 120 alvos, até 8 por alvo
+}
+```
+
+- **Alvo:** o id de uma construção, morador, personagem ou adereço; ou `enfeite:<id do modelo>` para todos os enfeites daquele modelo. Construção, morador, personagem e adereço não repetem id entre si.
+- **Personagem com `posto`:** fica na frente do posto (um passo para o lado da porta), olhando para a praça. Enquanto o posto não existe (construção ainda não construída, adereço fora do `quando`), ele **anda pela praça** como um morador e vai andando para o posto quando ele passa a existir. Sem `posto`, anda sempre. Dois personagens no mesmo posto ficam um de cada lado.
+- **Adereço:** `em` fixa o lugar; `perto` procura um canto livre colado na construção; sem nenhum, o motor acha lugar na `faixa` (`dentro` = beira da praça, do lado de dentro; `fora` = o primeiro vão livre do gramado; `borda` = além da última construção). Cabe coisa grande (um terreno de 8 de largura). Cada adereço **reserva o lugar dele como um lote**: enfeite nunca nasce em cima, a ilha cresce para caber os adereços presentes, e fora da praça ele olha para ela, como as construções. O lugar não muda com o `quando` (só a presença).
+- **Quem não tem entrada em `interacoes`** (ou só tem missão, carinho e ração) ganha a interação padrão: nada na vila fica mudo. O validador avisa de cada alvo sem interação própria.
+
+### Interação
+
+```jsonc
+{ "id": "id-simples", // único dentro do alvo
+  "rotulo": "até 28: o verbo do botão e da etiqueta (Conversar, Bater na porta)",
+  "quando": { ... }, "ate": { ... }, // opcionais
+  "quem": "até 40", // quem fala no balão (padrão: o nome do alvo)
+  "falas": ["até 220 cada, 1 a 6"], // um clique, uma fala
+  "repete": "ultima", // depois de vista: "ultima" (padrão) mostra só a última; "roda" recomeça da primeira
+  "gesto": "pular|girar|balancar|tremer|crescer|acender|dormir", // opcional
+  "efeito": "coracoes|brilho|confete|folhas|poeira|estrelas|fumaca", // opcional
+  "da": { "figurinha": "<id>", "pista": "<id de caso.pistas>" }, // opcional, UMA vez, quando ela vê a interação inteira
+  "missao": "<id de missoes.itens>", // esta interação oferece (e depois recebe) a missão
+  "carinho": true, "racao": true } // só morador com barras: fazem o que os botões da vista 2D fazem
+```
+
+- Precisa de `falas`, a não ser que seja de `missao`, `carinho` ou `racao` (uma coisa só por interação).
+- **Vista:** a interação conta como vista quando ela chega à última fala (com uma fala só, ao abrir). O documento guarda, por alvo, os ids vistos. Enfeite: a vista é por TIPO (ver uma árvore conta para todas), mas cada enfeite responde ao mouse e conta separado para a missão de achar vários.
+- Marcadores nas falas: os da temporada (`{nome}`, `{casa}`, `{bicho1}`, `{mundo}`...) e `{alvo}` (o nome do objeto).
+- **Na tela (3D):** mouse em cima de qualquer coisa: cursor de mão, a coisa levanta e cresce um nada, ganha um aro na cor da casa e uma etiqueta com o nome, o papel e o verbo da próxima interação. Clique: a câmera chega perto (quem anda para e olha para ela), o gesto e o efeito acontecem e abre um balão preso na coisa, com a cauda apontando para quem fala. Com mais de uma interação, um menu com todas (pista, missões, o que é novo, o que já viu; com mais de quatro, rola dentro do balão); com uma só, ela acontece direto. Clique fora ou Esc fecha a conversa (a câmera volta e o foco retorna para onde ela estava: o botão da lista ou a vila); outro Esc fecha a janela. Quem está no posto é visto do lado da praça, com o posto atrás.
+- **Marcadores flutuando:** lupa = pista esperando ali; `!` dourado pulando = missão pronta para entregar; `?` na cor da casa = missão para ouvir; `!` pequeno = interação que ela ainda não viu. Some quando não há nada novo. (Enfeite: o marcador fica no primeiro daquele modelo.)
+- **Lista ao lado:** tudo o que existe, por grupo (gente, moradores, construções, coisas, enfeites), com os mesmos botões. O nome faz o que o clique na vila faz; em enfeite, cada clique no nome vai para o próximo daquele modelo. É o caminho do teclado e do leitor de tela, e funciona igual na vista 2D (a conversa fica parada no painel) e sem WebGL. Com movimento reduzido não há aproximação de câmera nem gesto; o balão abre do mesmo jeito.
+
+### `caso`: o mistério
+
+```jsonc
+"caso": {
+  "titulo": "até 60", "chapeu": "até 30", "detetive": "até 40 (marcadores valem)",
+  "abertura": "até 480", "rotuloBotao": "até 28 (padrão: Caderno do caso)",
+  "investigar": "até 28 (novo, opcional: o verbo de pegar a pista; padrão Investigar)",
+  "aviso": "até 60 (novo, opcional: o aviso fora da janela; padrão Pista nova na vila; {n})",
+  "anotar": "até 28 (novo, opcional: o botão do cartão da pista achada; padrão Anotar no caderno)",
+  "contagem": "até 60 (novo, opcional: a linha do quadro; padrão {n} de {total} pistas no caderno)",
+  "vitima": { "nome": "até 40", "texto": "até 200", "modelo": "<id>", "arte": "<arte>" }, // opcional; com modelo ou arte, ganha retrato no cartão do caso
+  "suspeitos": [ // 3 a 6
+    { "id": "...", "nome": "até 40", "papel": "até 60", "personagem": "<id de mundo.personagens>",
+      "modelo": "<id>", "arte": "<arte>", "ficha": "até 240", "alibi": "até 200" }
+  ],
+  "pistas": [ // 3 a 24, na ordem do caderno
+    { "id": "...", "titulo": "até 50", "texto": "até 320",
+      "tipo": "objeto|testemunho|documento|foto|pegada", // só o ícone (padrão objeto)
+      "quando": { "cartas": 3 }, // opcional: sem ele, liberada desde o começo
+      "onde": "<alvo da vila>", // sem `onde`, entra direto no caderno quando libera
+      "modelo": "<id>", // opcional: o objeto que aparece ao lado do `onde` até ela pegar
+      "fala": "até 220", // opcional: o que quem está ali diz ao entregar
+      "quem": "até 40", // novo, opcional: quem diz a `fala` (padrão: o nome do alvo de `onde`)
+      "inocenta": ["<suspeito>"], "aponta": ["<suspeito>"] } // só para o motor explicar um erro
+  ],
+  "culpado": "<id de suspeitos>",
+  "acusacao": {
+    "quando": { "fim": true }, // opcional (padrão: fim do lote)
+    "chamado": "até 60", // novo, opcional: a frase que chama ela de volta quando a acusação libera (padrão: A acusação está liberada)
+    "rotulo": "até 28", "pergunta": "até 120", "confirmar": "até 60 ({suspeito})", "faltam": "até 160",
+    "certo": { "titulo": "até 60", "texto": "até 400 ({suspeito})" },
+    "errado": { "titulo": "até 60", "texto": "até 240 ({suspeito})", "porSuspeito": { "<id>": "até 240" } },
+    "pena": "até 200 ({suspeito})" // opcional
+  }
+}
+```
+
+- **Marcador que abre a frase ganha maiúscula:** `{bicho1} se enroscou` com o nome padrão "o gatinho" vira "O gatinho se enroscou" (começo do texto, depois de ponto, exclamação, interrogação ou quebra de linha). No meio da frase, e em texto que é só o marcador (um apelido), fica como veio. Vale para todos os textos da temporada.
+- **Liberar e achar:** a pista é liberada quando o `quando` dela vale (pistas acumulam e nunca vencem; tema novo com o lote no meio libera de uma vez tudo o que já valia). Liberada e com `onde`, ela espera na vila: a faixa mostra o selo "2 pistas na vila", o objeto ganha a lupa (e o `modelo` da pista aparece ao lado, se o `onde` for construção ou adereço) e o menu dele ganha o verbo de investigar. Achar = clicar: o objeto treme e brilha, quem está ali diz a `fala`, e o cartão da pista aparece e voa para o caderno. Sem `onde`, a pista já entra no caderno ao liberar. Interação (`da.pista`) e missão (`premio.pista`) também põem pista no caderno.
+- **Várias pistas no mesmo `onde`:** valem. Com uma só esperando ali, o botão é o verbo de investigar; com mais de uma, cada botão leva o TÍTULO da pista (cortado em 28), e os objetos (`modelo`) se alternam dos dois lados da porta, sem se empilhar. O menu do balão mostra todas as ações do alvo (com mais de quatro, rola dentro do balão).
+- **Caderno** (uma aba da janela, e um botão próprio na faixa e na tela final): quadro de cortiça com o cartão do caso, os suspeitos (retrato fotografado do modelo, ou a arte, ou a inicial; papel, ficha, álibi) e as pistas achadas. Liberada e não achada aparece como "???" com "Procure em: <nome do lugar>". Em cada suspeito ela marca "suspeito" ou "descartado" (carimbo, só anotação dela). Clicar numa pista e depois num suspeito estica (ou tira) um barbante entre os dois: puro brinquedo, fica salvo.
+- **`caso: "aberto"`** marca na primeira vez que o caderno é MOSTRADO, venha ela pela aba ou pelo botão da faixa (que já abre a janela no caderno).
+- **O chamado da acusação:** quando o `quando` da acusação passa a valer, o motor avisa uma vez (`acusacaoLiberada` no resultado): um aviso curto com o `chamado`, dentro da janela ou fora dela. E o chamado FICA: na faixa e na tela final, o botão do caderno vira o botão da acusação, cheio, até o caso fechar; a aba do caderno ganha o ponto dourado. A tela final tem o mesmo botão do caderno e o selo "N pistas na vila" da faixa.
+- **Acusação:** o botão só aparece depois do `quando` e nunca abre sozinho. Errou: o texto do `porSuspeito` (ou o genérico) e, se ela já tem no caderno uma pista que `inocenta` aquele suspeito, o motor lembra o título dela; o suspeito ganha o carimbo "inocente" e ela tenta de novo, sem limite e sem castigo. Acertou: o caso fecha, com o número de tentativas.
+
+### `missoes`
+
+```jsonc
+"missoes": {
+  "rotulo": "até 24 (padrão: Missões)",
+  "itens": [ // 1 a 24
+    { "id": "...", "titulo": "até 50", "de": "<alvo da vila que dá e recebe>",
+      "quando": { ... }, // opcional
+      "pedido": ["1 a 4 falas, até 220"], "aceitar": "até 28 (padrão: Aceitar)",
+      "objetivo": { "cartas": 2 },
+      "andamento": "até 80 ({feito}, {total})", "feita": ["1 a 4 falas"],
+      "premio": { "figurinha": "<id>", "pista": "<id>" } } // opcional
+  ]
+}
+```
+
+Objetivos (um por missão). Nenhum trava a missão:
+
+| Objetivo                                   | Conta                                                                                                                                                                                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `{ "cartas": n }`                          | cartas fechadas DEPOIS de aceitar. O pedido nunca passa do que faltava no lote na hora do aceite: `min(n, cartas que faltam)`. Sem nenhuma por fechar, a missão nasce cumprida.                                                |
+| `{ "reescritas": n }`                      | reescritas DEPOIS de aceitar. Reescrever é escolha dela: o validador avisa que pode nunca fechar.                                                                                                                              |
+| `{ "visitar": ["<alvo>", ...] }`           | QUALQUER interação concluída com o alvo depois de aceitar: uma fala vista até o fim (rever conta), uma pista achada ali, um pedido de missão ouvido ou entregue ali, um carinho (e a ração, que é de todos os que têm barras). |
+| `{ "enfeites": "<modelo>", "quantos": n }` | n enfeites DIFERENTES daquele modelo clicados depois de aceitar. O esquema recusa pedir mais que a `quantidade` do tema; o validador confere com o que a vila INTEIRA realmente posiciona e avisa se não couber.               |
+| `{ "carinho": n }`                         | carinhos depois de aceitar.                                                                                                                                                                                                    |
+| `{ "racao": n }`                           | porções servidas na TEMPORADA INTEIRA (`servidas` do documento), antes ou depois do aceite: as porções acabam (uma por carta), então não dá para "servir de novo".                                                             |
+| `{ "pistas": n }`, `{ "charadas": n }`     | n pistas no caderno; n charadas respondidas (certas ou erradas).                                                                                                                                                               |
+
+Fluxo: `?` sobre quem dá; ela clica, lê o pedido (um clique, uma fala) e aceita ou deixa para depois; a aba Missões mostra o andamento; cumprida, o marcador vira o `!` dourado e ela ENTREGA clicando em quem pediu: falas, prêmio, confete. Várias ao mesmo tempo; nunca vencem. A missão aparece na interação que tem `missao` (com o `rotulo` dela); se nenhuma interação a oferece, o motor oferece em `de`, com o título como verbo.
+
+### `trofeus` e a platina
+
+```jsonc
+"trofeus": {
+  "rotulo": "até 24 (padrão: Troféus)",
+  "itens": [{ "id": "...", "titulo": "até 50", "texto": "até 140", "secreto": true, "arte": "<arte>", "quando": { ... } }], // 1 a 40
+  "platina": { "titulo": "até 50", "texto": "até 200", "figurinha": "<id>", "arte": "<arte>" } // opcional
+}
+```
+
+Ganhar troféu: aviso curto com brilho e a aba Troféus com a grade, a conta e a barra ("Platina: 62%"). `secreto` esconde título e texto até ganhar. Com TODOS ganhos sai a platina (com a figurinha dela): fogos sobre a vila e todo mundo pulando. Um troféu pode depender de outro (`{ "trofeu": "<id>" }`), menos dele mesmo.
+
+### Gatilhos do jogo (valem em roteiro, cinema, mundo, interações, missões e troféus)
+
+| Gatilho                                       | Vale quando                                                                      |
+| --------------------------------------------- | -------------------------------------------------------------------------------- |
+| `{ "pista": "<id>" }`                         | a pista está no caderno                                                          |
+| `{ "pistas": n }` / `{ "pistas": "todas" }`   | n pistas (ou todas) no caderno                                                   |
+| `{ "caso": "aberto" }`                        | ela abriu o caderno pela primeira vez                                            |
+| `{ "caso": "resolvido" }`                     | acertou o culpado                                                                |
+| `{ "caso": "de-primeira" }`                   | acertou sem errar nenhuma vez                                                    |
+| `{ "missao": "<id>" }`                        | entregou a missão                                                                |
+| `{ "missoes": n }` / `"todas"`                | n missões entregues (ou todas)                                                   |
+| `{ "viu": "<alvo>" }`                         | viu ao menos uma interação do alvo (`"interacao": "<id>"` pede aquela)           |
+| `{ "interacoes": n }` / `"todas"`             | n interações vistas; "todas" = só as que é CERTO alcançar (ver abaixo)           |
+| `{ "construcoes": "todas" }`                  | todas as construções da casa dela que é certo alcançar (ver abaixo)              |
+| `{ "figurinhas": n }`                         | n figurinhas diferentes no álbum (conta as de veredito: o validador avisa)       |
+| `{ "carinhos": n }`                           | carinhos feitos desde que o tema tem jogo                                        |
+| `{ "racoes": n }`                             | porções servidas na temporada inteira (`servidas`), com ou sem jogo no documento |
+| `{ "trofeu": "<id>" }`, `{ "platina": true }` | ganhou o troféu; ganhou a platina                                                |
+
+- **"todas" só exige o que é certo de alcançar.** Ficam de fora: o que depende de veredito; alvo que SOME (morador, personagem ou adereço com `ate`) e interação com `ate`; e alvo, construção ou interação cujo `quando` depende de uma escolha que pode nunca acontecer: `evento: "reescreveu"` ou charada com `resultado` (certa, errada, pulada). Charada sem `resultado` conta (fechar a charada é certo).
+- **No cinema:** `quando` aceita os gatilhos do jogo (a cutscene de `caso: "resolvido"` toca logo depois do acerto, por cima da janela da vila; o diorama sai enquanto ela toca e volta depois). `acoes[].quem`, `efeitos[].em` e a câmera relativa (`alvo`) aceitam personagens e adereços, que entram na cena como os moradores. O dublê vale para personagem também; em `cenario: "vazio"` não há ninguém da vila para esconder, e o elenco pode usar o modelo de um personagem à vontade.
+- **Quem está na cutscene:** em cenário "mundo", só os personagens e adereços que estão na vila AGORA (`quando` e `ate` valem como na janela): quem só existe depois do caso não aparece no prólogo, e quem já foi embora não volta.
+- **No roteiro:** cena com gatilho do jogo é cena própria (como a de `cartas`) e sai na primeira ação depois de o gatilho valer, na mesma fila (uma por ação). Com a janela da vila aberta, a cena é registrada na hora (entra no diário) e o cartão dela espera a janela fechar. Se ela recarregar a página antes de fechar a janela, o cartão não volta: a cena fica só no diário.
+- **Com a janela aberta, a vila acompanha:** personagem, adereço, MORADOR e CONSTRUÇÃO que passam a existir (uma pista achada, a ração servida ali) aparecem sem reabrir: a cena 3D guarda tudo o que o tema tem e mostra o que existe agora. A construção que nasce cresce com poeira de obra. Só quando a novidade não cabe na ilha montada a cena é refeita (a ilha cresce).
+
+### O que fica salvo
+
+No documento da temporada, em `jogo` (leitura tolerante, listas com teto de 200, nada quebra com tema trocado no meio): `vila: { vistas: { "<alvo>": ["<id>"] }, enfeites: { "<modelo>": [índices] }, carinhos, racoes }`, `caso: { aberto?, pistas: { "<id>": em }, marcas: { "<suspeito>": "suspeito|descartado|inocente" }, fios: [["<pista>", "<suspeito>"]], acusacoes: ["<suspeito>"], resolvido? }`, `missoes: { "<id>": { aceita, base: { cartas, reescritas, carinhos, racoes }, visitou: [...], enfeites: [...], entregue? } }`, `trofeus: { "<id>": em }`, `platina?`. Nunca uma nota, um assunto, uma ideia ou uma edição.
+
+### Gravação: o que ela faz não se perde
+
+- **Por rota, não por Server Action.** O progresso da temporada é gravado com `fetch` em `POST /interno/outbound/calibrar/temporada/gravar` (sessão antes de tudo, só a coleção `temporadas`, origem conferida). Motivo: o Next despacha uma action por vez por cliente, e a da temporada na frente seguraria a gravação das NOTAS; e o `fetch` com `keepalive` sobrevive à saída da página.
+- **Quando grava:** cliques seguidos se agrupam (700 ms); uma ação do jogo (pista, missão, acusação, marca) vai NA HORA; ao sair da página (`pagehide`, aba escondida), ao desmontar e ao fechar a janela da vila, o que faltava vai já. Se falhar, tenta de novo sozinha (até seis vezes, cada vez mais espaçado).
+- **Duas abas:** cada aba grava o documento inteiro. No servidor, o que SÓ CRESCE é unido ao que já estava salvo, nunca substituído: interações vistas, pistas, acusações, missões (vale o aceite mais antigo e a entrega), troféus, platina e figurinhas. Anotações que ligam e desligam (marcas e barbantes) são de quem grava por último; o carimbo de inocente volta pelas acusações. O resto do documento é de quem grava por último.
+
+### Conferir
+
+- `pnpm exec tsx scripts/dev/temporada-tema.ts validar <avaliador> [cartas do lote]`: o resumo do jogo (alvos com interação própria e na padrão, pistas por carta, missões por doador, troféus) e os avisos: alvo sem interação própria; enfeite que a vila INTEIRA não consegue posicionar (ou põe menos da metade); missão que pode travar (pede mais enfeites do que a vila põe, pede reescritas, quem dá ou quem é visitado vai embora com `ate`); pista em alvo que vai embora; troféu que pede mais do que o tema tem ou que usa `{figurinhas: n}` (conta figurinha de veredito); `ate` que acontece antes do `quando`; e CHAVE QUE O MOTOR NÃO CONHECE (um `quanto` no lugar de `quando` some calado na leitura: agora vira aviso com o caminho). Com o tamanho do lote: pista, troféu ou missão de ração que não cabe nele, e missão de cartas que o motor vai reduzir.
+- `pnpm exec tsx scripts/dev/temporada-modelos-shots.ts <avaliador> --vila 8`: o diorama já mostra personagens e adereços.
+- `pnpm exec tsx scripts/dev/temporada-modelos-shots.ts <avaliador> --jogo [--alvo a,b|todos] [--gpu]`: sem servidor e sem gravar nada. `jogo-vila.png` é a vila inteira (tudo construído, todo mundo presente) com uma etiqueta em cada coisa clicável, o nome e quantas interações ela tem; em âmbar, quem não tem fala própria e cai na interação padrão. `jogo-<alvo>.png` é a coisa em foco, com a câmera de perto, o aro, o balão da primeira fala e o menu com todos os verbos (os que têm `quando` saem marcados "depois"). Sem `--alvo`, as seis coisas com mais interações. A moldura (etiqueta, balão, menu) é desenhada pela ferramenta: parecida com a da tela, não a mesma.
+- `pnpm exec tsx scripts/dev/temporada-jogo-shots.ts 1440 <avaliador>`: com o servidor no ar, joga o lote demo inteiro pela lista (acha as pistas, aceita e entrega missões, erra e acerta a acusação, confere a platina) e garante que nenhuma nota mudou por causa do jogo. É dele que saem os prints do caderno, da acusação, das missões e dos troféus, que são telas da página: `.outbound/qa/jogo/<avaliador>/1440/`.
+
 ## Marcadores por campo
 
 | Campo                                                                               | Marcadores                                                                                                                                                               |
@@ -716,6 +924,8 @@ Um filme curto em 3D, em tela cheia, com barras de cinema, cartão de título, l
 | `mundo.nome`, `rotuloBotao`, `vazio`, `festa`                                       | os da fala do roteiro, menos `{n}` e `{kg}`                                                                                                                              |
 | `mundo.moradores[].nome`                                                            | `{bicho1}`, `{bicho2}`, `{bicho3}`, `{nome}` (e os outros da temporada)                                                                                                  |
 | `mundo.necessidades.carinhoFeito`, `comFome`                                        | `{morador}`                                                                                                                                                              |
+| `mundo.interacoes.*.falas` e `quem`, `missoes.itens[].pedido` e `feita`             | os da fala do roteiro (menos `{n}`), mais `{alvo}` (o nome de quem fala)                                                                                                 |
+| `caso.*` (título, chapéu, detetive, abertura, vítima, ficha, álibi, texto da pista) | os da fala do roteiro (menos `{n}`); na acusação, também `{suspeito}`                                                                                                    |
 | `cinema.cenas[].titulo`, `subtitulo`, `legendas[].quem` e `texto`                   | os da fala do roteiro; `{n}` é o número de cartas do gatilho (no `fim`, o lote inteiro)                                                                                  |
 | `abertura.seletor.*`                                                                | `{nome}`; em `veredito`, `aceitar` e `outra`, também `{casa}` (a casa anunciada)                                                                                         |
 | `charadas.*` (rótulos, pergunta, opções, falas, comentário)                         | `{nome}`, `{casa}`                                                                                                                                                       |

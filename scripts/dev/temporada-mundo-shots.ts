@@ -273,7 +273,8 @@ async function main() {
   /** Abre a janela grande, mostra o cartão do primeiro morador com barras e devolve os valores. */
   const comBarras = mundo.necessidades ? mundo.moradores.find((x) => x.necessidades && !x.quando) : undefined;
   const abrirJanela = async () => {
-    await faixa.locator('button[aria-haspopup="dialog"]').click();
+    // Com o jogo da vila, a faixa tem mais botões de janela (caderno, pistas): o do mundo é o primeiro.
+    await faixa.locator('button[aria-haspopup="dialog"]').first().click();
     const janela = p.locator("[data-janela-do-mundo]");
     await janela.waitFor();
     // Tema com `modelos`: a janela abre em 3D; este roteiro confere a vista 2D (a 3D é do temporada-cinema-shots.ts).
@@ -518,7 +519,7 @@ async function main() {
       (ordem.jornal === null || (ordem.mundo ?? 0) < ordem.jornal),
     "tela final: o mundo vem antes do diário e do jornal",
   );
-  await final.locator('button[aria-haspopup="dialog"]').click();
+  await final.locator('button[aria-haspopup="dialog"]').first().click();
   await p.locator("[data-janela-do-mundo]").waitFor();
   await foto("janela-no-fim", 900);
   await p.keyboard.press("Escape");

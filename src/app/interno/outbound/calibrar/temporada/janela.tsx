@@ -32,6 +32,41 @@ export function prenderTab(e: { shiftKey: boolean; preventDefault: () => void },
   }
 }
 
+/* ─── Quais janelas estão abertas (para quem abre sozinho saber esperar) ──── */
+
+type TipoDeJanela = "vila" | "sozinha" | "outra";
+const abertas: Record<TipoDeJanela, number> = { vila: 0, sozinha: 0, outra: 0 };
+const ouvintes = new Set<() => void>();
+const assinar = (cb: () => void) => {
+  ouvintes.add(cb);
+  return () => {
+    ouvintes.delete(cb);
+  };
+};
+const registrar = (tipo: TipoDeJanela, delta: 1 | -1) => {
+  abertas[tipo] = Math.max(0, abertas[tipo] + delta);
+  for (const cb of ouvintes) cb();
+};
+
+/**
+ * As janelas que ELA abriu e estão na tela: `outras` (mapa, diário, quadro...) e
+ * a da vila. As que abrem sozinhas (charada, selo) não contam: são elas que
+ * perguntam.
+ */
+export function useJanelasAbertas(): { outras: number; vila: boolean } {
+  const outras = useSyncExternalStore(
+    assinar,
+    () => abertas.outra,
+    () => 0,
+  );
+  const vila = useSyncExternalStore(
+    assinar,
+    () => abertas.vila > 0,
+    () => false,
+  );
+  return { outras, vila };
+}
+
 export function JanelaDaTemporada({
   rotuloId,
   aoFechar,
@@ -39,7 +74,13 @@ export function JanelaDaTemporada({
   className,
   fundo = "rgb(20 16 28 / 0.6)",
   focoInicial,
+  tipo = "outra",
 }: {
+  /**
+   * "vila": a janela da vila (uma cutscene do jogo toca por cima dela). "sozinha": abre sem ela pedir
+   * (charada, selo) e por isso não segura as outras. Padrão: uma janela que ela abriu.
+   */
+  tipo?: "vila" | "sozinha" | "outra";
   /** Id do título (aria-labelledby). */
   rotuloId: string;
   aoFechar: () => void;
@@ -59,6 +100,14 @@ export function JanelaDaTemporada({
   useEffect(() => {
     fecharRef.current = aoFechar;
   }, [aoFechar]);
+
+  useEffect(() => {
+    if (!montado) return;
+    registrar(tipo, 1);
+    return () => registrar(tipo, -1);
+    // O tipo de uma janela não muda enquanto ela está aberta.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [montado]);
 
   useEffect(() => {
     if (!montado) return;
@@ -96,8 +145,20 @@ export function JanelaDaTemporada({
         }
         if (e.key === "Tab" && caixa.current) prenderTab(e, caixa.current);
       }}
+      onBlur={() => {
+        // O que tinha o foco saiu da tela (um balão que fechou, um botão que sumiu): o foco cairia no
+        // <body>, onde o Esc não fecha a janela e o Tab alcança o que está atrás. Ele fica na janela.
+        window.setTimeout(() => {
+          const el = caixa.current;
+          if (!el || !document.contains(el)) return;
+          if (document.activeElement && document.activeElement !== document.body) return;
+          // Com uma cutscene (ou outra janela) por cima, o foco é dela.
+          const janelas = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+          if (janelas[janelas.length - 1]?.contains(el)) el.focus({ preventScroll: true });
+        }, 0);
+      }}
     >
-      <div ref={caixa} className={cn("w-full min-w-0", className)}>
+      <div ref={caixa} tabIndex={-1} className={cn("w-full min-w-0 outline-none", className)}>
         {children}
       </div>
     </div>,

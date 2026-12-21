@@ -1,6 +1,22 @@
 import { AVALIADOR_PADRAO } from "../types";
 import { charadaDaVez, lerCharadas, type RespostaDaCharada } from "./charadas";
-import { cinemaDoEvento, lerCinema, type CinemaVisto } from "./cinema";
+import { cinemaDoEvento, enfileirarCinema, lerCinema, lerFilaDoCinema, type CinemaVisto } from "./cinema";
+import {
+  aplicarAcaoDoJogo,
+  conferirTrofeus,
+  contarAfeto,
+  contextoDoJogo,
+  unirJogo,
+  visitarAlvo,
+  JOGO_VAZIO,
+  lerJogo,
+  CHAMADO_DA_ACUSACAO,
+  pistasNaVila,
+  podeAcusar,
+  temJogo,
+  type AcaoDoJogo,
+  type EstadoDoJogo,
+} from "./jogo";
 import {
   conquistaPronta,
   estrelasAte,
@@ -109,6 +125,10 @@ export interface EstadoDaTemporada {
   mundo: EstadoDoMundo;
   /** Cinema: as cutscenes já vistas, por id (pulada conta como vista). */
   cinema: Record<string, CinemaVisto>;
+  /** Cinema: as cutscenes disparadas que ainda não tocaram, na ordem (sobrevive a recarregar a página). */
+  cinemaNaFila: string[];
+  /** Jogo da vila: interações vistas, o caso (pistas, marcas, acusações), missões, troféus e a platina. */
+  jogo: EstadoDoJogo;
   /** A apresentação (onboarding.ts): onde parou, se concluiu ou pulou. Ausente = ainda não começou. */
   onboarding?: EstadoDoOnboarding;
 }
@@ -133,7 +153,9 @@ export const TEMPORADA_VAZIA: EstadoDaTemporada = Object.freeze({
   avancadas: 0,
   bilhetesLidos: 0,
   mundo: Object.freeze({ feitas: [], barras: {} }),
+  jogo: JOGO_VAZIO,
   cinema: {},
+  cinemaNaFila: [],
 }) as EstadoDaTemporada;
 
 const ID_RE = /^[a-z0-9-]{1,40}$/;
@@ -163,6 +185,8 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     vezes: {},
     mundo: { feitas: [], barras: {} },
     cinema: {},
+    cinemaNaFila: [],
+    jogo: lerJogo(undefined),
   };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return vazio;
   const r = raw as Record<string, unknown>;
@@ -208,6 +232,8 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     bilhetesLidos: contagem(r.bilhetesLidos),
     mundo: lerMundo(r.mundo),
     cinema: lerCinema(r.cinema),
+    cinemaNaFila: lerFilaDoCinema(r.cinemaNaFila).filter((id) => !lerCinema(r.cinema)[id]),
+    jogo: lerJogo(r.jogo),
     ...(onboarding ? { onboarding } : {}),
   };
 }
@@ -220,14 +246,76 @@ export interface TemporadaDoc {
   atualizadoEm: string;
 }
 
-/** Grava (ou troca) o documento do avaliador na coleção, sem mexer nos outros. */
+/**
+ * Uma mudança feita FORA dos eventos (a resposta de uma charada, um presente
+ * aberto, um batismo): o que ela destravou. Sem isto, a cutscene de
+ * `{charada: id}` ou de `{figurinha: id}` nunca tocava, porque a mudança não
+ * passava por nenhuma borda de antes e depois. Confere também os troféus
+ * (uma figurinha nova pode completar um). Não mexe em nota nem em reação.
+ */
+export function aposMudar(
+  antes: EstadoDaTemporada,
+  depois: EstadoDaTemporada,
+  ctx: Pick<Contexto, "total" | "fechadas" | "reescritas" | "agora">,
+  tema: Tema,
+): { estado: EstadoDaTemporada; cinema: string[]; trofeus: string[]; platina: boolean } {
+  let atual = depois;
+  const fechadas = Math.max(0, ctx.fechadas ?? 0);
+  const base = { fechadas, total: ctx.total, reescritas: ctx.reescritas };
+  let trofeus: string[] = [];
+  let platina = false;
+  if (temJogo(tema)) {
+    const conferido = conferirTrofeus(atual, base, tema, ctx.agora ?? new Date());
+    atual = conferido.estado;
+    trofeus = conferido.novos.map((t) => t.id);
+    platina = conferido.platina;
+    const premio = platina ? figurinhaDoTema(tema, tema.trofeus?.platina?.figurinha) : undefined;
+    if (premio) {
+      atual = { ...atual, figurinhas: { ...atual.figurinhas, [premio.id]: (atual.figurinhas[premio.id] ?? 0) + 1 } };
+    }
+  }
+  let cinema: string[] = [];
+  if (tema.cinema) {
+    cinema = cinemaDoEvento(
+      antes,
+      atual,
+      { cartas: Math.max(antes.avancadas, fechadas), total: ctx.total, jogo: contextoDoJogo(antes, base, tema) },
+      { cartas: Math.max(atual.avancadas, fechadas), total: ctx.total, jogo: contextoDoJogo(atual, base, tema) },
+      tema,
+    ).map((c) => c.id);
+    atual = enfileirarCinema(atual, cinema);
+  }
+  return { estado: atual, cinema, trofeus, platina };
+}
+
+/**
+ * Duas abas abertas gravam o documento inteiro, cada uma com o que sabe. O que
+ * SÓ CRESCE na temporada (o jogo da vila e as figurinhas) nunca é apagado pela
+ * gravação mais velha: fica a união. O resto é de quem grava por último.
+ */
+export function unirComOSalvo(salvo: EstadoDaTemporada, novo: EstadoDaTemporada): EstadoDaTemporada {
+  const figurinhas: Record<string, number> = { ...novo.figurinhas };
+  for (const [id, n] of Object.entries(salvo.figurinhas)) figurinhas[id] = Math.max(figurinhas[id] ?? 0, n);
+  return { ...novo, figurinhas, jogo: unirJogo(salvo.jogo, novo.jogo) };
+}
+
+/**
+ * Grava (ou troca) o documento do avaliador na coleção, sem mexer nos outros.
+ * Com um documento já salvo, o jogo e as figurinhas são UNIDOS (ver `unirComOSalvo`).
+ */
 export function salvarNaColecao(
   docs: readonly TemporadaDoc[],
   avaliador: string,
   estado: EstadoDaTemporada,
   agora: Date,
 ): TemporadaDoc[] {
-  const doc: TemporadaDoc = { id: avaliador, estado: lerEstado(estado), atualizadoEm: agora.toISOString() };
+  const novo = lerEstado(estado);
+  const salvo = docs.find((d) => d.id === avaliador);
+  const doc: TemporadaDoc = {
+    id: avaliador,
+    estado: salvo ? unirComOSalvo(lerEstado(salvo.estado), novo) : novo,
+    atualizadoEm: agora.toISOString(),
+  };
   return [...docs.filter((d) => d.id !== avaliador), doc];
 }
 
@@ -325,7 +413,9 @@ export type EventoDaAvaliacao =
   /** Abriu a página com o lote já começado e não terminado. */
   | { tipo: "voltou" }
   /** Mundo: carinho num morador (id de `mundo.moradores`). */
-  | { tipo: "carinho"; morador: string };
+  | { tipo: "carinho"; morador: string }
+  /** Jogo da vila: uma ação dela (viu uma interação, achou uma pista, acusou, aceitou ou entregou uma missão...). */
+  | { tipo: "jogo"; acao: AcaoDoJogo };
 
 export interface Contexto {
   /** Cartas com nota DEPOIS do evento. */
@@ -383,6 +473,24 @@ export interface Resultado {
   construiu?: Array<{ id: string; nome: string; fala?: string }>;
   /** Cinema: as cutscenes (ids) que este evento disparou, na ordem do tema. A tela toca uma por ação. */
   cinema?: string[];
+  /** Jogo da vila: o que este evento mexeu no jogo (ausente quando nada mexeu). */
+  jogo?: ResultadoNoJogo;
+}
+
+export interface ResultadoNoJogo {
+  /** Pistas que entraram no caderno agora (ids). */
+  pistas: string[];
+  /** Pistas liberadas agora que esperam por ela na vila (ids). */
+  naVila: string[];
+  /** A acusação desta ação. */
+  acusacao?: { suspeito: string; certo: boolean };
+  /** A missão entregue nesta ação (id). */
+  entregue?: string;
+  /** Troféus ganhos agora (ids), e se a platina veio junto. */
+  trofeus: string[];
+  platina: boolean;
+  /** A acusação passou a valer com este evento (o clímax: a tela chama ela de volta). */
+  acusacaoLiberada?: boolean;
 }
 
 /** Fala em rodízio: a 1ª na 1ª vez, depois as outras (determinístico, sem sorteio). */
@@ -447,6 +555,37 @@ function aplicarEventoBase(estado: EstadoDaTemporada, evento: EventoDaAvaliacao,
     case "carinho":
       // Só o roteiro e o mundo respondem a estes (a camada de cima).
       return { estado: atual, ...vazio, novas };
+    case "jogo": {
+      // O jogo da vila: nunca lê nem muda nota. Ação que não vale agora não muda nada.
+      const feito = aplicarAcaoDoJogo(
+        atual,
+        evento.acao,
+        { fechadas: ctx.fechadas ?? 0, total: ctx.total, reescritas: ctx.reescritas },
+        tema,
+        ctx.agora ?? new Date(),
+      );
+      atual = feito.estado;
+      for (const id of feito.figurinhas) ganhar(id);
+      const mexeu = feito.pistas.length > 0 || feito.acusacao !== undefined || feito.entregue !== undefined;
+      return {
+        estado: atual,
+        ...vazio,
+        novas,
+        anuncio: anunciar(""),
+        ...(mexeu
+          ? {
+              jogo: {
+                pistas: feito.pistas,
+                naVila: [],
+                ...(feito.acusacao ? { acusacao: feito.acusacao } : {}),
+                ...(feito.entregue ? { entregue: feito.entregue } : {}),
+                trofeus: [],
+                platina: false,
+              },
+            }
+          : {}),
+      };
+    }
     case "ong": {
       const ong = limparOng(evento.nome);
       const proximo: EstadoDaTemporada = { ...atual };
@@ -485,10 +624,16 @@ function aplicarEventoBase(estado: EstadoDaTemporada, evento: EventoDaAvaliacao,
       };
     }
     case "avancou": {
-      const marco = tema.marcos.find((m) => m.cartas === ctx.avaliadas);
+      // O marco desta carta. Se uma carta fechou sem passar por aqui (a gravação se perdeu, a página
+      // recarregou no meio), o marco dela não some: sai no próximo "Próxima". Com mais de um para trás,
+      // comemora o mais alto e os outros ficam registrados, com a figurinha de cada um.
+      const devidos = tema.marcos
+        .filter((m) => m.cartas <= ctx.avaliadas && !atual.marcos.includes(m.cartas))
+        .sort((x, y) => y.cartas - x.cartas);
+      const marco = devidos[0];
       const pausa = horaDaPausa(atual, ctx, tema);
       const fim = temporadaFechada(ctx.avaliadas, ctx.total);
-      if (!marco || atual.marcos.includes(marco.cartas)) {
+      if (!marco) {
         return {
           estado: atual,
           ...vazio,
@@ -497,8 +642,8 @@ function aplicarEventoBase(estado: EstadoDaTemporada, evento: EventoDaAvaliacao,
           ...(fim ? { presente: "fim" as const } : {}),
         };
       }
-      atual = { ...atual, marcos: [...atual.marcos, marco.cartas] };
-      ganhar(marco.reacao.figurinha);
+      atual = { ...atual, marcos: [...atual.marcos, ...devidos.map((m) => m.cartas)] };
+      for (const m of [...devidos].reverse()) ganhar(m.reacao.figurinha);
       return {
         estado: atual,
         reacao: marco.reacao,
@@ -623,7 +768,8 @@ export function aplicarEvento(
   let construiu: Resultado["construiu"];
   const acao = acaoDoRoteiro(evento, estado, r.estado);
   const fechadasAntes = atual.avancadas;
-  if (tema.roteiro || tema.mundo || tema.cinema) atual = contarAcao(atual, acao, ctx.avaliadas);
+  const comJogo = temJogo(tema);
+  if (tema.roteiro || tema.mundo || tema.cinema || comJogo) atual = contarAcao(atual, acao, ctx.avaliadas);
   const kgDoLote = tema.doacao
     ? formatarKg(kgDoados({ avaliadas: ctx.avaliadas, reescritas: ctx.reescritas ?? 0 }, tema))
     : undefined;
@@ -635,7 +781,18 @@ export function aplicarEvento(
     const base = { fechadas: acao.tipo === "avancou" ? ctx.avaliadas : (ctx.fechadas ?? 0), total: ctx.total };
     if (acao.tipo === "avancou" && atual.avancadas > fechadasAntes) atual = passarCarta(atual, base, tema);
     if (acao.tipo === "alimentou") atual = alimentarMoradores(atual, base, tema);
-    if (evento.tipo === "carinho") atual = fazerCarinho(atual, evento.morador, tema);
+    if (evento.tipo === "carinho") {
+      const comCarinho = fazerCarinho(atual, evento.morador, tema);
+      // O carinho que valeu entra na conta do jogo (missões e troféus de carinho).
+      if (comCarinho !== atual && comJogo)
+        atual = visitarAlvo(contarAfeto(comCarinho, "carinho"), evento.morador, tema);
+      else atual = comCarinho;
+    }
+    if (acao.tipo === "alimentou" && comJogo) {
+      atual = contarAfeto(atual, "racao");
+      // A porção é de todos os que têm barras: conta como visita a cada um.
+      for (const m of tema.mundo.moradores) if (m.necessidades) atual = visitarAlvo(atual, m.id, tema);
+    }
     const registro = registrarConstrucoes(atual, base, tema);
     atual = registro.estado;
     if (registro.novas.length > 0) {
@@ -648,24 +805,74 @@ export function aplicarEvento(
     }
   }
 
+  // Jogo da vila: pistas liberadas por este evento, troféus (um pode depender de outro) e a platina.
+  const fechadasNaTela = Math.max(0, ctx.fechadas ?? 0);
+  const baseAntes = { fechadas: fechadasNaTela, total: ctx.total, reescritas: ctx.reescritas };
+  const baseDepois = { ...baseAntes, fechadas: acao.tipo === "avancou" ? ctx.avaliadas : fechadasNaTela };
+  let jogo = r.jogo;
+  if (comJogo) {
+    const antes = new Set(pistasNaVila(estado, baseAntes, tema).map((p) => p.id));
+    const naVila = pistasNaVila(atual, baseDepois, tema)
+      .map((p) => p.id)
+      .filter((id) => !antes.has(id));
+    const conferido = conferirTrofeus(atual, baseDepois, tema, ctx.agora ?? new Date());
+    atual = conferido.estado;
+    for (const t of conferido.novos) extras.push(`Troféu: ${t.titulo}.`);
+    if (conferido.platina) {
+      const platina = tema.trofeus?.platina;
+      if (platina) extras.push(`${platina.titulo}.`);
+      ganhar(platina?.figurinha);
+    }
+    const liberou = !podeAcusar(estado, baseAntes, tema) && podeAcusar(atual, baseDepois, tema);
+    if (liberou) extras.push(`${tema.caso?.acusacao.chamado ?? CHAMADO_DA_ACUSACAO}.`);
+    if (naVila.length > 0 || conferido.novos.length > 0 || conferido.platina || liberou || jogo) {
+      jogo = {
+        pistas: jogo?.pistas ?? [],
+        ...(jogo?.acusacao ? { acusacao: jogo.acusacao } : {}),
+        ...(jogo?.entregue ? { entregue: jogo.entregue } : {}),
+        naVila,
+        trofeus: conferido.novos.map((t) => t.id),
+        platina: conferido.platina,
+        ...(liberou ? { acusacaoLiberada: true } : {}),
+      };
+    }
+    if (extras.length > 0) anuncio = [r.anuncio, ...extras].filter(Boolean).join(" ");
+  }
+
   // Cinema: as cutscenes cujo gatilho passou a valer com ESTE evento (o que já valia antes não toca sozinho).
   let cinema: string[] | undefined;
   if (tema.cinema) {
-    const fechadas = Math.max(0, ctx.fechadas ?? 0);
     const disparadas = cinemaDoEvento(
       estado,
       atual,
-      { cartas: Math.max(estado.avancadas, fechadas), total: ctx.total },
-      { cartas: Math.max(atual.avancadas, acao.tipo === "avancou" ? ctx.avaliadas : fechadas), total: ctx.total },
+      {
+        cartas: Math.max(estado.avancadas, fechadasNaTela),
+        total: ctx.total,
+        jogo: contextoDoJogo(estado, baseAntes, tema),
+      },
+      {
+        cartas: Math.max(atual.avancadas, baseDepois.fechadas),
+        total: ctx.total,
+        jogo: contextoDoJogo(atual, baseDepois, tema),
+      },
       tema,
     );
-    if (disparadas.length > 0) cinema = disparadas.map((c) => c.id);
+    if (disparadas.length > 0) {
+      cinema = disparadas.map((c) => c.id);
+      // A fila vai para o documento: recarregar com uma cutscene esperando não a perde.
+      atual = enfileirarCinema(atual, cinema);
+    }
   }
 
   // Roteiro: a ação traz, no máximo, UMA cena.
   if (tema.roteiro) {
     const agora = ctx.agora ?? new Date();
-    const cena = cenaDaVez(atual, acao, { avaliadas: ctx.avaliadas, total: ctx.total, agora }, tema);
+    const cena = cenaDaVez(
+      atual,
+      acao,
+      { avaliadas: ctx.avaliadas, total: ctx.total, agora, jogo: contextoDoJogo(atual, baseDepois, tema) },
+      tema,
+    );
     if (cena) {
       const q = cena.quando;
       const g = gatilhoDe(q);
@@ -717,6 +924,7 @@ export function aplicarEvento(
     ...(cenaDoEvento ? { cena: cenaDoEvento } : {}),
     ...(construiu ? { construiu } : {}),
     ...(cinema ? { cinema } : {}),
+    ...(jogo ? { jogo } : {}),
   };
 }
 

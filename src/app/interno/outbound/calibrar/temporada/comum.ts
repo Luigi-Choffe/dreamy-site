@@ -30,22 +30,70 @@ function campoDeTexto(el: Element | null): boolean {
 }
 
 /**
- * Ela está escrevendo (o foco está num campo de texto)? Uma janela que abre
- * sozinha espera por isso: nunca rouba o foco no meio de uma frase.
+ * Ela está escrevendo? Uma janela que abre sozinha (cutscene, charada, selo)
+ * espera por isso: nunca rouba o foco no meio de uma frase nem engole um
+ * clique. Conta como "escrevendo":
+ * - o foco num campo de texto;
+ * - os 400 ms depois de sair dele (no mousedown em "Salvar" ou "Próxima" o
+ *   campo perde o foco ANTES do click: abrir ali punha a janela debaixo do
+ *   dedo dela e o clique caía na janela);
+ * - um botão do mouse apertado (o clique ainda não terminou).
  */
+const FOLGA_DEPOIS_DO_CAMPO_MS = 400;
+const digitacao = { emCampo: false, saiuEm: -Infinity, apertado: false, relogio: 0 };
+const ouvintesDaDigitacao = new Set<() => void>();
+const avisarDigitacao = () => {
+  for (const cb of ouvintesDaDigitacao) cb();
+};
+function lerFoco() {
+  const agora = campoDeTexto(document.activeElement);
+  if (digitacao.emCampo && !agora) {
+    digitacao.saiuEm = performance.now();
+    window.clearTimeout(digitacao.relogio);
+    digitacao.relogio = window.setTimeout(avisarDigitacao, FOLGA_DEPOIS_DO_CAMPO_MS + 20);
+  }
+  digitacao.emCampo = agora;
+  avisarDigitacao();
+}
+const apertou = () => {
+  digitacao.apertado = true;
+  avisarDigitacao();
+};
+const soltou = () => {
+  digitacao.apertado = false;
+  // O click vem logo depois do pointerup: quem espera só abre no instante seguinte.
+  window.setTimeout(avisarDigitacao, 0);
+};
+function assinarDigitacao(cb: () => void) {
+  if (ouvintesDaDigitacao.size === 0) {
+    digitacao.emCampo = campoDeTexto(document.activeElement);
+    document.addEventListener("focusin", lerFoco);
+    // Ao sair de um campo o foco passa um instante pelo <body>: só conta depois de assentar.
+    document.addEventListener("focusout", adiarFoco);
+    document.addEventListener("pointerdown", apertou, true);
+    document.addEventListener("pointerup", soltou, true);
+    document.addEventListener("pointercancel", soltou, true);
+  }
+  ouvintesDaDigitacao.add(cb);
+  return () => {
+    ouvintesDaDigitacao.delete(cb);
+    if (ouvintesDaDigitacao.size > 0) return;
+    document.removeEventListener("focusin", lerFoco);
+    document.removeEventListener("focusout", adiarFoco);
+    document.removeEventListener("pointerdown", apertou, true);
+    document.removeEventListener("pointerup", soltou, true);
+    document.removeEventListener("pointercancel", soltou, true);
+    window.clearTimeout(digitacao.relogio);
+    digitacao.apertado = false;
+  };
+}
+function adiarFoco() {
+  window.setTimeout(lerFoco, 0);
+}
 export function useDigitando(): boolean {
   return useSyncExternalStore(
-    (cb) => {
-      // Ao sair de um campo o foco passa um instante pelo <body>: só conta depois de assentar.
-      const depois = () => window.setTimeout(cb, 0);
-      document.addEventListener("focusin", cb);
-      document.addEventListener("focusout", depois);
-      return () => {
-        document.removeEventListener("focusin", cb);
-        document.removeEventListener("focusout", depois);
-      };
-    },
-    () => campoDeTexto(document.activeElement),
+    assinarDigitacao,
+    () => digitacao.emCampo || digitacao.apertado || performance.now() - digitacao.saiuEm < FOLGA_DEPOIS_DO_CAMPO_MS,
     () => false,
   );
 }

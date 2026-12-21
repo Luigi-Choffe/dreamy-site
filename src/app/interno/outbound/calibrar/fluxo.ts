@@ -259,6 +259,14 @@ export function passo(fluxo: Fluxo, acao: Acao): Passo {
     case "rever": {
       // Reabre uma carta já avaliada com a nota no lugar: nada muda no store até ele mexer.
       if (!fluxo.avaliacoes[acao.id] || fluxo.editando) return nada;
+      // A carta da tela tem veredito e ainda não foi fechada: fecha antes (como o resumo faz). Sem isso o
+      // rascunho dela (comentário, motivos, reescrita) era descartado e a nota voltava em branco.
+      if (atual && atual !== acao.id && fluxo.rascunho.veredito && !fluxo.resumo) {
+        const fechada = passo(fluxo, { tipo: "proxima" });
+        if (fechada.fluxo === fluxo) return nada;
+        const reaberta = passo(fechada.fluxo, acao);
+        return { fluxo: reaberta.fluxo, gravar: [...fechada.gravar, ...reaberta.gravar] };
+      }
       return {
         fluxo: {
           ...fluxo,

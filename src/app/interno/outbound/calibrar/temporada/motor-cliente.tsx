@@ -5,6 +5,9 @@ import { createPortal } from "react-dom";
 import {
   abrirPresente,
   aplicarEvento,
+  aposMudar,
+  CHAMADO_DA_ACUSACAO,
+  cinemaEsperando,
   duracaoDaLeitura,
   duracaoDe,
   entrarNaFila,
@@ -25,7 +28,9 @@ import {
   valoresDaTemporada,
   type CartaParaQuadro,
   type EstadoDaTemporada,
+  type AcaoDoJogo,
   type EventoDaAvaliacao,
+  type Resultado,
   type FigurinhaDoTema,
   type OrigemDoPresente,
   type Presente,
@@ -33,7 +38,6 @@ import {
   type TemaCarregado,
 } from "@/lib/outbound/temporada";
 import { cn } from "@/lib/utils/cn";
-import { gravarTemporadaAction } from "../actions";
 import { CharadaNaTela } from "./charadas";
 import { FOCO, lugarSeguro, useDigitando, useMovimentoReduzido, type LugarDaReacao } from "./comum";
 import { Arte, DesenhoDoEfeito } from "./efeitos";
@@ -49,7 +53,7 @@ import {
   MarCompleto,
   MorkVestido,
 } from "./fase3";
-import { prenderTab } from "./janela";
+import { useJanelasAbertas, prenderTab } from "./janela";
 import { ConviteDoJornal, type NumerosDoLote } from "./jornal";
 import { MapaDasCartas, type ItemDoMapa } from "./mapa";
 import { CinemaNaTela, usePreCargaDoCinema } from "./cinema";
@@ -59,6 +63,12 @@ import { QuadroDeInvestigacao } from "./quadro";
 import { BotaoDoDiario, DiarioNaTelaFinal } from "./roteiro";
 import { AlbumDeSelos, SeloDesenhadoNaTela } from "./selo";
 import { SeletorDaCasa } from "./seletor";
+
+/** O mínimo que uma reação fica na tela quando uma cutscene chega atrás dela. */
+const MINIMO_DA_REACAO_MS = 600;
+
+/** Onde o progresso da temporada é gravado (`temporada/gravar/route.ts`). */
+const ROTA_DE_GRAVACAO = "/interno/outbound/calibrar/temporada/gravar";
 import s from "./temporada.module.css";
 
 const nadaParaOuvir = () => () => {};
@@ -102,6 +112,11 @@ export interface Cores {
   acento: string;
   suave: string;
   nomeDaCasa?: string;
+}
+
+/** A janela da vila está aberta agora? (quem dispara uma cutscene dali a vê por cima da janela) */
+function vilaAberta(): boolean {
+  return typeof document !== "undefined" && document.querySelector("[data-janela-da-vila]") !== null;
 }
 
 export function coresDe(carregado: TemaCarregado, estado: Pick<EstadoDaTemporada, "casa">): Cores {
@@ -167,7 +182,17 @@ export interface Temporada {
    * contagem é a de DEPOIS do evento; sem ela (ou só com as avaliadas), vale a
    * última que a tela informou em `contar`.
    */
-  reagir: (evento: EventoDaAvaliacao, ancora: Element | null, contagem?: number | ContagemDoLote) => void;
+  reagir: (evento: EventoDaAvaliacao, ancora: Element | null, contagem?: number | ContagemDoLote) => Resultado;
+  /**
+   * Jogo da vila: uma ação dela (viu uma interação, achou uma pista, acusou...). Devolve o que mexeu,
+   * para a janela da vila comemorar na hora. Nunca lê nem muda nota.
+   */
+  jogar: (acao: AcaoDoJogo) => Resultado;
+  /** A janela da vila abriu ou fechou: com ela aberta, as cenas do roteiro esperam (a página está coberta). */
+  vilaAberta: (aberta: boolean) => void;
+  /** O aviso discreto do jogo fora da janela ("Pista nova na vila"): o último da fila, some sozinho. */
+  avisoDoJogo: string | null;
+  fecharAviso: () => void;
   /** A tela informa as contagens do lote como estão agora (não redesenha nada). */
   contar: (contagem: ContagemDoLote) => void;
   pausa: boolean;
@@ -201,6 +226,8 @@ export interface Temporada {
   /** Cinema: a cutscene (id) da vez: depois da reação, antes do selo, do bastão e das cenas (null = nenhuma). */
   cinema: string | null;
   fecharCinema: () => void;
+  /** A cutscene da vez nasceu de uma ação dentro da janela da vila: toca por cima dela. */
+  cinemaDoJogo: boolean;
   /** Cartas do lote. */
   total: number;
   /** As contagens do lote como a tela informou por último (para ler em cliques e efeitos, não no desenho). */
@@ -243,38 +270,96 @@ export function useTemporada({
   // Roteiro: cenas próprias esperando a vez, e o que as faz esperar (lido fora do render, em cliques e relógios).
   const cenasPendentes = useRef<Array<{ item: ReacaoNaTela; anuncio: string }>>([]);
   const [cenaPendente, setCenaPendente] = useState(false);
-  const espera = useRef({ selo: false, bastao: false, cinema: false });
+  const espera = useRef({ selo: false, bastao: false, cinema: false, vila: false });
+  // Jogo da vila: avisos curtos para fora da janela (pista liberada, troféu ganho com o trabalho).
+  const [avisos, setAvisos] = useState<string[]>([]);
   // Cinema: as cutscenes disparadas, na ordem; uma por ação (a tela toca a da vez quando a reação sai).
-  const cinemaFila = useRef<string[]>([]);
+  // A fila também mora no documento (`cinemaNaFila`): as que esperavam quando a página fechou voltam aqui.
+  const [filaInicial] = useState(() => cinemaEsperando(inicial, carregado.tema));
+  const cinemaFila = useRef<string[]>(filaInicial);
   const [cinema, setCinema] = useState<string | null>(null);
+  // Disparada por uma ação DENTRO da janela da vila (caso resolvido, platina): toca por cima dela.
+  const cinemaDaVila = useRef(new Set<string>());
+  const [cinemaDoJogo, setCinemaDoJogo] = useState(false);
+  // O que está na tela e segura uma cutscene nova (lido em cliques, fora do render).
+  const ocupada = useRef({ charada: false, presente: false });
   const contagemRef = useRef<ContagemDoLote>({ avaliadas: 0, reescritas: 0 });
 
-  // Grava em segundo plano, agrupando cliques seguidos (nada recarrega).
-  const salvar = useCallback(
-    (novo: EstadoDaTemporada) => {
-      if (relogio.current !== null) window.clearTimeout(relogio.current);
-      relogio.current = window.setTimeout(() => {
-        relogio.current = null;
-        const dados = new FormData();
-        dados.set("avaliador", avaliador);
-        dados.set("estado", JSON.stringify(novo));
-        if (isDemo) dados.set("demo", "1");
-        void gravarTemporadaAction(dados).catch(() => {
-          // Falhou: o progresso continua na tela e vai junto na próxima ação.
-        });
-      }, 700);
-    },
-    [avaliador, isDemo],
-  );
+  /**
+   * Gravação em segundo plano (nada recarrega). O que ainda não chegou ao servidor fica em `pendente`:
+   * - vai por `fetch` numa rota própria (`temporada/gravar`), NUNCA por Server Action: o Next despacha uma
+   *   action por vez por cliente, e a da temporada na frente seguraria a gravação das NOTAS;
+   * - com `keepalive`, o pedido sobrevive à página (recarregar, fechar a aba), o que uma action não faz;
+   * - cliques seguidos se agrupam (700 ms); uma ação do jogo (pista, missão, acusação) vai na hora;
+   * - se a gravação falha, tenta de novo sozinha (até seis vezes, cada vez mais espaçado);
+   * - na saída da página (pagehide, aba escondida), ao desmontar e ao fechar a janela da vila, o
+   *   pendente vai JÁ.
+   */
+  const pendente = useRef<EstadoDaTemporada | null>(null);
+  const tentativas = useRef(0);
+  const enviarRef = useRef<() => void>(() => {});
+  const enviar = useCallback(() => {
+    if (relogio.current !== null) window.clearTimeout(relogio.current);
+    relogio.current = null;
+    const novo = pendente.current;
+    if (!novo) return;
+    const corpo = JSON.stringify(novo);
+    const dados = new FormData();
+    dados.set("avaliador", avaliador);
+    dados.set("estado", corpo);
+    if (isDemo) dados.set("demo", "1");
+    const gravou = () => {
+      if (pendente.current === novo) pendente.current = null;
+      tentativas.current = 0;
+    };
+    const falhou = () => {
+      // Já há um estado mais novo na fila (com o relógio dele): é ele que vai.
+      if (pendente.current !== novo || relogio.current !== null) return;
+      tentativas.current += 1;
+      if (tentativas.current > 6) return;
+      relogio.current = window.setTimeout(
+        () => enviarRef.current(),
+        Math.min(30_000, 1500 * 2 ** (tentativas.current - 1)),
+      );
+    };
+    const pedir = (keepalive: boolean) =>
+      fetch(ROTA_DE_GRAVACAO, { method: "POST", body: dados, keepalive, credentials: "same-origin" });
+    // O navegador só deixa sobreviver à página um pedido pequeno (64 KB somando os que estão no ar).
+    let pedido: Promise<Response>;
+    try {
+      pedido = pedir(corpo.length < 56_000);
+    } catch {
+      pedido = pedir(false);
+    }
+    void pedido.catch(() => pedir(false)).then((r) => (r.ok ? gravou() : falhou()), falhou);
+  }, [avaliador, isDemo]);
+  useEffect(() => {
+    enviarRef.current = enviar;
+  }, [enviar]);
+  const salvar = useCallback((novo: EstadoDaTemporada, ja = false) => {
+    pendente.current = novo;
+    tentativas.current = 0;
+    if (relogio.current !== null) window.clearTimeout(relogio.current);
+    relogio.current = window.setTimeout(() => enviarRef.current(), ja ? 0 : 700);
+  }, []);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const sair = () => enviarRef.current();
+    const esconder = () => {
+      if (document.visibilityState === "hidden") sair();
+    };
+    window.addEventListener("pagehide", sair);
+    document.addEventListener("visibilitychange", esconder);
+    return () => {
+      window.removeEventListener("pagehide", sair);
+      document.removeEventListener("visibilitychange", esconder);
+      // Ao desmontar (troca de lote, de avaliador): o que faltava gravar vai agora.
+      sair();
       if (relogio.current !== null) window.clearTimeout(relogio.current);
       if (saida.current !== null) window.clearTimeout(saida.current);
       if (relogioDaCharada.current !== null) window.clearTimeout(relogioDaCharada.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   /** Põe o próximo da fila na tela (ou esvazia) e agenda a saída dele (o reagendamento passa por ref). */
   const proximoRef = useRef<() => void>(() => {});
@@ -291,6 +376,27 @@ export function useTemporada({
   useEffect(() => {
     proximoRef.current = proximo;
   }, [proximo]);
+
+  /**
+   * Põe na vez a próxima cutscene da fila (se nenhuma está). A reação que estiver na tela não segura a
+   * cutscene: fica o mínimo para ser vista (600 ms) e sai, em vez de a cutscene entrar segundos depois.
+   */
+  const tocarCinema = useCallback(() => {
+    if (espera.current.cinema) return;
+    const daVez = cinemaFila.current.shift();
+    if (!daVez) return;
+    espera.current.cinema = true;
+    setCinema(daVez);
+    setCinemaDoJogo(cinemaDaVila.current.has(daVez));
+    const agora = atualRef.current;
+    if (agora) {
+      if (saida.current !== null) window.clearTimeout(saida.current);
+      saida.current = window.setTimeout(
+        () => proximoRef.current(),
+        Math.max(0, MINIMO_DA_REACAO_MS - (Date.now() - agora.inicio)),
+      );
+    }
+  }, []);
 
   const mostrar = useCallback(
     (item: ReacaoNaTela) => {
@@ -312,7 +418,8 @@ export function useTemporada({
 
   /** Solta a próxima cena própria, se nada mais estiver na vez (reação, selo, bastão). */
   const soltar = useCallback(() => {
-    if (atualRef.current || espera.current.selo || espera.current.bastao || espera.current.cinema) return;
+    const e = espera.current;
+    if (atualRef.current || e.selo || e.bastao || e.cinema || e.vila) return;
     const proxima = cenasPendentes.current.shift();
     setCenaPendente(cenasPendentes.current.length > 0);
     if (!proxima) return;
@@ -325,6 +432,16 @@ export function useTemporada({
 
   const reagir = useCallback(
     (evento: EventoDaAvaliacao, ancora: Element | null, contagem?: number | ContagemDoLote) => {
+      // O bastão nunca segura a fila pelo resto da sessão: se ela seguiu (deu nota, foi para a próxima)
+      // sem clicar em "pronto", ele sai sozinho e as cenas, a charada e o paraquedas voltam a andar.
+      if (
+        espera.current.bastao &&
+        (evento.tipo === "enviaria" || evento.tipo === "nao_enviaria" || evento.tipo === "avancou")
+      ) {
+        espera.current.bastao = false;
+        setBastao(false);
+        window.setTimeout(() => soltarRef.current(), 0);
+      }
       const ultima = contagemRef.current;
       const c: ContagemDoLote =
         contagem === undefined
@@ -351,7 +468,8 @@ export function useTemporada({
       if (r.estado !== estadoRef.current) {
         estadoRef.current = r.estado;
         setEstado(r.estado);
-        salvar(r.estado);
+        // O que ela faz no jogo (achar pista, entregar missão, acusar) grava na hora.
+        salvar(r.estado, evento.tipo === "jogo");
       }
       // Cinema: uma cutscene por ação. A de `casa` vem primeiro (toca logo depois da escolha); se duas casam,
       // a segunda espera a próxima ação.
@@ -361,14 +479,11 @@ export function useTemporada({
           return Boolean(c && "casa" in c.quando);
         };
         cinemaFila.current.push(...r.cinema.filter(daCasa), ...r.cinema.filter((id) => !daCasa(id)));
+        // Nasceu de algo feito DENTRO da vila (ação do jogo, ração ou carinho dados ali): toca por cima dela.
+        // Sem isso a cutscene esperava a janela fechar enquanto a vila já tinha apagado o diorama para ela.
+        if (evento.tipo === "jogo" || vilaAberta()) for (const id of r.cinema) cinemaDaVila.current.add(id);
       }
-      if (!espera.current.cinema) {
-        const daVez = cinemaFila.current.shift();
-        if (daVez) {
-          espera.current.cinema = true;
-          setCinema(daVez);
-        }
-      }
+      tocarCinema();
       const cena = r.cena;
       const temReacao = Boolean(r.reacao || r.fala);
       // A cena própria que já aparece agora é anunciada junto; a que espera, quando chegar a vez dela.
@@ -377,7 +492,8 @@ export function useTemporada({
         !temReacao &&
         !espera.current.selo &&
         !espera.current.bastao &&
-        !espera.current.cinema;
+        !espera.current.cinema &&
+        !espera.current.vila;
       const dito = [r.anuncio, cenaJa ? cena?.anuncio : ""].filter(Boolean).join(" ");
       if (dito) setAnuncio(dito);
       if (r.oferecerPausa) setPausa(true);
@@ -449,6 +565,23 @@ export function useTemporada({
       }
       // Mundo: a construção nasce na faixa JUNTO da reação, fora da fila. A fala dela só usa o balão do
       // MORK se ele estiver livre (sem reação, cena ou fila); ocupado, a fala é descartada, a construção não.
+      // Jogo da vila: o que o trabalho liberou vira um aviso curto, o último da fila. O que ela faz DENTRO
+      // da janela da vila é comemorado lá (aqui não).
+      if (r.jogo && evento.tipo !== "jogo") {
+        const tema = carregado.tema;
+        const novos: string[] = [];
+        if (r.jogo.naVila.length > 0) {
+          novos.push((tema.caso?.aviso ?? "Pista nova na vila").replace(/\{n\}/g, String(r.jogo.naVila.length)));
+        }
+        for (const id of r.jogo.trofeus) {
+          const t = tema.trofeus?.itens.find((x) => x.id === id);
+          if (t) novos.push(`Troféu: ${t.titulo}`);
+        }
+        if (r.jogo.platina && tema.trofeus?.platina) novos.push(tema.trofeus.platina.titulo);
+        // O clímax do jogo: quando a acusação libera, a tela chama ela de volta (e a faixa fica chamando).
+        if (r.jogo.acusacaoLiberada) novos.push(tema.caso?.acusacao.chamado ?? CHAMADO_DA_ACUSACAO);
+        if (novos.length > 0) setAvisos((l) => [...l, ...novos].slice(-4));
+      }
       const dita = r.construiu?.findLast((c) => c.fala)?.fala;
       if (dita && !temReacao && !cena && !atualRef.current && fila.current.length === 0) {
         mostrar({
@@ -460,9 +593,14 @@ export function useTemporada({
           novas: [],
         });
       }
+      return r;
     },
-    [salvar, total, nome, carregado.tema, mostrar],
+    [salvar, total, nome, carregado.tema, mostrar, tocarCinema],
   );
+
+  useEffect(() => {
+    ocupada.current = { charada: charada !== null, presente: presentes.length > 0 };
+  }, [charada, presentes]);
 
   const contar = useCallback((contagem: ContagemDoLote) => {
     contagemRef.current = contagem;
@@ -476,23 +614,53 @@ export function useTemporada({
   }, [reagir]);
   const temRoteiro = Boolean(carregado.tema.roteiro);
   useEffect(() => {
-    if (!temRoteiro) return;
     const t = window.setTimeout(() => {
-      if (estadoRef.current.aberturaVista) reagirRef.current({ tipo: "voltou" }, null);
+      if (!estadoRef.current.aberturaVista) return;
+      // Cutscene que estava esperando quando a página fechou: toca agora (antes da cena de volta).
+      tocarCinema();
+      if (temRoteiro) reagirRef.current({ tipo: "voltou" }, null);
     }, ESPERA_DA_VOLTA_MS);
     return () => window.clearTimeout(t);
-  }, [temRoteiro]);
+  }, [temRoteiro, tocarCinema]);
 
   const mudar = useCallback(
     (fn: (e: EstadoDaTemporada) => EstadoDaTemporada, aviso?: string) => {
-      const novo = fn(estadoRef.current);
-      if (novo === estadoRef.current) return;
-      estadoRef.current = novo;
-      setEstado(novo);
-      salvar(novo);
+      const antes = estadoRef.current;
+      const mudado = fn(antes);
+      if (mudado === antes) return;
+      // A mudança não passa por um evento (a resposta da charada, o presente aberto): o motor confere o
+      // que ela destravou (cutscene de {charada} ou {figurinha}, troféu) para nada ficar sem borda.
+      const c = contagemRef.current;
+      const r = aposMudar(
+        antes,
+        mudado,
+        {
+          total,
+          reescritas: c.reescritas,
+          ...(c.fechadas !== undefined ? { fechadas: c.fechadas } : {}),
+          agora: new Date(),
+        },
+        carregado.tema,
+      );
+      estadoRef.current = r.estado;
+      setEstado(r.estado);
+      salvar(r.estado);
       if (aviso) setAnuncio(aviso);
+      const tema = carregado.tema;
+      const novos = r.trofeus.flatMap((id) => {
+        const t = tema.trofeus?.itens.find((x) => x.id === id);
+        return t ? [`Troféu: ${t.titulo}`] : [];
+      });
+      if (r.platina && tema.trofeus?.platina) novos.push(tema.trofeus.platina.titulo);
+      if (novos.length > 0) setAvisos((l) => [...l, ...novos].slice(-4));
+      if (r.cinema.length > 0) {
+        cinemaFila.current.push(...r.cinema.filter((id) => !cinemaFila.current.includes(id)));
+        if (vilaAberta()) for (const id of r.cinema) cinemaDaVila.current.add(id);
+        // Com a charada ou o presente na tela, a cutscene espera ela fechar (senão a janela sumiria no meio).
+        if (!ocupada.current.charada && !ocupada.current.presente) tocarCinema();
+      }
     },
-    [salvar],
+    [salvar, total, carregado.tema, tocarCinema],
   );
 
   const abrirOPresente = useCallback((): Presente | null => {
@@ -536,7 +704,11 @@ export function useTemporada({
     presentes: presentes.map((p) => p.origem),
     presenteChave: presentes[0]?.chave ?? 0,
     abrirPresente: abrirOPresente,
-    dispensarPresente: () => setPresentes((l) => l.slice(1)),
+    dispensarPresente: () => {
+      setPresentes((l) => l.slice(1));
+      // A cutscene que o presente destravou (uma figurinha) esperava ele sair da tela.
+      tocarCinema();
+    },
     seloPara,
     pedirSelo: (letterId) => {
       if (!carregado.tema.selo) return;
@@ -557,7 +729,12 @@ export function useTemporada({
     },
     anunciar: setAnuncio,
     charada,
-    fecharCharada: () => setCharada(null),
+    fecharCharada: () => {
+      setCharada(null);
+      // A cutscene que a resposta destravou esperava a charada fechar.
+      ocupada.current.charada = false;
+      tocarCinema();
+    },
     cenaPendente,
     cinema,
     fecharCinema: () => {
@@ -567,14 +744,28 @@ export function useTemporada({
       if (proxima && cenaDaProxima && "abertura" in cenaDaProxima.quando) {
         cinemaFila.current.shift();
         setCinema(proxima);
+        setCinemaDoJogo(false);
         return;
       }
       espera.current.cinema = false;
       setCinema(null);
+      setCinemaDoJogo(false);
       soltar();
     },
+    cinemaDoJogo,
     total,
     contagem: () => ({ ...contagemRef.current, total }),
+    jogar: (acao) => reagir({ tipo: "jogo", acao }, null),
+    vilaAberta: (aberta) => {
+      espera.current.vila = aberta;
+      if (!aberta) {
+        // Fechou a vila: o que ela fez lá dentro vai para o servidor agora.
+        enviar();
+        soltar();
+      }
+    },
+    avisoDoJogo: avisos[0] ?? null,
+    fecharAviso: () => setAvisos((l) => l.slice(1)),
   };
   return { temporada, atual, anuncio, reduzido };
 }
@@ -585,6 +776,20 @@ function MorkComAcessorio({ temporada, px }: { temporada: Temporada; px: number 
 }
 
 /* ─── A camada das reações (fixa, decorativa) ─────────────────────────────── */
+
+/**
+ * Uma peça que abre sozinha (cutscene, selo, charada) espera a tela ficar livre para ABRIR; depois de
+ * aberta, continua aberta enquanto for a mesma (`chave`), mesmo que a condição deixe de valer.
+ */
+function useAbertaQuandoLivre(chave: string | null, livre: boolean): boolean {
+  const [aberta, setAberta] = useState<string | null>(null);
+  if (chave === null) {
+    if (aberta !== null) setAberta(null);
+    return false;
+  }
+  if (aberta !== chave && livre) setAberta(chave);
+  return aberta === chave || livre;
+}
 
 export function CamadaDaTemporada({
   temporada,
@@ -622,7 +827,18 @@ export function CamadaDaTemporada({
   const cenaDoCinema = temporada.cinema
     ? temporada.carregado.tema.cinema?.cenas.find((x) => x.id === temporada.cinema)
     : undefined;
-  const cinemaNaTela = Boolean(cenaDoCinema && !atual && !digitando && (!emEspera || "casa" in cenaDoCinema.quando));
+  // Cutscene e charada abrem sozinhas: esperam enquanto houver uma janela que ELA abriu (mapa, diário,
+  // quadro, a vila). Sem isso a cutscene caía por cima da janela e, ao sair, o foco ia para a carta
+  // escondida atrás. A exceção é a cutscene que nasceu de uma ação dentro da vila: toca por cima dela.
+  const janelas = useJanelasAbertas();
+  const livre = janelas.outras === 0 && (!janelas.vila || temporada.cinemaDoJogo);
+  const semJanela = janelas.outras === 0 && !janelas.vila;
+  // "Esperar ela parar de escrever" (e o clique terminar) vale para ABRIR. Aberta, a peça fica: senão o
+  // próprio clique dela dentro da charada, do selo ou no "Pular" a desmontaria no meio.
+  const cinemaAberto = useAbertaQuandoLivre(cenaDoCinema?.id ?? null, !digitando && livre);
+  const seloAberto = useAbertaQuandoLivre(temporada.seloPara, !digitando);
+  const charadaAberta = useAbertaQuandoLivre(temporada.charada, !digitando && semJanela);
+  const cinemaNaTela = Boolean(cenaDoCinema && !atual && cinemaAberto && (!emEspera || "casa" in cenaDoCinema.quando));
   return (
     <>
       <p aria-live="polite" className="sr-only">
@@ -640,7 +856,7 @@ export function CamadaDaTemporada({
           aoFechar={temporada.fecharCinema}
         />
       ) : null}
-      {montado && !emEspera && !atual && !temporada.cinema && temporada.seloPara ? (
+      {montado && !emEspera && !atual && !temporada.cinema && seloAberto && temporada.seloPara ? (
         <SeloDesenhadoNaTela temporada={temporada} />
       ) : null}
       {montado && !emEspera && !atual && !temporada.cinema && !temporada.seloPara && temporada.bastao ? (
@@ -653,7 +869,7 @@ export function CamadaDaTemporada({
       !temporada.seloPara &&
       !temporada.bastao &&
       !temporada.cenaPendente &&
-      !digitando &&
+      charadaAberta &&
       temporada.charada ? (
         <CharadaNaTela
           key={temporada.charada}
@@ -673,7 +889,56 @@ export function CamadaDaTemporada({
       temporada.presentes.length > 0 ? (
         <ParaquedasNaTela key={temporada.presenteChave} temporada={temporada} reduzido={reduzido} />
       ) : null}
+      {/* O aviso do jogo da vila é o último da fila: curto, não modal, some sozinho. */}
+      {montado &&
+      !emEspera &&
+      !atual &&
+      !temporada.cinema &&
+      !temporada.seloPara &&
+      !temporada.bastao &&
+      !temporada.cenaPendente &&
+      !temporada.charada &&
+      temporada.presentes.length === 0 &&
+      temporada.avisoDoJogo ? (
+        <AvisoDoJogo key={temporada.avisoDoJogo} temporada={temporada} texto={temporada.avisoDoJogo} />
+      ) : null}
     </>
+  );
+}
+
+/** O aviso do jogo da vila: uma pílula discreta no canto, que some em alguns segundos (ou no clique). */
+function AvisoDoJogo({ temporada, texto }: { temporada: Temporada; texto: string }) {
+  const fechar = temporada.fecharAviso;
+  useEffect(() => {
+    const t = window.setTimeout(fechar, 5200);
+    return () => window.clearTimeout(t);
+    // Um relógio por aviso (a chave troca o componente quando o texto muda).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <button
+      type="button"
+      data-aviso-do-jogo=""
+      onClick={fechar}
+      className={cn(
+        "fixed bottom-4 left-4 z-40 inline-flex max-w-[min(22rem,calc(100vw-2rem))] items-center gap-2 rounded-full border bg-white px-3.5 py-2 text-left text-xs font-semibold text-foreground shadow-lg",
+        s.entra,
+        FOCO,
+      )}
+      style={{ borderColor: `${temporada.cores.acento}55` }}
+    >
+      <svg
+        viewBox="0 0 20 20"
+        className="size-4 shrink-0"
+        aria-hidden
+        focusable="false"
+        style={{ color: temporada.cores.acento }}
+      >
+        <circle cx="8.5" cy="8.5" r="5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <path d="M12.4 12.4L17 17" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+      <span className="min-w-0">{texto}</span>
+    </button>
   );
 }
 

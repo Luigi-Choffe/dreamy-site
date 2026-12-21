@@ -22,4 +22,5 @@ export * from "./modelos";
 export * from "./vila";
 export * from "./cinema";
 export * from "./palco";
+export * from "./jogo";
 export * from "./onboarding";

@@ -94,7 +94,13 @@ export function CharadaNaTela({
   };
 
   return (
-    <JanelaDaTemporada rotuloId={tituloId} aoFechar={fechar} className="max-w-[31rem]" focoInicial={tituloRef}>
+    <JanelaDaTemporada
+      rotuloId={tituloId}
+      aoFechar={fechar}
+      className="max-w-[31rem]"
+      focoInicial={tituloRef}
+      tipo="sozinha"
+    >
       <div
         data-charada={item.id}
         className={cn("overflow-hidden rounded-2xl border bg-white shadow-2xl", !reduzido && s.entra)}

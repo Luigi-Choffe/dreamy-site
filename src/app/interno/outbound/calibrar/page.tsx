@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { requireSession } from "@/lib/outbound/auth";
+import { isProductionRuntime, requireSession } from "@/lib/outbound/auth";
 import { avaliacaoDe, ordemDeCalibragem, rotuloAvaliador, validarAvaliador } from "@/lib/outbound/calibragem";
 import {
   ladosDoPar,
@@ -24,7 +24,7 @@ import {
   type TemaCarregado,
   type TemaDaTemporada1,
 } from "@/lib/outbound/temporada";
-import { carregarTema } from "@/lib/outbound/temporada/local";
+import { carregarTemaDaTela } from "@/lib/outbound/temporada/local";
 import { AVALIADOR_PADRAO, type Letter } from "@/lib/outbound/types";
 import { consoleHref, demoDir, demoRequested, type SearchParams } from "../data";
 import { SeloDemo } from "../demo-vivo";
@@ -242,11 +242,16 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
   // Temporada (docs/TEMPORADAS.md; só carta única, nunca para o Luigi): o progresso salvo e o
   // tema LOCAL do avaliador (.outbound/temporadas/<avaliador>/, fora do git). Sem tema: o neutro.
   // O Luigi nunca tem tema; os outros leem o local (ou o neutro) uma vez, para as duas temporadas.
-  const carregado = avaliador === AVALIADOR_PADRAO ? undefined : await carregarTema(avaliador);
+  const temaDaTela = avaliador === AVALIADOR_PADRAO ? undefined : await carregarTemaDaTela(avaliador);
+  const carregado = temaDaTela?.carregado;
+  // Havia um tema local e ele não pôde ser usado NESTA carga (arquivo no meio de uma gravação, erro do
+  // esquema): a temporada fica desligada e nada dela é gravado. Montar a neutra sobre o mesmo documento
+  // marcaria a abertura como vista e o tema dela, consertado, nunca mais abriria. A avaliação segue igual.
+  const temaInvalido = temaDaTela?.invalido;
   // Temporada 1 (modo por pares): só com tema LOCAL. Sem ele, o jogo de sempre.
   const temporada1 = carregado?.origem === "local" ? carregado.tema.temporada1 : undefined;
   let temporada: { estado: EstadoDaTemporada; carregado: TemaCarregado } | undefined;
-  if (carregado && temporadaAtiva(avaliador, porPares)) {
+  if (carregado && !temaInvalido && temporadaAtiva(avaliador, porPares)) {
     const doc = (await store.temporadas()).find((d) => d.id === avaliador);
     temporada = { estado: lerEstado(doc?.estado), carregado };
   }
@@ -279,6 +284,28 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
         <div className="mb-4 flex justify-end">
           {/* Selo discreto; sem o pulso do demo vivo: a avaliação não recarrega sozinha. */}
           <SeloDemo sairHref={consoleHref("/interno/outbound/calibrar", false, extraDoAvaliador)} vivo={false} />
+        </div>
+      ) : null}
+
+      {temaInvalido && !isProductionRuntime() ? (
+        // Só no uso local: quem monta o tema vê o que consertar. A avaliação não depende disto.
+        <div
+          role="alert"
+          data-tema-invalido=""
+          className="mb-4 rounded-xl border border-warning bg-warning-soft px-4 py-3 text-small text-foreground"
+        >
+          <p className="font-semibold">
+            O tema local de {avaliador} tem erro: a temporada ficou desligada nesta carga e nada dela foi gravado.
+          </p>
+          <ul className="mt-1.5 list-disc pl-5 text-xs">
+            {temaInvalido.erros.slice(0, 8).map((e) => (
+              <li key={e}>{e}</li>
+            ))}
+          </ul>
+          <p className="mt-1.5 text-xs">
+            Confira com <code>pnpm exec tsx scripts/dev/temporada-tema.ts validar {avaliador}</code> e recarregue. As
+            notas das cartas gravam normalmente.
+          </p>
         </div>
       ) : null}
 

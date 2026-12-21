@@ -1,7 +1,17 @@
 import { medidasDoModelo } from "./modelos";
 import { proporcaoDoSvg } from "./mundo";
 import type { ModeloDoTema, Tema } from "./tema";
-import { distribuirVila, type LoteDaVila } from "./vila";
+import {
+  caminhosDaVila,
+  distribuirAderecos,
+  distribuirVila,
+  espalharDecoracao,
+  frenteDoPosto,
+  ilhaDaVila,
+  type Enfeite,
+  type Ilha,
+  type LoteDaVila,
+} from "./vila";
 
 /**
  * PALCO (docs/TEMPORADAS.md): o que vai para a cena 3D, já resolvido, sem
@@ -37,6 +47,37 @@ export interface MoradorNoPalco {
   tipo: "anda" | "voa" | "parado";
   /** A ordem dele no tema: decide o lugar de descanso e o desenho do passeio. */
   indice: number;
+  /** Está na vila agora (vêm todos os do tema: quem chega com a janela aberta aparece sem remontar). */
+  presente: boolean;
+}
+
+export interface PersonagemNoPalco {
+  id: string;
+  nome: string;
+  modelo: ModeloDoTema;
+  modeloId: string;
+  altura: number;
+  largura: number;
+  /** Id da construção ou do adereço onde ele fica (sem posto, anda pela praça). */
+  posto?: string;
+  /** Quantos personagens do mesmo posto vêm antes dele (para não ficarem um em cima do outro). */
+  vez: number;
+  /** A ordem dele entre quem anda pela praça (depois dos moradores). */
+  indice: number;
+  presente: boolean;
+}
+
+export interface AderecoNoPalco {
+  id: string;
+  nome: string;
+  modelo: ModeloDoTema;
+  modeloId: string;
+  escala: number;
+  altura: number;
+  lote: LoteDaVila;
+  presente: boolean;
+  /** Objeto de pista: clicar nele é clicar neste alvo (o `onde` da pista). */
+  aliasDe?: string;
 }
 
 export interface DadosDoPalco {
@@ -50,6 +91,10 @@ export interface DadosDoPalco {
   moradores: MoradorNoPalco[];
   /** Enfeites do tema (`mundo.decoracao`), com o modelo de cada um. */
   decoracao: Array<{ id: string; modelo: ModeloDoTema; quantidade: number; faixa: "dentro" | "borda" | "fora" }>;
+  /** Jogo: gente da vila (todos os do tema; `presente` diz quem está lá agora). */
+  personagens: PersonagemNoPalco[];
+  /** Jogo: coisas soltas (todas as do tema, cada uma com o lugar reservado). */
+  aderecos: AderecoNoPalco[];
   /** As cores da casa dela (para o confete sem cor própria). */
   festa?: string[];
 }
@@ -75,6 +120,11 @@ export function dadosDoPalco(args: {
   nomes?: Readonly<Record<string, string>>;
   /** As cores da casa dela (acento e suave): viram o confete sem cor própria. */
   festa?: readonly string[];
+  /** Jogo: personagens e adereços que estão na vila agora (ausente = todos). */
+  personagens?: ReadonlySet<string> | "todos";
+  aderecos?: ReadonlySet<string> | "todos";
+  /** Jogo: as pistas com objeto próprio (`modelo`) que esperam na vila: aparecem ao lado do `onde`. */
+  pistas?: ReadonlyArray<{ id: string; modelo: string; onde: string }>;
 }): DadosDoPalco {
   const { tema, artes } = args;
   const mundo = tema.mundo;
@@ -113,7 +163,6 @@ export function dadosDoPalco(args: {
   });
   const moradores: MoradorNoPalco[] = [];
   (mundo?.moradores ?? []).forEach((m, indice) => {
-    if (args.presentes !== "todos" && !args.presentes.has(m.id)) return;
     const modelo = m.modelo ? modelos[m.modelo] : undefined;
     const arte = artes[m.arte]?.estatica ?? artes[m.arte]?.svg;
     const medida = modelo ? medidasDoModelo(modelo) : undefined;
@@ -126,9 +175,84 @@ export function dadosDoPalco(args: {
       altura: medida?.altura ?? ALTURA_DO_MORADOR_TOTEM,
       tipo: m.tipo,
       indice,
+      presente: args.presentes === "todos" || args.presentes.has(m.id),
+    });
+  });
+  // Jogo: adereços (cada um reserva o lugar dele, pronto ou não) e personagens.
+  const doMundo = mundo?.aderecos ?? [];
+  const lugares = distribuirAderecos(
+    doMundo.flatMap((a) => {
+      const modelo = modelos[a.modelo];
+      if (!modelo) return [];
+      const m = medidasDoModelo(modelo);
+      const e = a.escala ?? 1;
+      return [{ id: a.id, raio: m.raio * e, altura: m.max[1] * e, em: a.em, perto: a.perto, faixa: a.faixa }];
+    }),
+    { praca: vila.praca, forma: mundo?.terreno?.forma, lotes: vila.lotes },
+  );
+  const aderecos: AderecoNoPalco[] = [];
+  for (const a of doMundo) {
+    const modelo = modelos[a.modelo];
+    const lote = lugares.find((l) => l.id === a.id);
+    if (!modelo || !lote) continue;
+    aderecos.push({
+      id: a.id,
+      nome: a.nome,
+      modelo,
+      modeloId: a.modelo,
+      escala: a.escala ?? 1,
+      altura: medidasDoModelo(modelo).max[1] * (a.escala ?? 1),
+      lote,
+      presente: !args.aderecos || args.aderecos === "todos" || args.aderecos.has(a.id),
+    });
+  }
+  // O objeto de uma pista fica do lado esquerdo da porta de onde ela está (construção ou adereço). Com mais
+  // de uma pista no mesmo lugar, os objetos se alternam dos dois lados da porta, cada vez mais para fora.
+  const pistasAli = new Map<string, number>();
+  for (const pista of args.pistas ?? []) {
+    const modelo = modelos[pista.modelo];
+    const onde = lotes.get(pista.onde) ?? lugares.find((l) => l.id === pista.onde);
+    if (!modelo || !onde) continue;
+    const quantas = pistasAli.get(pista.onde) ?? 0;
+    pistasAli.set(pista.onde, quantas + 1);
+    const lugar = frenteDoPosto(onde, 1 + quantas);
+    const m = medidasDoModelo(modelo);
+    aderecos.push({
+      id: `pista-${pista.id}`.slice(0, 46),
+      nome: "",
+      modelo,
+      modeloId: pista.modelo,
+      escala: 1,
+      altura: m.max[1],
+      lote: { id: `pista-${pista.id}`, x: lugar.x, z: lugar.z, giro: lugar.giro, raio: m.raio, anel: -3 },
+      presente: true,
+      aliasDe: pista.onde,
+    });
+  }
+  const personagens: PersonagemNoPalco[] = [];
+  const noPosto = new Map<string, number>();
+  (mundo?.personagens ?? []).forEach((p, i) => {
+    const modelo = modelos[p.modelo];
+    if (!modelo) return;
+    const m = medidasDoModelo(modelo);
+    const vez = p.posto ? (noPosto.get(p.posto) ?? 0) : 0;
+    if (p.posto) noPosto.set(p.posto, vez + 1);
+    personagens.push({
+      id: p.id,
+      nome: p.nome,
+      modelo,
+      modeloId: p.modelo,
+      altura: m.max[1],
+      largura: m.largura,
+      ...(p.posto ? { posto: p.posto } : {}),
+      vez,
+      indice: (mundo?.moradores.length ?? 0) + i,
+      presente: !args.personagens || args.personagens === "todos" || args.personagens.has(p.id),
     });
   });
   return {
+    personagens,
+    aderecos,
     cores: { ...(mundo?.ceu ? { ceu: mundo.ceu } : {}), ...(mundo?.chao ? { chao: mundo.chao } : {}) },
     forma: mundo?.terreno?.forma ?? "praca",
     raio: vila.raio,
@@ -141,6 +265,92 @@ export function dadosDoPalco(args: {
     }),
     ...(args.festa && args.festa.length > 0 ? { festa: [...args.festa] } : {}),
   };
+}
+
+/** A ilha da vila de agora: cabe as construções prontas e os adereços que estão lá. */
+export function ilhaDoPalco(dados: DadosDoPalco): Ilha {
+  return ilhaDaVila(
+    [
+      ...dados.construcoes.filter((c) => c.feita).map((c) => c.lote),
+      ...dados.aderecos.filter((a) => a.presente).map((a) => a.lote),
+    ],
+    dados.praca,
+  );
+}
+
+/** Um enfeite da vila com o número dele entre os do mesmo modelo (o mesmo em qualquer momento da vila). */
+export interface EnfeiteDoPalco extends Enfeite {
+  qual: number;
+}
+
+/**
+ * Os enfeites que a cena põe na vila de AGORA, sem desenhar nada. A decoração
+ * é sempre espalhada sobre a vila INTEIRA (todos os lotes e caminhos do tema):
+ * cada enfeite tem um lugar e um número que não mudam quando uma construção
+ * fica pronta. Da vila de agora só aparecem os que cabem na ilha de agora (ela
+ * cresce com as cartas). Sem isso, árvores e flores trocavam de lugar e de
+ * número a cada construção, e a missão de achar enfeites diferentes contava
+ * errado. Serve à cena, à cutscene e ao validador.
+ */
+export function enfeitesDoPalco(dados: DadosDoPalco, ilha: Ilha): EnfeiteDoPalco[] {
+  const lotes = [...dados.construcoes.map((c) => c.lote), ...dados.aderecos.map((a) => a.lote)];
+  const raios = new Map<string, number>();
+  const todos = espalharDecoracao(
+    dados.decoracao.map((d) => {
+      const m = medidasDoModelo(d.modelo);
+      raios.set(d.id, m.raio);
+      return { modelo: d.id, quantidade: d.quantidade, faixa: d.faixa, raio: m.raio, altura: m.max[1] };
+    }),
+    {
+      ilha: ilhaDaVila(lotes, dados.praca),
+      praca: dados.praca,
+      forma: dados.forma,
+      // Construção e adereço reservam o lugar, prontos ou não: o enfeite nunca nasce em cima.
+      lotes,
+      caminhos: caminhosDaVila(
+        dados.construcoes.map((c) => c.lote),
+        dados.praca,
+        dados.forma,
+      ),
+    },
+  );
+  const conta = new Map<string, number>();
+  return todos
+    .map((e) => {
+      const qual = conta.get(e.modelo) ?? 0;
+      conta.set(e.modelo, qual + 1);
+      return { ...e, qual };
+    })
+    .filter(
+      (e) => Math.hypot(e.x - ilha.x, e.z - ilha.z) <= ilha.raio - 0.7 - Math.max(0.15, raios.get(e.modelo) ?? 0.15),
+    );
+}
+
+/**
+ * Quantos enfeites de cada modelo a vila INTEIRA põe (tudo construído, todos os
+ * adereços e os objetos das pistas no lugar): é quando falta mais espaço na
+ * praça. No começo a ilha é pequena e há menos enfeites no gramado, mas ela
+ * cresce com as cartas; o que não cabe na vila inteira não cabe nunca.
+ */
+export function enfeitesPosicionados(
+  tema: Pick<Tema, "mundo" | "modelos"> & { caso?: Tema["caso"] },
+  artes: Readonly<Record<string, { svg: string; estatica: string }>>,
+  casa?: string,
+): Record<string, number> {
+  const dados = dadosDoPalco({
+    tema,
+    artes,
+    casa,
+    feitas: "todas",
+    presentes: "todos",
+    pistas: (tema.caso?.pistas ?? []).flatMap((p) =>
+      p.modelo && p.onde ? [{ id: p.id, modelo: p.modelo, onde: p.onde }] : [],
+    ),
+  });
+  const conta: Record<string, number> = {};
+  for (const d of dados.decoracao) conta[d.id] ??= 0;
+  for (const e of enfeitesDoPalco(dados, ilhaDoPalco(dados))) conta[e.modelo] = (conta[e.modelo] ?? 0) + 1;
+  return conta;
 }
 
 export interface PassoDoMorador {
@@ -175,6 +385,7 @@ export function passoDoMorador(
   morador: Pick<MoradorNoPalco, "tipo" | "indice">,
   praca: number,
   ms: number,
+  forma: "praca" | "rua" = "praca",
 ): PassoDoMorador {
   const s = ms / 1000;
   const i = morador.indice;
@@ -199,7 +410,8 @@ export function passoDoMorador(
     };
   }
   // Anda: uma curva fechada (duas frequências). O relógio dele "engasga" de tempos em tempos: é a parada.
-  const alcance = praca * 0.78;
+  // Na praça, o passeio fica aquém da beira (é lá que moram os bancos e os postes de "dentro").
+  const alcance = praca * 0.64;
   const w = (0.8 / Math.max(2, alcance)) * (1 + 0.13 * (i % 3));
   const RITMO = 0.55;
   // u cresce com o tempo, mas a derivada (1 + cos) chega a zero uma vez por ciclo: ele para e recomeça.
@@ -208,7 +420,8 @@ export function passoDoMorador(
   const a = u * w + fase;
   const b = a * 1.618 + fase * 0.5;
   const x = Math.sin(a) * alcance * 0.9;
-  const z = Math.sin(b) * alcance * 0.62 + alcance * 0.1;
+  // Na rua, o chão livre é uma faixa estreita (os lotes ficam dos dois lados): o passeio corre ao longo dela.
+  const z = forma === "rua" ? Math.sin(b) * praca * 0.3 : Math.sin(b) * alcance * 0.62 + alcance * 0.1;
   const dx = Math.cos(a);
   const dz = Math.cos(b) * 1.618 * 0.69;
   const passo = Math.sin(s * 5.4 + fase);

@@ -590,7 +590,8 @@ describe("roteiro: o fim", () => {
     );
     expect(aplicarEvento(vazio(), { tipo: "avancou" }, ctx(7), tema).cena).toBeUndefined();
     expect(aplicarEvento(vazio(), { tipo: "enviaria" }, ctx(8), tema).cena).toBeUndefined();
-    const r = aplicarEvento(vazio(), { tipo: "avancou" }, ctx(8), tema);
+    // Quem chega ao fim já passou pelo marco das 4 cartas.
+    const r = aplicarEvento({ ...vazio(), marcos: [4] }, { tipo: "avancou" }, ctx(8), tema);
     expect(r.cena).toMatchObject({ id: "fim", propria: true, fala: "Fim: 8 de 8, 0 figurinhas." });
     expect(aplicarEvento(r.estado, { tipo: "avancou" }, ctx(8), tema).cena).toBeUndefined();
   });

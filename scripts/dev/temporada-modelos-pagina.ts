@@ -274,8 +274,18 @@ async function abrirVila(dados: DadosDoPalco, periodo: Periodo, giro: number): P
   diorama.quadro(0);
   if (giro) diorama.girar((giro * Math.PI) / 180, 0);
   // Alguns quadros para a câmera assentar e os moradores saírem do lugar de partida.
-  for (let k = 1; k <= 40; k += 1) diorama.quadro(k * 100);
+  relogioDaVila = 0;
+  avancarVila(40, 100);
   return performance.now() - inicio;
+}
+
+let relogioDaVila = 0;
+/** Anda o relógio do diorama `quadros` vezes, `passo` ms de cada vez (a câmera e quem caminha acompanham). */
+function avancarVila(quadros: number, passo: number) {
+  for (let k = 0; k < quadros; k += 1) {
+    relogioDaVila += passo;
+    diorama?.quadro(relogioDaVila);
+  }
 }
 
 /** Deixa o diorama rodando por `ms` e mede: quadros por segundo e o custo médio de montar um quadro. */
@@ -306,9 +316,135 @@ function medirVila(ms: number): Promise<{ quadrosPorSegundo: number; msPorQuadro
 function fecharVila() {
   diorama?.descartar();
   diorama = undefined;
+  document.getElementById("jogo")?.remove();
 }
 
-const autor = { folha, abrirCena, quadro, fecharCena, tira, abrirVila, medirVila, fecharVila };
+/* ─── O jogo da vila: tudo o que se clica, e uma coisa em foco ────────────── */
+
+/** Uma coisa clicável da vila, como o tema a descreve (sem o estado dela: tudo o que PODE aparecer). */
+interface AlvoDoAutor {
+  ref: string;
+  nome: string;
+  papel?: string;
+  /** Os botões do menu, na ordem do tema. `depois` = tem `quando` (não aparece desde o começo). */
+  acoes: Array<{ rotulo: string; tipo: string; depois?: boolean }>;
+  /** A primeira fala (já com os marcadores trocados por exemplos). */
+  fala?: string;
+  quem?: string;
+  /** Tem interação de fala própria no tema (senão, cai na padrão). */
+  propria: boolean;
+}
+
+const CORES_DO_TIPO: Record<string, string> = {
+  pista: "#7a4dd8",
+  missao: "#c98a00",
+  carinho: "#d8507a",
+  racao: "#3d8f5a",
+  fala: "#2f3542",
+};
+
+/** A camada de HTML por cima do canvas (a moldura da ferramenta: parecida com a da tela, não a mesma). */
+function camadaDoJogo(): HTMLElement {
+  document.getElementById("jogo")?.remove();
+  const camada = elemento("div", `position:fixed;inset:0;pointer-events:none;font-family:${FONTE}`);
+  camada.id = "jogo";
+  document.body.append(camada);
+  return camada;
+}
+
+/**
+ * A vila inteira com uma etiqueta sobre cada coisa clicável: o nome e quantas interações ela tem. Em âmbar,
+ * quem não tem fala própria no tema (cai na interação padrão). Devolve quem não coube na tela.
+ */
+function rotulosDaVila(alvos: AlvoDoAutor[]): string[] {
+  const d = diorama;
+  if (!d) return alvos.map((a) => a.ref);
+  d.focar(undefined);
+  d.realcar(undefined);
+  avancarVila(30, 60);
+  const camada = camadaDoJogo();
+  const fora: string[] = [];
+  for (const alvo of alvos) {
+    const p = d.projetar({ ref: alvo.ref });
+    if (!p || !p.visivel) {
+      fora.push(alvo.ref);
+      continue;
+    }
+    const etiqueta = elemento(
+      "div",
+      `position:absolute;left:${p.x}px;top:${p.y}px;transform:translate(-50%,-100%);white-space:nowrap;font-size:11px;font-weight:650;padding:2px 7px;border-radius:999px;color:#fff;background:${alvo.propria ? "rgba(24,28,38,.86)" : "rgba(176,108,0,.92)"};box-shadow:0 1px 4px rgba(0,0,0,.35)`,
+      `${alvo.nome} · ${alvo.acoes.length}`,
+    );
+    camada.append(etiqueta);
+  }
+  return fora;
+}
+
+/**
+ * Uma coisa em foco, como no clique: a câmera chega perto, o aro acende, e por cima a etiqueta, o balão com
+ * a primeira fala e o menu com todos os verbos. `false` se a coisa não está na vila.
+ */
+function focoDaVila(alvo: AlvoDoAutor): boolean {
+  const d = diorama;
+  if (!d) return false;
+  const ref = { ref: alvo.ref };
+  d.focar(undefined);
+  d.realcar(undefined);
+  avancarVila(20, 60);
+  if (!d.projetar(ref)) {
+    camadaDoJogo();
+    return false;
+  }
+  d.realcar(ref);
+  d.focar(ref);
+  avancarVila(60, 50);
+  const p = d.projetar(ref) ?? { x: window.innerWidth / 2, y: window.innerHeight / 2, visivel: false };
+  const camada = camadaDoJogo();
+  const x = Math.max(190, Math.min(window.innerWidth - 190, p.x));
+  const y = Math.max(190, p.visivel ? p.y : window.innerHeight / 2);
+  const balao = elemento(
+    "div",
+    `position:absolute;left:${x}px;top:${y - 14}px;transform:translate(-50%,-100%);width:340px;box-sizing:border-box;padding:12px 14px;border-radius:16px;background:#fffdf8;color:#1d2130;box-shadow:0 10px 30px rgba(0,0,0,.35)`,
+  );
+  balao.append(
+    elemento(
+      "div",
+      "font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;opacity:.6",
+      alvo.papel ? `${alvo.quem ?? alvo.nome} · ${alvo.papel}` : (alvo.quem ?? alvo.nome),
+    ),
+    elemento("div", "font-size:15px;line-height:1.4;margin-top:4px", alvo.fala ?? ""),
+  );
+  const menu = elemento("div", "display:flex;flex-wrap:wrap;gap:6px;margin-top:10px");
+  for (const acao of alvo.acoes) {
+    menu.append(
+      elemento(
+        "span",
+        `font-size:12px;font-weight:650;padding:4px 10px;border-radius:999px;color:#fff;background:${CORES_DO_TIPO[acao.tipo] ?? CORES_DO_TIPO.fala};opacity:${acao.depois ? 0.55 : 1}`,
+        acao.depois ? `${acao.rotulo} (depois)` : acao.rotulo,
+      ),
+    );
+  }
+  balao.append(menu);
+  const rabicho = elemento(
+    "div",
+    `position:absolute;left:${x}px;top:${y - 15}px;width:14px;height:14px;transform:translate(-50%,-50%) rotate(45deg);background:#fffdf8`,
+  );
+  camada.append(rabicho, balao);
+  return true;
+}
+
+const autor = {
+  folha,
+  abrirCena,
+  quadro,
+  fecharCena,
+  tira,
+  abrirVila,
+  medirVila,
+  fecharVila,
+  rotulosDaVila,
+  focoDaVila,
+};
 declare global {
   interface Window {
     __autor: typeof autor;

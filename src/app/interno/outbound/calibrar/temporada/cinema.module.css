@@ -3,6 +3,10 @@
  * o filme no meio, barras de cinema, cartão de título e legendas. Em tela em
  * pé o filme vira uma faixa e as legendas descem para a barra de baixo.
  */
+/* O foco inicial fica na cena (não no "Pular"): sem contorno em volta da tela inteira. */
+.palco:focus {
+  outline: none;
+}
 .palco {
   --filme: min(100dvh, 120vw);
   --barra: max(8.5dvh, calc((100dvh - var(--filme)) / 2));

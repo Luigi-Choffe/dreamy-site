@@ -173,7 +173,8 @@ describe("canteiro e caneca", () => {
   });
 
   it("a conquista exige as três coisas e vem uma vez, com a figurinha", () => {
-    const so2 = { ...vazio(), figurinhas: { arquivo: 1, pausa: 1 } };
+    // O marco das 4 cartas já foi comemorado (quem chega à carta 5 passou por ele).
+    const so2 = { ...vazio(), marcos: [4], figurinhas: { arquivo: 1, pausa: 1 } };
     expect(exigenciasDaConquista(so2, 3, TEMA)).toEqual([true, true, false]);
     expect(conquistaPronta(so2, 3, TEMA)).toBe(false);
     expect(conquistaPronta(so2, 4, TEMA)).toBe(true);

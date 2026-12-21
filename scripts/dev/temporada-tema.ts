@@ -5,9 +5,9 @@
  * cada charada, marcadores do jornal, casa e charada citadas pelo roteiro) e
  * saneia cada SVG do mesmo jeito que a tela faz. Não grava nada.
  *
- * Uso: `pnpm exec tsx scripts/dev/temporada-tema.ts validar <avaliador>`
+ * Uso: `pnpm exec tsx scripts/dev/temporada-tema.ts validar <avaliador> [cartas do lote]`
  */
-import { artesUsadas, validarTemaLocal } from "../../src/lib/outbound/temporada/local";
+import { artesUsadas, avisosDoJogo, resumoDoJogo, validarTemaLocal } from "../../src/lib/outbound/temporada/local";
 import { GATILHOS_DA_CENA, gatilhoDe } from "../../src/lib/outbound/temporada/roteiro";
 
 async function main() {
@@ -105,12 +105,21 @@ async function main() {
           `  para ver: pnpm exec tsx scripts/dev/temporada-modelos-shots.ts ${avaliador} (folha de contato dos modelos e 5 quadros de cada cutscene).`,
         );
       } else console.log("  cinema: não.");
+      for (const linha of resumoDoJogo(tema)) console.log(`  ${linha}`);
+      if (resumoDoJogo(tema).length === 0) console.log("  jogo da vila: não.");
       const se = tema.abertura.seletor;
       console.log(
         se
           ? `  seletor da casa: ${se.perguntas.length} ${se.perguntas.length === 1 ? "pergunta" : "perguntas"}, casas que podem sair: ${[...new Set(se.perguntas.flatMap((q) => q.opcoes.map((o) => o.casa)))].join(", ")}; desempate ${se.desempate ?? "a primeira empatada"}.`
           : "  seletor da casa: não (as casas são botões).",
       );
+    }
+  }
+  // Com o tamanho do lote (terceiro argumento), o que não cabe nele vira aviso.
+  const cartas = Number(process.argv[4]);
+  if (v.ok && Number.isInteger(cartas) && cartas > 0) {
+    for (const a of avisosDoJogo(v.carregado.tema, cartas, v.carregado.artes)) {
+      if (!v.avisos.includes(a)) v.avisos.push(a);
     }
   }
   for (const e of v.erros) console.log(`  erro: ${e}`);

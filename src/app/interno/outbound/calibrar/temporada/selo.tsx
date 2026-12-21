@@ -73,6 +73,7 @@ export function SeloDesenhadoNaTela({ temporada }: { temporada: Temporada }) {
   const valores = { nome, n: pagina };
   return (
     <JanelaDaTemporada
+      tipo="sozinha"
       rotuloId={tituloId}
       aoFechar={() => (fase === "desenho" ? temporada.fecharSelo() : undefined)}
       className="max-w-[24rem]"

@@ -324,7 +324,8 @@ describe("jornal: montagem dos textos", () => {
     expect(v.avaliadas).toBe("0");
     expect(v.total).toBe("0");
     expect(v.enviaria).toBe("2");
-    expect(preencherJornal("{nome} e {ong}", v)).toBe("kg e ONG nome");
+    // O valor que abre a frase ganha maiúscula; o que importa aqui é que um marcador dentro do valor não é trocado de novo.
+    expect(preencherJornal("{nome} e {ong}", v)).toBe("Kg e ONG nome");
   });
 
   it("opcionais do tema: rótulos, faixa de números e campos que podem faltar", () => {

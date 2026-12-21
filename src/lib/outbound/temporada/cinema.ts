@@ -33,6 +33,43 @@ export function lerCinema(raw: unknown): Record<string, CinemaVisto> {
 export interface EstadoParaOCinema extends EstadoDosGatilhos {
   casa?: string;
   cinema: Readonly<Record<string, CinemaVisto>>;
+  /** Disparadas que ainda não tocaram (a fila sobrevive a recarregar a página). */
+  cinemaNaFila?: readonly string[];
+}
+
+/** Quantas cutscenes cabem esperando (o tema tem no máximo 16). */
+const FILA_MAX = 16;
+
+/** Lê a fila do documento com defesa: só ids válidos, sem repetir, com teto. */
+export function lerFilaDoCinema(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((x): x is string => typeof x === "string" && ID_RE.test(x)))].slice(0, FILA_MAX);
+}
+
+/** As disparadas entram na fila do documento (sem repetir e sem as já vistas). */
+export function enfileirarCinema<T extends { cinema: Readonly<Record<string, CinemaVisto>>; cinemaNaFila: string[] }>(
+  estado: T,
+  ids: readonly string[],
+): T {
+  const novas = ids.filter((id) => !estado.cinema[id] && !estado.cinemaNaFila.includes(id));
+  if (novas.length === 0) return estado;
+  return { ...estado, cinemaNaFila: [...estado.cinemaNaFila, ...novas].slice(0, FILA_MAX) };
+}
+
+/**
+ * As cutscenes que esperam para tocar, na ordem: as que o documento guardou
+ * como disparadas, que o tema ainda tem e que ela não viu. É o que a página
+ * recoloca na fila ao abrir (recarregar com uma cutscene esperando não a perde).
+ */
+export function cinemaEsperando(
+  estado: { cinema: Readonly<Record<string, CinemaVisto>>; cinemaNaFila?: readonly string[]; casa?: string },
+  tema: Pick<Tema, "cinema">,
+): string[] {
+  const doTema = new Map((tema.cinema?.cenas ?? []).map((c) => [c.id, c]));
+  return (estado.cinemaNaFila ?? []).filter((id) => {
+    const c = doTema.get(id);
+    return Boolean(c) && !estado.cinema[id] && (!c?.casa || c.casa === estado.casa);
+  });
 }
 
 const atingido = (q: QuandoDoCinema, estado: EstadoParaOCinema, base: BaseDosGatilhos): boolean =>
@@ -67,7 +104,13 @@ export function verCinema<T extends { cinema: Readonly<Record<string, CinemaVist
   agora: Date,
 ): T {
   if (estado.cinema[id]) return estado;
-  return { ...estado, cinema: { ...estado.cinema, [id]: { em: agora.toISOString() } } };
+  // Vista sai da fila do documento (se o estado tiver uma).
+  const fila = (estado as { cinemaNaFila?: readonly string[] }).cinemaNaFila;
+  return {
+    ...estado,
+    cinema: { ...estado.cinema, [id]: { em: agora.toISOString() } },
+    ...(fila ? { cinemaNaFila: fila.filter((x) => x !== id) } : {}),
+  };
 }
 
 /** As cutscenes que ela já viu, na ordem em que viu (para o "ver de novo" do diário). */

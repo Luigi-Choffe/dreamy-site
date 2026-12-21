@@ -1,4 +1,5 @@
 import type { RespostaDaCharada } from "./charadas";
+import type { EstadoDoJogo, TotaisDoJogo } from "./jogo";
 import type { EventoDoTema } from "./tema";
 
 /**
@@ -18,7 +19,24 @@ export type GatilhoDeEstado =
   | { charada: string; resultado?: "certa" | "errada" | "pulada" | undefined }
   | { figurinha: string }
   | { abertura: true }
-  | { fim: true };
+  | { fim: true }
+  | GatilhoDoJogo;
+
+/** Os gatilhos do JOGO da vila (temporada/jogo.ts): o que ela fez na vila, no caso, nas missões e nos troféus. */
+export type GatilhoDoJogo =
+  | { pista: string }
+  | { pistas: number | "todas" }
+  | { caso: "aberto" | "resolvido" | "de-primeira" }
+  | { missao: string }
+  | { missoes: number | "todas" }
+  | { viu: string; interacao?: string | undefined }
+  | { interacoes: number | "todas" }
+  | { construcoes: "todas" }
+  | { figurinhas: number }
+  | { carinhos: number }
+  | { racoes: number }
+  | { trofeu: string }
+  | { platina: true };
 
 export interface EstadoDosGatilhos {
   aberturaVista?: boolean;
@@ -26,6 +44,10 @@ export interface EstadoDosGatilhos {
   /** Quantas vezes cada evento aconteceu na temporada. */
   vezes: Readonly<Partial<Record<EventoDoTema, number>>>;
   charadas: Readonly<Record<string, RespostaDaCharada>>;
+  /** O jogo da vila (ausente em estado antigo: nada do jogo foi feito). */
+  jogo?: EstadoDoJogo;
+  /** Porções já servidas aos bichinhos na temporada (o gatilho `racoes` e a missão de ração contam daqui). */
+  servidas?: number;
 }
 
 export interface BaseDosGatilhos {
@@ -33,6 +55,11 @@ export interface BaseDosGatilhos {
   cartas: number;
   /** Cartas do lote. */
   total: number;
+  /**
+   * As contas do jogo que dependem do tema ("todas", pista que entra direto no caderno).
+   * Sem elas, os gatilhos de conta olham só o documento e os de "todas" não valem.
+   */
+  jogo?: TotaisDoJogo | undefined;
 }
 
 export function resultadoDaCharada(r: RespostaDaCharada): "certa" | "errada" | "pulada" {
@@ -48,5 +75,52 @@ export function gatilhoAtingido(quando: GatilhoDeEstado, estado: EstadoDosGatilh
   }
   if ("evento" in quando) return (estado.vezes[quando.evento] ?? 0) >= (quando.vez ?? 1);
   if ("figurinha" in quando) return (estado.figurinhas?.[quando.figurinha] ?? 0) > 0;
-  return estado.aberturaVista === true;
+  if ("abertura" in quando) return estado.aberturaVista === true;
+  return gatilhoDoJogoAtingido(quando, estado, base);
+}
+
+const contaOuTodas = (pedido: number | "todas", tem: number, total: number | undefined): boolean =>
+  pedido === "todas" ? total !== undefined && total > 0 && tem >= total : tem >= pedido;
+
+function gatilhoDoJogoAtingido(quando: GatilhoDoJogo, estado: EstadoDosGatilhos, base: BaseDosGatilhos): boolean {
+  const jogo = estado.jogo;
+  const totais = base.jogo;
+  if ("figurinhas" in quando) {
+    return Object.values(estado.figurinhas ?? {}).filter((n) => n > 0).length >= quando.figurinhas;
+  }
+  if ("construcoes" in quando) {
+    return Boolean(totais && totais.construcoesTotal > 0 && totais.construcoesFeitas >= totais.construcoesTotal);
+  }
+  // Ração: as porções servidas na temporada inteira (uma por carta: não dá para "servir de novo" depois).
+  if ("racoes" in quando) return (estado.servidas ?? 0) >= quando.racoes;
+  if (!jogo) return false;
+  if ("pista" in quando)
+    return totais ? totais.pistasAchadas.has(quando.pista) : Boolean(jogo.caso.pistas[quando.pista]);
+  if ("pistas" in quando) {
+    const achadas = totais ? totais.pistasAchadas.size : Object.keys(jogo.caso.pistas).length;
+    return contaOuTodas(quando.pistas, achadas, totais?.pistasTotal);
+  }
+  if ("caso" in quando) {
+    if (quando.caso === "aberto") return Boolean(jogo.caso.aberto);
+    if (quando.caso === "resolvido") return Boolean(jogo.caso.resolvido);
+    return Boolean(jogo.caso.resolvido) && jogo.caso.acusacoes.length === 0;
+  }
+  if ("missao" in quando) return Boolean(jogo.missoes[quando.missao]?.entregue);
+  if ("missoes" in quando) {
+    const entregues = Object.values(jogo.missoes).filter((m) => m.entregue).length;
+    return contaOuTodas(quando.missoes, entregues, totais?.missoesTotal);
+  }
+  if ("viu" in quando) {
+    const vistas = jogo.vila.vistas[quando.viu] ?? [];
+    return quando.interacao ? vistas.includes(quando.interacao) : vistas.length > 0;
+  }
+  if ("interacoes" in quando) {
+    if (quando.interacoes === "todas") {
+      return Boolean(totais && totais.interacoesTotal > 0 && totais.interacoesVistas >= totais.interacoesTotal);
+    }
+    return Object.values(jogo.vila.vistas).reduce((n, l) => n + l.length, 0) >= quando.interacoes;
+  }
+  if ("carinhos" in quando) return jogo.vila.carinhos >= quando.carinhos;
+  if ("trofeu" in quando) return Boolean(jogo.trofeus[quando.trofeu]);
+  return Boolean(jogo.platina);
 }

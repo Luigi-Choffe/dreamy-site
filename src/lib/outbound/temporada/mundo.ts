@@ -1,4 +1,5 @@
 import { gatilhoAtingido, type EstadoDosGatilhos } from "./gatilhos";
+import { contextoDoJogo, type TemaDoJogo } from "./jogo";
 import {
   preencherSemSobra,
   type CasaDoTema,
@@ -84,18 +85,23 @@ export interface BaseDoMundo {
 }
 
 /** As cartas fechadas nunca voltam atrás: vale a maior entre a conta da tela e a do último "Próxima". */
-const baseDosGatilhos = (estado: EstadoParaOMundo, base: BaseDoMundo) => ({
+/** O tema visto pelo mundo: o bloco `mundo` e, se houver, as peças do jogo (para os gatilhos dele). */
+type TemaDoMundo = Pick<Tema, "mundo"> & TemaDoJogo;
+
+const baseDosGatilhos = (estado: EstadoParaOMundo, base: BaseDoMundo, tema: TemaDoMundo) => ({
   cartas: Math.max(estado.avancadas, Math.max(0, Math.floor(base.fechadas))),
   total: base.total,
+  // Gatilhos do jogo (pista, caso, missão, troféu): as contas que dependem do tema.
+  jogo: contextoDoJogo(estado, base, tema),
 });
 
-const atingido = (q: QuandoDoMundo | undefined, estado: EstadoParaOMundo, base: BaseDoMundo) =>
-  q === undefined ? undefined : gatilhoAtingido(q, estado, baseDosGatilhos(estado, base));
+const atingido = (q: QuandoDoMundo | undefined, estado: EstadoParaOMundo, base: BaseDoMundo, tema: TemaDoMundo) =>
+  q === undefined ? undefined : gatilhoAtingido(q, estado, baseDosGatilhos(estado, base, tema));
 
 /* ─── Construções ─────────────────────────────────────────────────────────── */
 
 /** As construções que valem para a casa dela, na ordem do terreno. */
-export function construcoesDoTema(estado: { casa?: string }, tema: Pick<Tema, "mundo">): ConstrucaoDoTema[] {
+export function construcoesDoTema(estado: { casa?: string }, tema: TemaDoMundo): ConstrucaoDoTema[] {
   return (tema.mundo?.construcoes ?? []).filter((c) => !c.casa || c.casa === estado.casa);
 }
 
@@ -105,23 +111,19 @@ export function construcoesDoTema(estado: { casa?: string }, tema: Pick<Tema, "m
  * estado já garante e ainda não foram registradas (tema novo no meio do lote),
  * na ordem do terreno. É o que a tela mostra ao abrir, sem animação.
  */
-export function construcoesFeitas(
-  estado: EstadoParaOMundo,
-  base: BaseDoMundo,
-  tema: Pick<Tema, "mundo">,
-): ConstrucaoDoTema[] {
+export function construcoesFeitas(estado: EstadoParaOMundo, base: BaseDoMundo, tema: TemaDoMundo): ConstrucaoDoTema[] {
   const doTema = construcoesDoTema(estado, tema);
   const porId = new Map(doTema.map((c) => [c.id, c]));
   const registradas = estado.mundo.feitas.map((id) => porId.get(id)).filter((c): c is ConstrucaoDoTema => Boolean(c));
   const jaFoi = new Set(registradas.map((c) => c.id));
-  return [...registradas, ...doTema.filter((c) => !jaFoi.has(c.id) && atingido(c.quando, estado, base))];
+  return [...registradas, ...doTema.filter((c) => !jaFoi.has(c.id) && atingido(c.quando, estado, base, tema))];
 }
 
 /** Registra no documento o que ficou pronto e diz o que é NOVO (o que ainda não estava registrado). */
 export function registrarConstrucoes<T extends EstadoParaOMundo>(
   estado: T,
   base: BaseDoMundo,
-  tema: Pick<Tema, "mundo">,
+  tema: TemaDoMundo,
 ): { estado: T; novas: ConstrucaoDoTema[] } {
   const antes = new Set(estado.mundo.feitas);
   const feitas = construcoesFeitas(estado, base, tema);
@@ -140,7 +142,7 @@ export interface ResumoDoMundo {
   texto: string;
 }
 
-export function resumoDoMundo(estado: EstadoParaOMundo, base: BaseDoMundo, tema: Pick<Tema, "mundo">): ResumoDoMundo {
+export function resumoDoMundo(estado: EstadoParaOMundo, base: BaseDoMundo, tema: TemaDoMundo): ResumoDoMundo {
   const feitas = construcoesFeitas(estado, base, tema);
   const total = construcoesDoTema(estado, tema).length;
   const maisNova = feitas.at(-1)?.nome;
@@ -214,13 +216,9 @@ export function terrenoDoMundo(
 /* ─── Moradores e necessidades ────────────────────────────────────────────── */
 
 /** Quem mora no mundo agora: já chegou (`quando`) e ainda não foi embora (`ate`). */
-export function moradoresPresentes(
-  estado: EstadoParaOMundo,
-  base: BaseDoMundo,
-  tema: Pick<Tema, "mundo">,
-): MoradorDoTema[] {
+export function moradoresPresentes(estado: EstadoParaOMundo, base: BaseDoMundo, tema: TemaDoMundo): MoradorDoTema[] {
   return (tema.mundo?.moradores ?? []).filter(
-    (m) => atingido(m.quando, estado, base) !== false && atingido(m.ate, estado, base) !== true,
+    (m) => atingido(m.quando, estado, base, tema) !== false && atingido(m.ate, estado, base, tema) !== true,
   );
 }
 
@@ -232,7 +230,7 @@ export function nomeDoMorador(
   return preencherSemSobra(morador.nome, valores) || morador.nome.replace(/\{\w*\}/g, "").trim();
 }
 
-const temBarras = (m: MoradorDoTema, tema: Pick<Tema, "mundo">) => Boolean(tema.mundo?.necessidades && m.necessidades);
+const temBarras = (m: MoradorDoTema, tema: TemaDoMundo) => Boolean(tema.mundo?.necessidades && m.necessidades);
 
 export function barrasDe(estado: { mundo: EstadoDoMundo }, id: string): BarrasDoMorador {
   return estado.mundo.barras[id] ?? BARRAS_INICIAIS;
@@ -251,7 +249,7 @@ export function humorDe(barras: BarrasDoMorador | undefined): Humor {
 export function humorDoMundo(
   estado: { mundo: EstadoDoMundo },
   presentes: readonly MoradorDoTema[],
-  tema: Pick<Tema, "mundo">,
+  tema: TemaDoMundo,
 ): Humor {
   const comBarras = presentes.filter((m) => temBarras(m, tema)).map((m) => barrasDe(estado, m.id));
   if (comBarras.length === 0) return "alto";
@@ -280,7 +278,7 @@ function mexerNasBarras<T extends { mundo: EstadoDoMundo }>(
 }
 
 /** Mais uma carta fechada: a fome desce um pouco e o carinho, bem devagar. Só para quem está no mundo. */
-export function passarCarta<T extends EstadoParaOMundo>(estado: T, base: BaseDoMundo, tema: Pick<Tema, "mundo">): T {
+export function passarCarta<T extends EstadoParaOMundo>(estado: T, base: BaseDoMundo, tema: TemaDoMundo): T {
   const ids = moradoresPresentes(estado, base, tema)
     .filter((m) => temBarras(m, tema))
     .map((m) => m.id);
@@ -291,41 +289,33 @@ export function passarCarta<T extends EstadoParaOMundo>(estado: T, base: BaseDoM
 }
 
 /** Quem come quando ela serve uma porção: os moradores ligados a um bichinho; sem nenhum ligado, todos. */
-export function quemCome(presentes: readonly MoradorDoTema[], tema: Pick<Tema, "mundo">): MoradorDoTema[] {
+export function quemCome(presentes: readonly MoradorDoTema[], tema: TemaDoMundo): MoradorDoTema[] {
   const comBarras = presentes.filter((m) => temBarras(m, tema));
   const ligados = comBarras.filter((m) => m.bichinho !== undefined);
   return ligados.length > 0 ? ligados : comBarras;
 }
 
-export function alimentarMoradores<T extends EstadoParaOMundo>(
-  estado: T,
-  base: BaseDoMundo,
-  tema: Pick<Tema, "mundo">,
-): T {
+export function alimentarMoradores<T extends EstadoParaOMundo>(estado: T, base: BaseDoMundo, tema: TemaDoMundo): T {
   const ids = quemCome(moradoresPresentes(estado, base, tema), tema).map((m) => m.id);
   return mexerNasBarras(estado, ids, { fome: REGRAS_DAS_BARRAS.porcao });
 }
 
 /** Carinho num morador: a barra sobe. Morador sem barras (ou que não é do tema) não muda nada. */
-export function fazerCarinho<T extends { mundo: EstadoDoMundo }>(estado: T, id: string, tema: Pick<Tema, "mundo">): T {
+export function fazerCarinho<T extends { mundo: EstadoDoMundo }>(estado: T, id: string, tema: TemaDoMundo): T {
   const m = tema.mundo?.moradores.find((x) => x.id === id);
   if (!m || !temBarras(m, tema)) return estado;
   return mexerNasBarras(estado, [id], { carinho: REGRAS_DAS_BARRAS.carinho });
 }
 
 /** A frase do carinho, em rodízio pela vez. Marcador: {morador}. */
-export function fraseDoCarinho(tema: Pick<Tema, "mundo">, morador: string, vez: number): string {
+export function fraseDoCarinho(tema: TemaDoMundo, morador: string, vez: number): string {
   const frases = tema.mundo?.necessidades?.carinhoFeito ?? [];
   if (frases.length === 0) return "";
   return preencherSemSobra(frases[Math.abs(vez) % frases.length] as string, { morador });
 }
 
 /** Quem está com a fome baixa (para a frase discreta `comFome`). */
-export function quemTemFome(
-  estado: { mundo: EstadoDoMundo },
-  presentes: readonly MoradorDoTema[],
-  tema: Pick<Tema, "mundo">,
-) {
+export function quemTemFome(estado: { mundo: EstadoDoMundo }, presentes: readonly MoradorDoTema[], tema: TemaDoMundo) {
   return presentes.filter((m) => temBarras(m, tema) && barrasDe(estado, m.id).fome < REGRAS_DAS_BARRAS.fomeBaixa);
 }
 

@@ -8,6 +8,7 @@ import {
   cinemaVisto,
   construcoesFeitas,
   dadosDoPalco,
+  gentesECoisas,
   formatarKg,
   kgDoados,
   legendaEm,
@@ -39,7 +40,15 @@ type Palco3D = typeof import("@/lib/outbound/temporada/tres/palco3d");
 let palco: Promise<Palco3D> | undefined;
 /** O motor 3D, baixado uma vez só (e só no cliente). */
 export function carregarPalco(): Promise<Palco3D> {
-  return (palco ??= import("@/lib/outbound/temporada/tres/palco3d"));
+  if (!palco) {
+    const pedido = import("@/lib/outbound/temporada/tres/palco3d");
+    palco = pedido;
+    // Falhou (rede caiu no meio): a próxima tentativa baixa de novo, em vez de repetir o erro até recarregar.
+    pedido.catch(() => {
+      if (palco === pedido) palco = undefined;
+    });
+  }
+  return palco;
 }
 
 let gl: boolean | undefined;
@@ -75,9 +84,11 @@ export function usePreCargaDoCinema(ativo: boolean) {
 export function palcoDaTemporada(temporada: Temporada, fechadas: number, total: number): DadosDoPalco {
   const { estado, carregado, nome } = temporada;
   const { tema, artes } = carregado;
-  const base = { fechadas, total };
+  const base = { fechadas, total, reescritas: temporada.contagem().reescritas };
   const valores = valoresDaTemporada(estado, tema, { nome, total });
   const presentes = moradoresPresentes(estado, base, tema);
+  // Jogo: só quem está na vila AGORA (o `quando` e o `ate` de cada personagem e adereço valem na cutscene).
+  const aqui = gentesECoisas(estado, base, tema);
   return dadosDoPalco({
     tema,
     artes,
@@ -87,6 +98,8 @@ export function palcoDaTemporada(temporada: Temporada, fechadas: number, total: 
     nomes: Object.fromEntries(presentes.map((x) => [x.id, nomeDoMorador(x, valores)])),
     // O confete sem cor própria sai nas cores da casa dela.
     festa: [temporada.cores.acento, temporada.cores.suave],
+    personagens: aqui.personagens,
+    aderecos: aqui.aderecos,
   });
 }
 
@@ -200,7 +213,10 @@ function Projecao({
   useEffect(() => {
     if (!rever) temporadaRef.current.mudar((e) => verCinema(e, cena.id, new Date()));
     let antes = document.activeElement as HTMLElement | null;
-    const meu = () => (continuarRef.current ?? pularRef.current)?.focus({ preventScroll: true });
+    const caixa = caixaRef.current;
+    // O foco vai para a CENA, não para o "Pular": um Enter ou Espaço que já vinha a caminho (ela estava
+    // clicando em "Próxima") não pula a cutscene sem querer. Tab chega aos botões; Esc pula.
+    const meu = () => (continuarRef.current ?? caixaRef.current)?.focus({ preventScroll: true });
     meu();
     // Quem abrir por baixo (um passo da apresentação, a carta nova) e pedir o foco espera: ele fica
     // na cena, e quem pediu por último o recebe de volta quando ela sair.
@@ -218,10 +234,19 @@ function Projecao({
       document.documentElement.style.overflow = rolagem;
       // Quem tinha o foco o recebe de volta; se ele saiu da tela enquanto a cena tocava (o último passo da
       // apresentação, por exemplo), o foco vai para a carta (ou para o título da tela final), nunca para o nada.
+      // Com outra janela aberta por baixo (a da vila, onde a cutscene do jogo toca), o foco volta para
+      // DENTRO dela: nunca para a carta escondida atrás, onde Enter e Espaço marcariam um veredito.
+      const janelas = [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')].filter(
+        (el) => el !== caixa,
+      );
+      const janela = janelas.at(-1);
       const destino =
-        antes && antes !== document.body && document.contains(antes)
+        antes && antes !== document.body && document.contains(antes) && (!janela || janela.contains(antes))
           ? antes
-          : document.querySelector<HTMLElement>("button[data-veredito], #fim-da-temporada");
+          : janela
+            ? (janela.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], button:not([disabled])') ??
+              janela)
+            : document.querySelector<HTMLElement>("button[data-veredito], #fim-da-temporada");
       destino?.focus({ preventScroll: true });
     };
     // Só na montagem: a cena da tela não muda.
@@ -349,6 +374,7 @@ function Projecao({
   return (
     <div
       ref={caixaRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       {...(titulo ? { "aria-labelledby": tituloId } : { "aria-label": "Cena" })}
@@ -432,8 +458,22 @@ export function CinemaNoDiario({ temporada }: { temporada: Temporada }) {
   const { tema } = carregado;
   const vistas = cinemaVisto(estado, tema);
   if (!tema.cinema || vistas.length === 0) return null;
-  const valores = valoresDaTemporada(estado, tema, { nome, total: temporada.total });
-  const cena = aberta ? vistas.find((v) => v.cena.id === aberta)?.cena : undefined;
+  // Os mesmos marcadores da cutscene: {kg} do lote e {n} pelo gatilho de cada cena.
+  const lote = temporada.contagem();
+  const valores = valoresDaTemporada(estado, tema, {
+    nome,
+    total: temporada.total,
+    ...(tema.doacao ? { kg: formatarKg(kgDoados(lote, tema)) } : {}),
+  });
+  const nDe = (v: CenaDoCinema) =>
+    "cartas" in v.quando
+      ? v.quando.cartas
+      : "fim" in v.quando
+        ? temporada.total
+        : Math.max(estado.avancadas, lote.fechadas ?? 0);
+  // Uma cutscene por vez: com outra tocando (ou esperando a vez), "ver de novo" espera.
+  const ocupado = temporada.cinema !== null;
+  const cena = aberta && !ocupado ? vistas.find((v) => v.cena.id === aberta)?.cena : undefined;
   return (
     <section data-cinema-do-diario="" aria-label="Cenas de cinema já vistas">
       <ul className="flex flex-col gap-2">
@@ -460,16 +500,17 @@ export function CinemaNoDiario({ temporada }: { temporada: Temporada }) {
                 />
               </svg>
               <span className="min-w-0 text-[0.9rem] font-semibold text-[#2b2416]">
-                {v.titulo ? preencherSemSobra(v.titulo, valores) : `Cena ${i + 1}`}
+                {v.titulo ? preencherSemSobra(v.titulo, { ...valores, n: nDe(v) }) : `Cena ${i + 1}`}
               </span>
             </span>
             <button
               type="button"
               aria-haspopup="dialog"
               data-cinema-rever={v.id}
+              disabled={ocupado}
               onClick={() => setAberta(v.id)}
               className={cn(
-                "inline-flex min-h-9 shrink-0 items-center rounded-full border px-3.5 text-xs font-semibold hover:bg-surface-hover",
+                "inline-flex min-h-9 shrink-0 items-center rounded-full border px-3.5 text-xs font-semibold hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50",
                 FOCO,
               )}
               style={{ borderColor: `${cores.acento}55`, color: cores.acento }}

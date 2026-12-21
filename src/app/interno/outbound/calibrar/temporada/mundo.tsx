@@ -27,17 +27,19 @@ import {
   resumoDoMundo,
   terrenoDoMundo,
   valoresDaTemporada,
+  CHAMADO_DA_ACUSACAO,
+  temJogo,
   type Humor,
   type MoradorDoTema,
 } from "@/lib/outbound/temporada";
 import { cn } from "@/lib/utils/cn";
-import { palcoDaTemporada, temWebGL } from "./cinema";
+import { temWebGL } from "./cinema";
 import { FOCO, useMovimentoReduzido } from "./comum";
 import { MorkVestido } from "./fase3";
 import { JanelaDaTemporada } from "./janela";
 import type { Temporada } from "./motor-cliente";
 import m from "./mundo.module.css";
-import { Diorama3D } from "./mundo3d";
+import { JanelaDaVila, situacaoDoCaso, type AbaDaVila } from "./vila";
 
 /**
  * O MUNDO na tela (docs/TEMPORADAS.md): um diorama que cresce com o trabalho.
@@ -756,6 +758,98 @@ interface PropsDoMundo {
   total: number;
 }
 
+/* ─── O caso, visto de fora da janela ─────────────────────────────────────── */
+
+/**
+ * Jogo: o botão do caderno, o selo das pistas que esperam na vila e, quando a
+ * acusação libera, o chamado (o botão do caderno vira o da acusação, cheio).
+ * Vale na faixa e na tela final. Sem `caso` no tema, nada.
+ */
+function LinhaDoCaso({
+  temporada,
+  fechadas,
+  total,
+  aoAbrir,
+  larga = false,
+}: PropsDoMundo & {
+  aoAbrir: (aba: AbaDaVila) => void;
+  /** Tela final: há espaço para a frase do chamado ao lado do botão. */
+  larga?: boolean;
+}) {
+  const { cores, carregado } = temporada;
+  const caso = carregado.tema.caso;
+  if (!caso) return null;
+  const { esperando, podeAcusar } = situacaoDoCaso(temporada, fechadas, total);
+  const chamado = caso.acusacao.chamado ?? CHAMADO_DA_ACUSACAO;
+  return (
+    <div
+      data-linha-do-caso=""
+      className={cn("flex flex-wrap items-center gap-2 pt-0.5 pb-1", larga ? "justify-start" : "justify-between")}
+    >
+      {podeAcusar ? (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          data-botao-do-caderno=""
+          data-chamado-da-acusacao=""
+          title={chamado}
+          onClick={() => aoAbrir("caderno")}
+          className={cn(
+            "inline-flex min-h-7 items-center gap-1.5 rounded-full bg-[#b3261e] px-3 text-[0.7rem] font-bold text-white",
+            FOCO,
+          )}
+        >
+          <span aria-hidden className="size-1.5 rounded-full bg-[#ffd54a]" />
+          {caso.acusacao.rotulo ?? "Fazer a acusação"}
+        </button>
+      ) : (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          data-botao-do-caderno=""
+          onClick={() => aoAbrir("caderno")}
+          className={cn(
+            "-ml-1.5 inline-flex min-h-7 items-center gap-1 rounded-full px-2 text-[0.7rem] font-bold hover:bg-surface-hover",
+            FOCO,
+          )}
+          style={{ color: cores.acento }}
+        >
+          <svg viewBox="0 0 20 20" className="size-3.5" aria-hidden focusable="false">
+            <path
+              d="M5 3h9a2 2 0 012 2v12H7a2 2 0 01-2-2zM5 15a2 2 0 012-2h9M8 6.5h5M8 9.5h3"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {caso.rotuloBotao ?? "Caderno do caso"}
+        </button>
+      )}
+      {podeAcusar && larga ? <p className="text-xs font-semibold text-foreground">{chamado}</p> : null}
+      {esperando > 0 ? (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          data-selo-do-caso={esperando}
+          onClick={() => aoAbrir("vila")}
+          className={cn(
+            "inline-flex min-h-7 items-center gap-1 rounded-full bg-[#1f2a44] px-2.5 text-[0.66rem] font-bold text-white tabular-nums",
+            FOCO,
+          )}
+        >
+          <svg viewBox="0 0 20 20" className="size-3" aria-hidden focusable="false">
+            <circle cx="8.5" cy="8.5" r="5" fill="none" stroke="currentColor" strokeWidth="2.2" />
+            <path d="M12.4 12.4L17 17" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+          </svg>
+          {esperando === 1 ? "1 pista na vila" : `${esperando} pistas na vila`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 /* ─── A faixa viva ────────────────────────────────────────────────────────── */
 
 export function FaixaDoMundo({
@@ -770,7 +864,7 @@ export function FaixaDoMundo({
   const modelo = modeloDoMundo(temporada, fechadas, total);
   const afeto = useAfeto(temporada, modelo);
   const [selecionado, setSelecionado] = useState<string | null>(null);
-  const [janela, setJanela] = useState(false);
+  const [janela, setJanela] = useState<AbaDaVila | null>(null);
   const { cores, carregado, estado } = temporada;
   const mundo = carregado.tema.mundo;
   if (!mundo) return null;
@@ -779,7 +873,13 @@ export function FaixaDoMundo({
   const contagem = `${modelo.resumo.feitas} de ${modelo.resumo.total}`;
   const morador = modelo.presentes.find((x) => x.id === selecionado);
   const janelaAberta = janela ? (
-    <JanelaDoMundo temporada={temporada} fechadas={fechadas} total={total} aoFechar={() => setJanela(false)} />
+    <JanelaDoMundo
+      temporada={temporada}
+      fechadas={fechadas}
+      total={total}
+      aba={janela}
+      aoFechar={() => setJanela(null)}
+    />
   ) : null;
 
   if (compacta) {
@@ -826,7 +926,7 @@ export function FaixaDoMundo({
               <span className="pointer-events-none rounded-full bg-white/90 px-2 py-0.5 text-[0.62rem] font-bold text-[#1b1813] tabular-nums shadow-sm">
                 {contagem}
               </span>
-              <button type="button" aria-haspopup="dialog" onClick={() => setJanela(true)} className={BOTAO}>
+              <button type="button" aria-haspopup="dialog" onClick={() => setJanela("vila")} className={BOTAO}>
                 <span className="sr-only">{rotuloDoBotao}</span>
                 <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden focusable="false">
                   <path
@@ -887,7 +987,7 @@ export function FaixaDoMundo({
               <button
                 type="button"
                 aria-haspopup="dialog"
-                onClick={() => setJanela(true)}
+                onClick={() => setJanela("vila")}
                 className={cn(
                   "-mr-1.5 inline-flex min-h-8 shrink-0 items-center rounded-full px-2.5 text-xs font-semibold hover:bg-surface-hover",
                   FOCO,
@@ -898,6 +998,7 @@ export function FaixaDoMundo({
               </button>
             </div>
             {linha ? <p className="truncate pb-0.5 text-[0.7rem] leading-snug text-foreground-muted">{linha}</p> : null}
+            <LinhaDoCaso temporada={temporada} fechadas={fechadas} total={total} aoAbrir={setJanela} />
           </>
         )}
       </div>
@@ -921,29 +1022,118 @@ export function FaixaDoMundo({
 
 /* ─── A janela grande ─────────────────────────────────────────────────────── */
 
-export function JanelaDoMundo({ temporada, fechadas, total, aoFechar }: PropsDoMundo & { aoFechar: () => void }) {
+export function JanelaDoMundo({
+  temporada,
+  fechadas,
+  total,
+  aoFechar,
+  aba,
+}: PropsDoMundo & { aoFechar: () => void; /** Jogo: a aba em que a janela abre (padrão: a vila). */ aba?: AbaDaVila }) {
   const tituloId = useId();
   const largo = useLargo();
   const modelo = modeloDoMundo(temporada, fechadas, total);
   const afeto = useAfeto(temporada, modelo);
   const [selecionado, setSelecionado] = useState<string | null>(null);
-  const reduzido = useMovimentoReduzido();
-  // Com `modelos` no tema e WebGL no navegador, a janela abre em 3D; ela pode voltar para a vista 2D quando quiser.
-  const [pode3d, setPode3d] = useState(() => Boolean(temporada.carregado.tema.modelos) && temWebGL());
-  const [vista, setVista] = useState<"3d" | "2d">("3d");
-  const [foco, setFoco] = useState<string | null>(null);
+  // Com `modelos` e WebGL, ou com qualquer peça do jogo, vale a janela da vila (3D, abas, interações).
+  const [daVila] = useState(
+    () => temJogo(temporada.carregado.tema) || (Boolean(temporada.carregado.tema.modelos) && temWebGL()),
+  );
   const { cores, carregado } = temporada;
   const mundo = carregado.tema.mundo;
   if (!mundo) return null;
-  const em3d = pode3d && vista === "3d";
   const nome = preencherSemSobra(mundo.nome, modelo.valores);
   const morador = modelo.presentes.find((x) => x.id === selecionado);
   const { feitas, total: todas, faltam } = modelo.resumo;
   const fechou = total > 0 && fechadas >= total;
-  const BOTAO_DA_JANELA = cn(
-    "inline-flex min-h-9 shrink-0 items-center rounded-full border border-border-strong px-3.5 text-xs font-semibold text-foreground hover:bg-surface-hover",
-    FOCO,
+  const resumo = `${feitas} de ${todas} ${todas === 1 ? "construção" : "construções"}${
+    faltam > 0 ? ` · ${faltam === 1 ? "falta 1" : `faltam ${faltam}`}` : " · mundo completo"
+  }`;
+  // A vista 2D de sempre: o mundo para andar com as setas, o cartão do morador e o que já foi construído.
+  const corpo = (
+    <>
+      <Diorama
+        temporada={temporada}
+        modelo={modelo}
+        u={largo ? 44 : 26}
+        afeto={afeto}
+        rotulo={`${nome}: use as setas ou arraste para andar pelo mundo`}
+        explorar
+        festa={fechou}
+        selecionado={selecionado}
+        aoTocar={(x, peloTeclado) => {
+          setSelecionado(x.id);
+          if (peloTeclado) afeto.carinho(x);
+        }}
+      />
+      <div className="grid gap-x-8 gap-y-4 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] sm:px-6">
+        <div className="min-w-0">
+          {morador ? (
+            <div className="rounded-xl border px-3.5 py-3" style={{ borderColor: `${cores.acento}33` }}>
+              <CartaoDoMorador
+                temporada={temporada}
+                modelo={modelo}
+                morador={morador}
+                afeto={afeto}
+                aoFechar={() => setSelecionado(null)}
+              />
+            </div>
+          ) : (
+            <p className="text-xs leading-relaxed text-foreground-muted">
+              Arraste ou use as setas para andar pelo mundo.
+              {modelo.presentes.length > 0 ? " Toque num morador para ver como ele está." : ""}
+            </p>
+          )}
+          {fechou && mundo.festa ? (
+            <p className="mt-3 text-small font-semibold text-foreground">
+              {preencherSemSobra(mundo.festa, modelo.valores)}
+            </p>
+          ) : null}
+        </div>
+        <div className="min-w-0">
+          <h3 className="text-xs font-bold tracking-wide text-foreground-muted uppercase">Já construído</h3>
+          {modelo.feitas.length === 0 ? (
+            <p className="mt-1.5 text-xs text-foreground-muted">
+              {mundo.vazio
+                ? preencherSemSobra(mundo.vazio, modelo.valores)
+                : "Ainda nada. A primeira construção vem com o trabalho."}
+            </p>
+          ) : (
+            <ol data-lista-do-mundo="" className="mt-1.5 flex flex-wrap gap-1.5">
+              {modelo.feitas.map((c) => (
+                <li
+                  key={c.id}
+                  className="rounded-full px-2.5 py-0.5 text-[0.7rem] font-semibold"
+                  style={{ background: cores.suave, color: cores.acento }}
+                >
+                  {c.nome}
+                </li>
+              ))}
+            </ol>
+          )}
+          {/* Sem spoiler: só quantas faltam, nunca o que são. */}
+          {faltam > 0 ? (
+            <p className="mt-2 text-xs text-foreground-subtle tabular-nums">
+              {faltam === 1 ? "Falta 1 construção." : `Faltam ${faltam} construções.`}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </>
   );
+  if (daVila) {
+    return (
+      <JanelaDaVila
+        temporada={temporada}
+        fechadas={fechadas}
+        total={total}
+        aoFechar={aoFechar}
+        {...(aba ? { aba } : {})}
+        nome={nome}
+        resumo={resumo}
+        corpoEm2D={corpo}
+      />
+    );
+  }
   return (
     <JanelaDaTemporada rotuloId={tituloId} aoFechar={aoFechar} className="max-w-[70rem]">
       <div data-janela-do-mundo="" className="overflow-hidden rounded-2xl bg-white shadow-2xl">
@@ -952,132 +1142,20 @@ export function JanelaDoMundo({ temporada, fechadas, total, aoFechar }: PropsDoM
             <h2 id={tituloId} className="font-display text-h4 leading-tight font-bold text-foreground">
               {nome}
             </h2>
-            <p className="mt-0.5 text-xs text-foreground-muted tabular-nums">
-              {feitas} de {todas} {todas === 1 ? "construção" : "construções"}
-              {faltam > 0 ? ` · ${faltam === 1 ? "falta 1" : `faltam ${faltam}`}` : " · mundo completo"}
-            </p>
+            <p className="mt-0.5 text-xs text-foreground-muted tabular-nums">{resumo}</p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {pode3d ? (
-              <button
-                type="button"
-                data-vista-do-mundo={vista}
-                aria-pressed={vista === "3d"}
-                onClick={() => setVista((v) => (v === "3d" ? "2d" : "3d"))}
-                className={BOTAO_DA_JANELA}
-              >
-                {vista === "3d" ? "Ver em 2D" : "Ver em 3D"}
-              </button>
-            ) : null}
-            <button type="button" onClick={aoFechar} className={BOTAO_DA_JANELA}>
-              Fechar
-            </button>
-          </div>
-        </div>
-        {em3d ? (
-          <Diorama3D
-            dados={palcoDaTemporada(temporada, fechadas, total)}
-            rotulo={`${nome} em 3D: arraste ou use as setas para girar, mais e menos para aproximar, zero para ver tudo`}
-            parado={reduzido}
-            foco={foco}
-            aoFocar={setFoco}
-            aoFalhar={() => setPode3d(false)}
-          />
-        ) : (
-          <Diorama
-            temporada={temporada}
-            modelo={modelo}
-            u={largo ? 44 : 26}
-            afeto={afeto}
-            rotulo={`${nome}: use as setas ou arraste para andar pelo mundo`}
-            explorar
-            festa={fechou}
-            selecionado={selecionado}
-            aoTocar={(x, peloTeclado) => {
-              setSelecionado(x.id);
-              if (peloTeclado) afeto.carinho(x);
-            }}
-          />
-        )}
-        <div className="grid gap-x-8 gap-y-4 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] sm:px-6">
-          <div className="min-w-0">
-            {morador ? (
-              <div className="rounded-xl border px-3.5 py-3" style={{ borderColor: `${cores.acento}33` }}>
-                <CartaoDoMorador
-                  temporada={temporada}
-                  modelo={modelo}
-                  morador={morador}
-                  afeto={afeto}
-                  aoFechar={() => setSelecionado(null)}
-                />
-              </div>
-            ) : em3d ? (
-              <p className="text-xs leading-relaxed text-foreground-muted">
-                Arraste para girar e role para aproximar. Dois cliques numa construção chegam perto dela; a lista do que
-                já foi construído faz o mesmo.
-                {modelo.presentes.length > 0 ? " Para cuidar dos moradores, use a vista 2D." : ""}
-              </p>
-            ) : (
-              <p className="text-xs leading-relaxed text-foreground-muted">
-                Arraste ou use as setas para andar pelo mundo.
-                {modelo.presentes.length > 0 ? " Toque num morador para ver como ele está." : ""}
-              </p>
+          <button
+            type="button"
+            onClick={aoFechar}
+            className={cn(
+              "inline-flex min-h-9 shrink-0 items-center rounded-full border border-border-strong px-3.5 text-xs font-semibold text-foreground hover:bg-surface-hover",
+              FOCO,
             )}
-            {fechou && mundo.festa ? (
-              <p className="mt-3 text-small font-semibold text-foreground">
-                {preencherSemSobra(mundo.festa, modelo.valores)}
-              </p>
-            ) : null}
-          </div>
-          <div className="min-w-0">
-            <h3 className="text-xs font-bold tracking-wide text-foreground-muted uppercase">Já construído</h3>
-            {modelo.feitas.length === 0 ? (
-              <p className="mt-1.5 text-xs text-foreground-muted">
-                {mundo.vazio
-                  ? preencherSemSobra(mundo.vazio, modelo.valores)
-                  : "Ainda nada. A primeira construção vem com o trabalho."}
-              </p>
-            ) : (
-              <ol data-lista-do-mundo="" className="mt-1.5 flex flex-wrap gap-1.5">
-                {modelo.feitas.map((c) =>
-                  em3d ? (
-                    // Em 3D a lista também é o caminho do teclado: cada construção leva a câmera até ela.
-                    <li key={c.id}>
-                      <button
-                        type="button"
-                        data-construcao-3d={c.id}
-                        aria-pressed={foco === c.id}
-                        onClick={() => setFoco((f) => (f === c.id ? null : c.id))}
-                        className={cn("min-h-8 rounded-full px-3 text-[0.72rem] font-semibold", FOCO)}
-                        style={
-                          foco === c.id
-                            ? { background: cores.acento, color: "#ffffff" }
-                            : { background: cores.suave, color: cores.acento }
-                        }
-                      >
-                        {c.nome}
-                      </button>
-                    </li>
-                  ) : (
-                    <li
-                      key={c.id}
-                      className="rounded-full px-2.5 py-0.5 text-[0.7rem] font-semibold"
-                      style={{ background: cores.suave, color: cores.acento }}
-                    >
-                      {c.nome}
-                    </li>
-                  ),
-                )}
-              </ol>
-            )}
-            {/* Sem spoiler: só quantas faltam, nunca o que são. */}
-            {faltam > 0 ? (
-              <p className="mt-2 text-xs text-foreground-subtle tabular-nums">
-                {faltam === 1 ? "Falta 1 construção." : `Faltam ${faltam} construções.`}
-              </p>
-            ) : null}
-          </div>
+          >
+            Fechar
+          </button>
         </div>
+        {corpo}
       </div>
     </JanelaDaTemporada>
   );
@@ -1089,7 +1167,7 @@ export function MundoNaTelaFinal({ temporada, fechadas, total }: PropsDoMundo) {
   const largo = useLargo();
   const modelo = modeloDoMundo(temporada, fechadas, total);
   const afeto = useAfeto(temporada, modelo);
-  const [janela, setJanela] = useState(false);
+  const [janela, setJanela] = useState<AbaDaVila | null>(null);
   const { cores, carregado } = temporada;
   const mundo = carregado.tema.mundo;
   if (!mundo) return null;
@@ -1107,13 +1185,19 @@ export function MundoNaTelaFinal({ temporada, fechadas, total }: PropsDoMundo) {
         <button
           type="button"
           aria-haspopup="dialog"
-          onClick={() => setJanela(true)}
+          onClick={() => setJanela("vila")}
           className={cn("rounded-full px-3 py-1 text-xs font-semibold hover:bg-surface-hover", FOCO)}
           style={{ color: cores.acento }}
         >
           {mundo.rotuloBotao ? preencherSemSobra(mundo.rotuloBotao, modelo.valores) : "Ver o mundo"}
         </button>
       </div>
+      {/* Jogo: o caderno, as pistas que esperam e o chamado da acusação continuam à mão no fim do lote. */}
+      {carregado.tema.caso ? (
+        <div className="px-5 pb-2 sm:px-7">
+          <LinhaDoCaso temporada={temporada} fechadas={fechadas} total={total} aoAbrir={setJanela} larga />
+        </div>
+      ) : null}
       <p className="sr-only">{modelo.resumo.texto}</p>
       <Diorama
         temporada={temporada}
@@ -1135,7 +1219,13 @@ export function MundoNaTelaFinal({ temporada, fechadas, total }: PropsDoMundo) {
         <div className="pb-1" />
       )}
       {janela ? (
-        <JanelaDoMundo temporada={temporada} fechadas={fechadas} total={total} aoFechar={() => setJanela(false)} />
+        <JanelaDoMundo
+          temporada={temporada}
+          fechadas={fechadas}
+          total={total}
+          aba={janela}
+          aoFechar={() => setJanela(null)}
+        />
       ) : null}
     </div>
   );

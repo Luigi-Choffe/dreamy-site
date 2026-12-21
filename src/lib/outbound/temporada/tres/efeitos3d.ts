@@ -8,7 +8,7 @@ import { acaso, mola } from "../cinema";
  * sem estado, dá para pausar, voltar e tirar o quadro de qualquer instante.
  */
 
-export type TipoDeEfeito = "confete" | "fogos" | "estrelas" | "coracoes" | "folhas" | "brilho" | "poeira";
+export type TipoDeEfeito = "confete" | "fogos" | "estrelas" | "coracoes" | "folhas" | "brilho" | "poeira" | "fumaca";
 
 /** Onde o efeito acontece: a base do alvo (no chão), a altura e o raio dele. */
 export interface AlvoDoEfeito {
@@ -586,6 +586,47 @@ function poeira(cor: string | undefined, semente: number): Efeito3D {
   };
 }
 
+/** Fumaça: bolotas cinzentas que sobem do alto do alvo, abrindo e sumindo (chaminé, panela, motor). */
+function fumaca(cor: string | undefined, semente: number): Efeito3D {
+  const N = 18;
+  const geometria = semIndice(new THREE.IcosahedronGeometry(1, 0));
+  const material = facetado({ roughness: 1 });
+  const malha = enxame(geometria, material, N, tons(cor ?? "#c9c9cf", FESTA));
+  const VIDA = 2.2;
+  return {
+    objeto: malha,
+    atualizar(seg, total, alvo) {
+      malha.visible = true;
+      for (let i = 0; i < N; i += 1) {
+        const tau = seg - nascimento(i, N, total, VIDA, semente);
+        if (tau < 0 || tau > VIDA) {
+          malha.setMatrixAt(i, ZERO);
+          continue;
+        }
+        const u = tau / VIDA;
+        const a = acaso(i * 5.3 + semente) * Math.PI * 2;
+        const abre = 0.1 + u * (0.5 + acaso(i * 2.1) * 0.5);
+        _e.set(tau + i, tau * 0.7 + i * 2, i);
+        por(
+          malha,
+          i,
+          alvo.pos.x + Math.cos(a) * abre + Math.sin(tau * 1.3 + i) * 0.12,
+          alvo.pos.y + alvo.altura + 0.15 + u * 2.1,
+          alvo.pos.z + Math.sin(a) * abre,
+          suave(u / 0.2) * (1 - u) ** 0.8 * (0.2 + u * 0.3 + acaso(i * 1.9) * 0.1),
+        );
+      }
+      malha.instanceMatrix.needsUpdate = true;
+    },
+    esconder: () => void (malha.visible = false),
+    descartar: () => {
+      geometria.dispose();
+      material.dispose();
+      malha.dispose();
+    },
+  };
+}
+
 const FABRICA: Record<
   TipoDeEfeito,
   (cor: string | undefined, semente: number, paleta?: readonly string[]) => Efeito3D
@@ -597,6 +638,7 @@ const FABRICA: Record<
   folhas,
   brilho,
   poeira,
+  fumaca,
 };
 
 /** `paleta`: as cores da casa dela, para o efeito sem `cor` (hoje, o confete). */
