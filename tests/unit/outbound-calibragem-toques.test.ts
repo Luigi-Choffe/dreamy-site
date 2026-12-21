@@ -243,14 +243,16 @@ describe("fluxo do Calibrador: veredito rápido por toque", () => {
     expect(rever.fluxo.rascunho.toques).toEqual({ t3: "enviaria" });
   });
 
-  it("desfazer a última carta devolve os toques ao rascunho, como o comentário", () => {
+  it("desfazer (voltar) a última carta traz a nota inteira de volta, toques incluídos, sem apagar nada", () => {
     let f = fluxoInicial([{ id: "a" }, { id: "b" }]);
     f = passo(f, { tipo: "veredito", veredito: "enviaria" }).fluxo;
     f = passo(f, { tipo: "vereditoToque", toque: "t2", veredito: "enviaria" }).fluxo;
     f = passo(f, { tipo: "proxima" }).fluxo;
     const desfeito = passo(f, { tipo: "desfazer" });
-    expect(desfeito.gravar).toEqual([{ letterId: "a", avaliacao: null }]);
-    expect(desfeito.fluxo.rascunho).toMatchObject({ veredito: null, toques: { t2: "enviaria" } });
+    expect(desfeito.gravar).toEqual([]);
+    expect(desfeito.fluxo.rascunho).toMatchObject({ veredito: "enviaria", toques: { t2: "enviaria" } });
+    // Nota só com vereditos (nada escrito): desfazer de novo aí sim tira a nota do store.
+    expect(passo(desfeito.fluxo, { tipo: "desfazer" }).gravar).toEqual([{ letterId: "a", avaliacao: null }]);
   });
 
   it("o t4 também leva veredito rápido no fluxo", () => {

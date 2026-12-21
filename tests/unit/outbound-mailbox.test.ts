@@ -165,6 +165,18 @@ describe("follow-up na MESMA conversa", () => {
     expect(assuntoDeResposta("Re: conferência")).toBe("Re: conferência");
     expect(assuntoDeResposta("  conferência ")).toBe("Re: conferência");
   });
+
+  it("reconhece os prefixos dos programas de e-mail: RES:, ENC:, FW: e Fwd: (e os acumulados)", () => {
+    expect(assuntoDeResposta("RES: conferência")).toBe("Re: conferência");
+    expect(assuntoDeResposta("res: RE: conferência")).toBe("Re: conferência");
+    expect(assuntoDeResposta("ENC: conferência")).toBe("Re: conferência");
+    expect(assuntoDeResposta("FW: conferência")).toBe("Re: conferência");
+    expect(assuntoDeResposta("Fwd: Re: conferência")).toBe("Re: conferência");
+    expect(assuntoDeResposta("Re: RES: conferência")).toBe("Re: conferência");
+    // palavra que só começa igual não é prefixo
+    expect(assuntoDeResposta("Reserva de doca")).toBe("Re: Reserva de doca");
+    expect(assuntoDeResposta("Encomenda: prazo")).toBe("Re: Encomenda: prazo");
+  });
 });
 
 describe("mensagemPessoal recusa o que quebraria cabeçalho", () => {

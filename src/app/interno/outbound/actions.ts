@@ -9,7 +9,6 @@ import { cancelScheduledSends } from "@/lib/outbound/cancel";
 import { pausaDasCartas, pausarCartas } from "@/lib/outbound/cartas-envio";
 import { getOutboundEnv } from "@/lib/outbound/config";
 import { ensureFollowUpTask, reconcileDeals } from "@/lib/outbound/crm-core";
-import { bounceCheckpointNow } from "@/lib/outbound/guardrails";
 import { applyOptOut, applyReply } from "@/lib/outbound/ops-core";
 import { createResendClient, type ResendClient } from "@/lib/outbound/resend";
 import { openStore, runExclusive, type OutboundStore } from "@/lib/outbound/store";
@@ -106,20 +105,8 @@ export async function pauseCampaignAction(formData: FormData): Promise<void> {
   });
 }
 
-export async function resumeCampaignAction(formData: FormData): Promise<void> {
-  const slug = requiredString(formData, "slug");
-  await withContext(formData, "console-resume", async ({ store, isDemo }) => {
-    const runtimes = await store.campaignRuntimes();
-    const runtime = runtimes.find((r) => r.slug === slug);
-    if (!runtime?.pausedAt) return;
-    const pausadaPorBounce = runtime.pausedReason === "bounce-rate";
-    delete runtime.pausedAt;
-    delete runtime.pausedReason;
-    if (pausadaPorBounce) runtime.bounceCheckpoint = bounceCheckpointNow(await store.sends(), slug, new Date());
-    await store.saveCampaignRuntimes(runtimes);
-    logger.info("outbound.console.resume", { slug, isDemo, reguaReiniciada: pausadaPorBounce });
-  });
-}
+// Não existe "retomar campanha" no console, de propósito: o console NUNCA liga nem retoma envio. Retomar é
+// do dono, no terminal dele (`pnpm outbound:campaign resume --slug <slug>`, que exige terminal interativo).
 
 export async function suppressContactAction(formData: FormData): Promise<void> {
   const contactId = requiredString(formData, "contactId");
@@ -231,6 +218,32 @@ export async function registerReplyAction(formData: FormData): Promise<void> {
   });
 }
 
+/**
+ * O que o registro de uma resposta faz no CRM, para a RECLASSIFICAÇÃO fazer igual: interessado ganha a
+ * tarefa de follow-up (se ainda não tem) e o pipeline acompanha a classe. Antes, reclassificar "fora do
+ * escritório" para uma classe de verdade parava a sequência mas deixava o funil e as tarefas como estavam.
+ * Chame SOB o lock da action.
+ */
+async function sincronizarCrmDaResposta(store: OutboundStore, contactId: string, classe: ReplyClass): Promise<void> {
+  if (classe === "interested") {
+    const tasks = await store.tasks();
+    const task = ensureFollowUpTask(tasks, { contactId });
+    if (task) {
+      tasks.push(task);
+      await store.saveTasks(tasks);
+    }
+  }
+  const [contacts, enrollments, sends, replies, deals] = await Promise.all([
+    store.contacts(),
+    store.enrollments(),
+    store.sends(),
+    store.replies(),
+    store.deals(),
+  ]);
+  const crm = reconcileDeals({ contacts, enrollments, sends, replies, deals });
+  if (crm.created > 0 || crm.advanced > 0) await store.saveDeals(crm.deals);
+}
+
 export async function classifyReplyAction(formData: FormData): Promise<void> {
   const replyId = requiredString(formData, "replyId");
   const classification = requiredString(formData, "classification");
@@ -272,9 +285,12 @@ export async function classifyReplyAction(formData: FormData): Promise<void> {
         await store.saveSends(sends);
         await store.saveEnrollments(enrollments);
       }
+      await sincronizarCrmDaResposta(store, reply.contactId, classification as ReplyClass);
       logger.info("outbound.console.classify", { replyId, classification, isDemo, reclassifiedFromOoo: true, stopped });
       return;
     }
+    // Classe real nova (por exemplo "neutra" que virou "interessado"): o CRM acompanha como no registro.
+    if (classification !== "ooo") await sincronizarCrmDaResposta(store, reply.contactId, classification as ReplyClass);
     logger.info("outbound.console.classify", { replyId, classification, isDemo });
   });
 }

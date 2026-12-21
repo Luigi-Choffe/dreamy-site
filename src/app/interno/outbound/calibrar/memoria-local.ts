@@ -2,7 +2,9 @@
  * O que o Calibrador guarda NO NAVEGADOR (localStorage), para recarregar a
  * página no meio de uma carta e voltar exatamente onde estava:
  * - a carta que estava na tela com veredito dado e ainda sem "Próxima";
- * - o rascunho de "Eu escreveria assim" ainda não salvo (do t1 e de cada toque seguinte).
+ * - o rascunho de "Eu escreveria assim" ainda não salvo (do t1 e de cada toque seguinte);
+ * - a versão que ela SALVOU numa carta ainda sem veredito (`versaoPronta`): a nota só vai para o store
+ *   com o veredito, então até lá a versão mora aqui. Recarregar ou fechar a aba não a perde.
  *
  * Nada disto é nota: a nota de verdade vai para o store pela caixa de saída.
  * As chaves separam demo e real, lote e avaliador. Sem localStorage (aba
@@ -82,6 +84,13 @@ export const memoriaLocal = {
   },
   guardarReescrita(lote: string, letterId: string, versao: VersaoGuardada | null): void {
     gravar(`${lote}:reescrita:${letterId}`, versao ? JSON.stringify(versao) : null);
+  },
+  /** A versão salva numa carta ainda SEM veredito: fica aqui até a nota (com ela) estar no store. */
+  versaoPronta(lote: string, letterId: string): VersaoGuardada | null {
+    return lerVersaoGuardada(ler(`${lote}:versao-pronta:${letterId}`));
+  },
+  guardarVersaoPronta(lote: string, letterId: string, versao: VersaoGuardada | null): void {
+    gravar(`${lote}:versao-pronta:${letterId}`, versao ? JSON.stringify(versao) : null);
   },
   /** Rascunho da reescrita de um toque seguinte (t2 a t4), um por toque. */
   reescritaDoToque(lote: string, letterId: string, toque: string): string | null {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isBusinessDay, sendDateKey } from "./config";
+import { TOQUE_PREVIO_KIND } from "./toque-previo";
 import type {
   Contact,
   CrmNote,
@@ -261,7 +262,11 @@ export interface FollowUpInput {
  * Já existe tarefa aberta → null (não duplica). Tarefa concluída não bloqueia.
  */
 export function ensureFollowUpTask(tasks: CrmTask[], input: FollowUpInput): CrmTask | null {
-  if (tasks.some((t) => t.status === "aberta" && t.contactId === input.contactId)) return null;
+  // O toque de LinkedIn (toque-previo.ts) também é uma tarefa aberta do contato, mas não é follow-up de
+  // resposta: se contasse aqui, o interessado com toque aberto ficava sem a tarefa de responder.
+  if (tasks.some((t) => t.status === "aberta" && t.contactId === input.contactId && t.kind !== TOQUE_PREVIO_KIND)) {
+    return null;
+  }
   const now = input.now ?? new Date();
   return {
     id: randomUUID(),
@@ -279,7 +284,9 @@ export function ensureFollowUpTask(tasks: CrmTask[], input: FollowUpInput): CrmT
 /** Respostas "interested" (a mais recente por contato) sem tarefa aberta. */
 export function pendingFollowUps(replies: Reply[], tasks: CrmTask[]): Reply[] {
   const openByContact = new Set(
-    tasks.filter((t) => t.status === "aberta" && t.contactId).map((t) => t.contactId as string),
+    tasks
+      .filter((t) => t.status === "aberta" && t.contactId && t.kind !== TOQUE_PREVIO_KIND)
+      .map((t) => t.contactId as string),
   );
   const latest = new Map<string, Reply>();
   for (const r of replies) {

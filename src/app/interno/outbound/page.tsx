@@ -238,6 +238,8 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
       state: data.state,
       env,
       now,
+      // Demo: store fictício, a previsão não passa pelas travas do envio real.
+      simulacao: data.isDemo,
     },
     5,
   ).days.find((d) => d.dateKey > todayKey);
@@ -626,8 +628,10 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
             <Card padding="sm" className="flex flex-col gap-2">
               <h3 className={CARD_LABEL}>Automação</h3>
               <div className="flex items-center justify-between gap-3">
-                <Chip tone={data.state.armed ? "success" : "neutral"}>{data.state.armed ? "armada" : "desarmada"}</Chip>
-                {data.state.armed ? (
+                <Chip tone={data.state.armed || isDemo ? "success" : "neutral"}>
+                  {isDemo ? "simulada" : data.state.armed ? "armada" : "desarmada"}
+                </Chip>
+                {data.state.armed && !isDemo ? (
                   <form action={disarmAction}>
                     {isDemo ? <input type="hidden" name="demo" value="1" /> : null}
                     <Button type="submit" variant="secondary" size="sm" className="min-h-8 px-3.5 py-1 text-xs">
@@ -637,7 +641,9 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
                 ) : null}
               </div>
               <p className="text-xs text-foreground-subtle">
-                {data.state.armed ? (
+                {isDemo ? (
+                  <>Demonstração: os envios e as respostas são encenados. Nenhum e-mail sai daqui.</>
+                ) : data.state.armed ? (
                   <>
                     {data.state.armedAt ? `Armada em ${fmtDateTime(data.state.armedAt)}. ` : null}Desarmar pelo console
                     é imediato e sempre seguro.

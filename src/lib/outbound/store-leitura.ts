@@ -1,4 +1,4 @@
-import { lerSinal } from "./sinal-de-mudanca";
+import { gravacoesDoProcesso, lerSinal } from "./sinal-de-mudanca";
 import type { SqlClient } from "./sql";
 import { cotaEmBytes, situacaoDaCota, usoDoMes } from "./uso-do-banco";
 import { databaseUrl, getSqlClient, openStore, outboundDir, type OutboundStore } from "./store";
@@ -17,6 +17,13 @@ import { databaseUrl, getSqlClient, openStore, outboundDir, type OutboundStore }
  *    pequena pede a impressão digital de cada coleção (um md5 calculado no banco,
  *    poucos bytes de resposta).
  * 3. Só a coleção cuja impressão mudou é baixada de novo.
+ *
+ * Três regras que não podem ceder (falha 22, 2026-12-21):
+ * - o sinal local e as gravações DESTE processo sempre contam, em qualquer modo:
+ *   o modo econômico só estica a conferência POR TEMPO (gravação vinda de fora);
+ * - se a consulta das impressões falha com dado em memória, a leitura serve a
+ *   memória, diz desde quando não confere (`situacao()`) e tenta de novo com recuo;
+ * - uma carga em curso só é reaproveitada por quem conferiu a MESMA impressão.
  *
  * NÃO use em quem lê para gravar em seguida: gravação continua lendo direto do
  * banco, dentro do lock (`openStore()`), como sempre.
@@ -53,9 +60,26 @@ type Leitor = keyof typeof LEITORES;
 /** Só os métodos de leitura do store: quem recebe isto não consegue gravar. */
 export type LeituraDoStore = Pick<OutboundStore, Leitor>;
 
+/** O quanto dá para confiar no que a leitura está servindo agora. */
+export interface SituacaoDaLeitura {
+  /** Quando o banco foi conferido pela última vez com sucesso (0 = nunca). */
+  conferidoEm: number;
+  /** A última conferência falhou (banco fora, cota estourada): o que sai é a memória, sem conferir. */
+  falha?: { desde: number; erro: string; proximaTentativaEm: number };
+}
+
 export interface LeituraComMemoria extends LeituraDoStore {
   /** Número que só muda quando algum conteúdo do banco mudou: chave para memória derivada. */
   versao(): Promise<number>;
+  /**
+   * A impressão digital de cada coleção, depois de conferir (chaves: o nome da coleção no banco,
+   * `#events` e `#state`). Para quem guarda memória derivada POR COLEÇÃO e só refaz o que mudou.
+   */
+  impressoes(): Promise<ReadonlyMap<string, string>>;
+  /** A próxima leitura confere o banco de qualquer jeito (quem desconfia que a memória está velha). */
+  forcar(): void;
+  /** Desde quando o dado não é conferido, e se a última conferência falhou. Não consulta nada. */
+  situacao(): SituacaoDaLeitura;
 }
 
 /** Uma linha por coleção: md5 do conteúdo em ordem e a contagem. Eventos só crescem; o estado é uma linha. */
@@ -84,13 +108,22 @@ export interface DepsDaLeitura {
   /** Com o sinal parado, de quanto em quanto tempo conferir o banco mesmo assim (gravação vinda de fora). */
   conferirAposMs: number;
   /**
-   * Cota do mês quase no fim (uso-do-banco.ts)? Em modo econômico a leitura para de
-   * seguir o sinal: serve o que tem em memória e só confere o banco a cada
-   * `PAUSA_ECONOMICA_MS`. A tela fica um pouco atrasada, mas o banco não é bloqueado.
+   * Cota do mês quase no fim (uso-do-banco.ts)? Em modo econômico a conferência POR TEMPO
+   * (a que procura gravação vinda de fora) passa de `conferirAposMs` para `PAUSA_ECONOMICA_MS`.
+   * O sinal local e as gravações deste processo continuam valendo: ignorá-los fazia o vigia
+   * triar com a base velha e perder resposta de prospect.
    */
   economia?: () => boolean;
+  /**
+   * Quantas gravações ESTE processo já fez no banco. Mudou desde a última conferência: não está
+   * em dia, em qualquer modo. Cobre o hospedado, onde não há sinal gravável em disco.
+   */
+  gravacoes?: () => number;
   agora?: () => number;
 }
+
+/** Recuo entre tentativas quando a consulta das impressões falha: de 30 s a 15 min. */
+const RECUO_MS = [30_000, 60_000, 2 * 60_000, 5 * 60_000, 15 * 60_000] as const;
 
 function iguais(a: Map<string, string>, b: Map<string, string>): boolean {
   if (a.size !== b.size) return false;
@@ -100,56 +133,95 @@ function iguais(a: Map<string, string>, b: Map<string, string>): boolean {
 
 export function criarLeitura(deps: DepsDaLeitura): LeituraComMemoria {
   const agora = deps.agora ?? Date.now;
+  const gravacoes = deps.gravacoes ?? (() => 0);
   const guardado = new Map<Leitor, { impressao: string; valor: unknown }>();
-  const carregando = new Map<Leitor, Promise<unknown>>();
+  const carregando = new Map<Leitor, { impressao: string; carga: Promise<unknown> }>();
   let impressoes = new Map<string, string>();
   let sinalVisto: string | null | undefined;
+  let gravacoesVistas = 0;
   let conferidoEm = 0;
   let versao = 0;
+  let forcado = false;
   let conferindo: Promise<void> | null = null;
+  let falha: { desde: number; erro: string; tentativas: number; proximaTentativaEm: number } | null = null;
 
   const emDia = (sinal: string | null) => {
-    if (sinalVisto === undefined) return false;
-    if (deps.economia?.()) return agora() - conferidoEm < PAUSA_ECONOMICA_MS;
-    return sinal === sinalVisto && agora() - conferidoEm < deps.conferirAposMs;
+    if (sinalVisto === undefined || forcado) return false;
+    // Alguém desta máquina (sinal) ou este processo (contador) gravou: nunca está em dia, em nenhum modo.
+    if (sinal !== sinalVisto || gravacoes() !== gravacoesVistas) return false;
+    const prazo = deps.economia?.() ? Math.max(PAUSA_ECONOMICA_MS, deps.conferirAposMs) : deps.conferirAposMs;
+    return agora() - conferidoEm < prazo;
   };
 
-  async function consultar(sinal: string | null): Promise<void> {
+  async function consultar(sinal: string | null, feitas: number): Promise<void> {
     const novas = await deps.impressoes();
     if (versao === 0 || !iguais(novas, impressoes)) versao += 1;
     impressoes = novas;
-    // O sinal lido ANTES da consulta: gravação que caiu no meio faz a próxima leitura conferir de novo.
+    // O sinal e o contador lidos ANTES da consulta: gravação que caiu no meio faz a próxima leitura conferir de novo.
     sinalVisto = sinal;
+    gravacoesVistas = feitas;
     conferidoEm = agora();
+    forcado = false;
+    falha = null;
   }
 
   async function conferir(): Promise<void> {
     for (let volta = 0; volta < 3; volta += 1) {
       const sinal = await deps.lerSinal();
       if (emDia(sinal)) return;
-      conferindo ??= consultar(sinal).finally(() => {
-        conferindo = null;
-      });
+      // O banco não respondeu há pouco e há memória para servir: espera o recuo antes de tentar de novo.
+      if (falha && agora() < falha.proximaTentativaEm) return;
+      conferindo ??= consultar(sinal, gravacoes())
+        .catch((err: unknown) => {
+          // Nunca conferiu: não há o que servir, o erro sobe. Já conferiu: serve a memória, marcada.
+          if (sinalVisto === undefined) throw err;
+          const tentativas = (falha?.tentativas ?? 0) + 1;
+          const recuo = RECUO_MS[Math.min(tentativas, RECUO_MS.length) - 1] ?? 30_000;
+          falha = {
+            desde: falha?.desde ?? agora(),
+            erro: err instanceof Error ? err.message : String(err),
+            tentativas,
+            proximaTentativaEm: agora() + recuo,
+          };
+        })
+        .finally(() => {
+          conferindo = null;
+        });
       await conferindo;
+      if (falha) return;
     }
   }
 
   async function ler<K extends Leitor>(nome: K): Promise<Awaited<ReturnType<OutboundStore[K]>>> {
     type Valor = Awaited<ReturnType<OutboundStore[K]>>;
     await conferir();
-    const impressao = impressoes.get(LEITORES[nome]) ?? "";
+    // Quem forçou a conferência (o vigia, diante de uma mensagem suspeita) precisa do dado de agora:
+    // se o banco não respondeu, a leitura falha em vez de servir a memória como se estivesse conferida.
+    if (forcado && falha) throw new Error(`banco sem resposta na conferência forçada: ${falha.erro}`);
+    const chave = LEITORES[nome];
+    const impressao = impressoes.get(chave) ?? "";
     const tem = guardado.get(nome);
     // Cópia a cada leitura: quem recebe pode ordenar ou mexer sem estragar a memória dos outros.
     if (tem && tem.impressao === impressao) return structuredClone(tem.valor) as Valor;
-    let carga = carregando.get(nome) as Promise<Valor> | undefined;
+    // Banco fora e a coleção está em memória (de uma impressão anterior): serve o que tem, sem conferir.
+    if (tem && falha) return structuredClone(tem.valor) as Valor;
+    // A carga em curso só serve a quem conferiu a MESMA impressão: quem conferiu depois de uma gravação
+    // não pode receber a foto de antes dela.
+    const emCurso = carregando.get(nome);
+    let carga = emCurso?.impressao === impressao ? (emCurso.carga as Promise<Valor>) : undefined;
     if (!carga) {
-      carga = (deps.base[nome]() as Promise<Valor>)
+      const minha: Promise<Valor> = (deps.base[nome]() as Promise<Valor>)
         .then((valor) => {
-          guardado.set(nome, { impressao, valor });
+          // Só entra na memória se a impressão ainda é a de agora: uma carga antiga que termina depois
+          // não passa por cima da mais nova.
+          if ((impressoes.get(chave) ?? "") === impressao) guardado.set(nome, { impressao, valor });
           return valor;
         })
-        .finally(() => carregando.delete(nome));
-      carregando.set(nome, carga);
+        .finally(() => {
+          if (carregando.get(nome)?.carga === minha) carregando.delete(nome);
+        });
+      carga = minha;
+      carregando.set(nome, { impressao, carga });
     }
     return structuredClone(await carga);
   }
@@ -163,6 +235,24 @@ export function criarLeitura(deps: DepsDaLeitura): LeituraComMemoria {
     async versao() {
       await conferir();
       return versao;
+    },
+    async impressoes() {
+      await conferir();
+      if (forcado && falha) throw new Error(`banco sem resposta na conferência forçada: ${falha.erro}`);
+      return impressoes;
+    },
+    forcar() {
+      forcado = true;
+      // Quem força quer o dado de agora: o recuo de uma falha anterior não segura esta tentativa.
+      if (falha) falha = { ...falha, proximaTentativaEm: 0 };
+    },
+    situacao() {
+      return {
+        conferidoEm,
+        ...(falha
+          ? { falha: { desde: falha.desde, erro: falha.erro, proximaTentativaEm: falha.proximaTentativaEm } }
+          : {}),
+      };
     },
   };
 }
@@ -189,6 +279,7 @@ export function abrirLeitura(): LeituraComMemoria {
         lerSinal: () => lerSinal(dir),
         conferirAposMs: prazoDeConferencia(),
         economia: () => situacaoDaCota(usoDoMes(dir).bytes, cotaEmBytes()) === "economia",
+        gravacoes: gravacoesDoProcesso,
       }),
     };
   }

@@ -454,8 +454,11 @@ function PainelComparado({
 }
 
 export function Comparacao({ cartas, molde }: { cartas: Totais; molde: Totais }) {
-  const det = (t: Totais, n: number, coisa: string) =>
-    t.enviados === 0 ? "nenhum e-mail enviado" : `${plural(n, coisa)} em ${plural(t.enviados, "e-mail", "e-mails")}`;
+  // O plural vai junto: "reunião" + "s" dava "0 reuniãos".
+  const det = (t: Totais, n: number, coisa: string, coisas?: string) =>
+    t.enviados === 0
+      ? "nenhum e-mail enviado"
+      : `${plural(n, coisa, coisas)} em ${plural(t.enviados, "e-mail", "e-mails")}`;
   return (
     <div className={CAIXA}>
       <div className="grid grid-cols-1 divide-y divide-border md:grid-cols-3 md:divide-x md:divide-y-0">
@@ -500,13 +503,13 @@ export function Comparacao({ cartas, molde }: { cartas: Totais; molde: Totais })
             {
               rotulo: "Carta única",
               valor: cartas.reunioesPor100,
-              detalhe: det(cartas, cartas.reunioes, "reunião"),
+              detalhe: det(cartas, cartas.reunioes, "reunião", "reuniões"),
               tom: "carta",
             },
             {
               rotulo: "Molde antigo",
               valor: molde.reunioesPor100,
-              detalhe: det(molde, molde.reunioes, "reunião"),
+              detalhe: det(molde, molde.reunioes, "reunião", "reuniões"),
               tom: "molde",
             },
           ]}

@@ -56,6 +56,8 @@ export interface ForecastInput {
   state: OutboundState;
   env: OutboundEnv;
   now?: Date;
+  /** Store fictício (demo do console): a previsão não aplica as travas do mundo real. Ver `PlanInput.simulacao`. */
+  simulacao?: boolean;
 }
 
 export function forecastCadence(input: ForecastInput, horizonDays: number): ForecastResult {
@@ -84,8 +86,10 @@ export function forecastCadence(input: ForecastInput, horizonDays: number): Fore
       env,
       now: at,
       rng: () => 0.5, // sem jitter: previsão determinística
+      ...(input.simulacao ? { simulacao: true } : {}),
     });
-    if (plan.blockedReason && /breaker|pending/i.test(plan.blockedReason)) {
+    // Motor antigo desligado pelo dono também é "sem previsão": mostrar dias vazios seria esconder o motivo.
+    if (plan.blockedReason && /breaker|pending|motor antigo/i.test(plan.blockedReason)) {
       blockedReason = plan.blockedReason;
       break;
     }

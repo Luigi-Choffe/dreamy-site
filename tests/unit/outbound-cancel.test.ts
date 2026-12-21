@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { rewindEnrollmentForCancel, stepIndexOf } from "../../src/lib/outbound/cancel";
 import { orphanScheduled } from "../../src/lib/outbound/metrics";
-import { lintEmail } from "../../src/lib/outbound/render";
+import { buildEmail, emailMascarado, lintEmail, marcadorNaoPreenchido, semEmail } from "../../src/lib/outbound/render";
 import type { CampaignDefinition, Contact, Enrollment, SendRecord } from "../../src/lib/outbound/types";
 
 const DEF: CampaignDefinition = {
@@ -143,5 +143,68 @@ describe("lint de placeholder malformado", () => {
   it("texto sem placeholder residual passa", () => {
     const issues = lintEmail("assunto ok", `Maria, ${corpo}`);
     expect(issues.filter((i) => i.rule === "placeholder")).toHaveLength(0);
+  });
+  it("marcador de rascunho sem preencher é erro: colchete com cara de campo, valor vazio, XXX e TODO", () => {
+    const reprova = (assunto: string, texto: string) =>
+      lintEmail(assunto, texto).some((i) => i.level === "error" && i.rule === "placeholder");
+    for (const marcador of [
+      "[Nome]",
+      "[NOME]",
+      "[empresa]",
+      "[nome da empresa]",
+      "[primeiro_nome]",
+      "[inserir dado]",
+    ]) {
+      expect(reprova("assunto ok", `Oi ${marcador}, ${corpo}`), marcador).toBe(true);
+      expect(reprova(`ideia para ${marcador}`, `Maria, ${corpo}`), marcador).toBe(true);
+    }
+    for (const vazio of ["undefined", "null", "NaN", "XXX", "TODO"]) {
+      expect(reprova("assunto ok", `Maria, vi que a ${vazio} abriu um centro novo. ${corpo}`), vazio).toBe(true);
+    }
+    expect(marcadorNaoPreenchido("Oi [Nome], tudo bem?")).toBe("[Nome]");
+  });
+
+  it("o que parece marcador e não é: palavra em português, citação com colchete e frase em maiúsculas", () => {
+    const legitimos = [
+      "o saldo ficou nulo e o resultado, nulos também",
+      "como ele disse, [sic] sem tirar nem pôr, e o trecho [...] segue",
+      "a nota [1] explica, e [a operação de vocês] cresceu",
+      "TODO MUNDO fala disso, mas todo dia alguém pergunta",
+      "o modelo xxxl não entra, nullable e undefinedness são outras palavras, banana também",
+    ];
+    for (const texto of legitimos) expect(marcadorNaoPreenchido(texto), texto).toBeUndefined();
+  });
+});
+
+describe("e-mail de contato fora de erro, motivo e terminal", () => {
+  const contato = {
+    id: "c-123",
+    email: "pessoa@empresa-exemplo.example.com",
+    nome: "Pessoa",
+    custom: {},
+  } as unknown as Contact;
+  const def = {
+    slug: "campanha-x",
+    steps: [{ id: "e1", offsetDays: 0, subject: "Oi", body: "{{abertura}}" }],
+  } as unknown as CampaignDefinition;
+
+  it("variável ausente: o erro cita o id do contato, nunca o endereço", () => {
+    const erro = (() => {
+      try {
+        buildEmail(contato, def, def.steps[0]!, { replyTo: "r@exemplo.example.com" });
+        return "";
+      } catch (err) {
+        return (err as Error).message;
+      }
+    })();
+    expect(erro).toContain("abertura");
+    expect(erro).toContain("c-123");
+    expect(erro).not.toContain("@");
+  });
+
+  it("máscara e limpeza para a linha do terminal", () => {
+    expect(emailMascarado("pessoa@empresa-exemplo.example.com")).toBe("p***@empresa-exemplo.example.com");
+    expect(emailMascarado(undefined)).toBe("(sem e-mail)");
+    expect(semEmail("falhou para pessoa@empresa-exemplo.example.com agora")).toBe("falhou para [e-mail] agora");
   });
 });

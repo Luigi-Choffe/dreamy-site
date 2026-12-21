@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { comLapide, semLapide } from "./calibragem-lapides";
 import {
   AVALIADOR_PADRAO,
   AVALIADOR_RE,
@@ -287,8 +288,14 @@ function hash(s: string): number {
  * lead quando dá para evitar. Ver três versões da mesma pessoa em sequência vira
  * comparação entre elas, e a nota deixa de ser sobre a carta.
  */
-export function ordemDeCalibragem<T extends Pick<Letter, "id" | "contactId">>(letters: readonly T[]): T[] {
-  const embaralhadas = [...letters].sort((a, b) => hash(a.id) - hash(b.id) || a.id.localeCompare(b.id));
+export function ordemDeCalibragem<T extends Pick<Letter, "id" | "contactId">>(
+  letters: readonly T[],
+  avaliador?: string,
+): T[] {
+  // Com o avaliador, o sorteio é DELE: antes os dois viam as cartas na mesma ordem, e o cansaço do fim do
+  // lote caía sempre sobre as mesmas cartas. A ordem de cada um continua a mesma entre aberturas.
+  const sorte = (id: string) => hash(avaliador ? `${avaliador}:${id}` : id);
+  const embaralhadas = [...letters].sort((a, b) => sorte(a.id) - sorte(b.id) || a.id.localeCompare(b.id));
   const porLead = new Map<string, T[]>();
   for (const l of embaralhadas) porLead.set(l.contactId, [...(porLead.get(l.contactId) ?? []), l]);
   const posicao = new Map(embaralhadas.map((l, i) => [l.id, i]));
@@ -586,11 +593,15 @@ export function aplicarAvaliacoes(
       out.gravadas.push(letter.id);
     }
     const doLuigi = avaliador === AVALIADOR_PADRAO ? todas[AVALIADOR_PADRAO] : legado;
-    return {
+    const comNotas = {
       ...semNotas,
       ...(doLuigi ? { avaliacao: doLuigi } : {}),
       ...(Object.keys(todas).length > 0 ? { avaliacoes: todas } : {}),
     };
+    // Desfazer deixa a lápide (para a subida do Calibrador local desfazer a nota do banco); nota nova a tira.
+    return op.avaliacao === null
+      ? comLapide(comNotas, avaliador, "nota", carimbo.em)
+      : semLapide(comNotas, avaliador, "nota");
   });
   return out;
 }
@@ -673,6 +684,10 @@ const PALAVRA_COMUM_DE_EMPRESA = new Set(
     .split(" "),
 );
 
+/** Sigla de duas ou três letras, toda em maiúsculas (pode ter número: "3M"). */
+const SIGLA_RE = /^(?=.*\p{Lu})[\p{Lu}\p{N}]{2,3}$/u;
+const SIGLA_SOCIETARIA = new Set(["sa", "me", "epp", "inc", "llc", "ltd", "cia", "co"]);
+
 function variantesDeEmpresa(nome: string): string[] {
   const inteiro = nome.replace(/\s+/g, " ").trim();
   if (inteiro === "") return [];
@@ -742,6 +757,14 @@ export function anonimizar(texto: string, identidade: Identidade, outrasEmpresas
     .filter((p) => p.length >= 4 && /^\p{Lu}/u.test(p) && !PALAVRA_COMUM_DE_EMPRESA.has(chave(p)))
     .sort(porTamanho);
   for (const palavra of new Set(palavrasDela)) out = out.replace(regexDoTermo(palavra), soComMaiuscula);
+  // Sigla curta do nome ("ABC Logística" vira "a ABC" na carta): some só quando aparece toda em maiúsculas,
+  // para "ABC" não levar junto uma palavra comum de três letras.
+  const siglasDela = identidade.empresas
+    .flatMap((e) => e.split(/[\s,./&()-]+/))
+    .filter((p) => SIGLA_RE.test(p) && !PALAVRA_COMUM_DE_EMPRESA.has(chave(p)) && !SIGLA_SOCIETARIA.has(chave(p)));
+  for (const sigla of new Set(siglasDela)) {
+    out = out.replace(regexDoTermo(sigla), (achado) => (achado === achado.toUpperCase() ? "[EMPRESA]" : achado));
+  }
   // Empresa de OUTRO lead só some quando aparece com inicial maiúscula: "Vale" é empresa, "vale a pena" não.
   const deOutros = outrasEmpresas
     .flatMap(variantesDeEmpresa)
@@ -749,7 +772,10 @@ export function anonimizar(texto: string, identidade: Identidade, outrasEmpresas
     .sort(porTamanho);
   for (const empresa of new Set(deOutros)) out = out.replace(regexDoTermo(empresa), soComMaiuscula);
   const nomes = [...identidade.nomes].sort((a, b) => b.length - a.length);
-  for (const nome of nomes) out = out.replace(regexDoTermo(nome), "[NOME]");
+  // Nome de pessoa só some com inicial maiúscula: "Dias" é sobrenome, "em dois dias" não é ninguém.
+  for (const nome of nomes) {
+    out = out.replace(regexDoTermo(nome), (achado) => (/^\p{Lu}/u.test(achado) ? "[NOME]" : achado));
+  }
   return out.replace(/\[NOME\](\s+\[NOME\])+/g, "[NOME]").replace(/\[EMPRESA\](\s+\[EMPRESA\])+/g, "[EMPRESA]");
 }
 
@@ -1450,8 +1476,10 @@ export interface NotaNaComparacao {
 }
 
 export interface CartaEmDiscordancia {
-  /** Começo do id da carta, para achar no Calibrador. */
+  /** FIM do id da carta (o começo é igual em todas as do Calibrador local: "local:ca"). */
   letterId: string;
+  /** Número da carta na ordem de CADA avaliador (`numerosDoLote`): o "Carta x de N" da tela de cada um. */
+  numeros: Record<string, number>;
   estrategia: string;
   atributos?: Record<string, string>;
   /** Assunto do t1, anonimizado (vazio sem identidade). */
@@ -1473,6 +1501,10 @@ export interface AtributoComparado {
 export interface ComparacaoDeAvaliadores {
   lote: string | null;
   avaliadores: [string, string];
+  /** Cartas do lote, avaliadas ou não: "12 de 12" parecia 100% num lote de 16. */
+  totalDoLote: number;
+  /** As duas metas do dono para este tamanho de lote (`metasDoLote`). */
+  metas: MetasDoLote;
   /** Cartas que os dois avaliaram. */
   comparadas: number;
   concordam: number;
@@ -1493,6 +1525,36 @@ export interface ComparacaoDeAvaliadores {
   versoesDosToques: Record<string, VersaoDoToque[]>;
   versoesDosToquesResumo: Record<string, Preferencias["versoesDosToquesResumo"]>;
   omitidosSemIdentidade: number;
+}
+
+/** As metas do dono para fechar a calibragem, medidas num lote de 16 cartas. */
+export const META_DE_REFERENCIA = { lote: 16, ambosEnviariam: 10, concordam: 12 } as const;
+
+export interface MetasDoLote {
+  /** Cartas em que os DOIS dizem "enviaria". */
+  ambosEnviariam: number;
+  /** Cartas em que os dois dão o mesmo veredito. */
+  concordam: number;
+}
+
+/** As duas metas na proporção do tamanho do lote (10 e 12 em 16), arredondadas para cima. */
+export function metasDoLote(total: number): MetasDoLote {
+  const proporcional = (meta: number) => Math.ceil((total * meta) / META_DE_REFERENCIA.lote - 1e-9);
+  return {
+    ambosEnviariam: proporcional(META_DE_REFERENCIA.ambosEnviariam),
+    concordam: proporcional(META_DE_REFERENCIA.concordam),
+  };
+}
+
+/**
+ * O número de cada carta para um avaliador, a partir de 1: o lugar dela na ordem sorteada DELE, que é o
+ * "Carta x de N" que o Calibrador mostra. Cada avaliador tem a sua ordem, então o número é por pessoa.
+ */
+export function numerosDoLote(
+  letters: ReadonlyArray<Pick<Letter, "id" | "contactId">>,
+  avaliador: string,
+): Map<string, number> {
+  return new Map(ordemDeCalibragem(letters, avaliador).map((l, i) => [l.id, i + 1]));
 }
 
 /**
@@ -1523,9 +1585,12 @@ export function compararAvaliadores(
     if (temB && !temA) soDeUm[b] = (soDeUm[b] ?? 0) + 1;
   }
 
+  const numeros = { [a]: numerosDoLote(letters, a), [b]: numerosDoLote(letters, b) };
   const out: ComparacaoDeAvaliadores = {
     lote: lotes.size === 1 ? ([...lotes][0] as string) : null,
     avaliadores: [a, b],
+    totalDoLote: letters.length,
+    metas: metasDoLote(letters.length),
     comparadas: ambas.length,
     concordam: 0,
     ambosEnviariam: 0,
@@ -1552,8 +1617,9 @@ export function compararAvaliadores(
     }
     const quemEnviaria = na.veredito === "enviaria" ? a : b;
     out.soUmEnviaria[quemEnviaria] = (out.soUmEnviaria[quemEnviaria] ?? 0) + 1;
+    // O comentário sem identidade já é contado uma vez nas preferências de quem o escreveu (mais abaixo):
+    // contar aqui também dobrava o número do aviso.
     const limpa = limpar(l);
-    if (!limpa && (na.comentario || nb.comentario)) omitidos += 1;
     const nota = (n: LetterAvaliacao): NotaNaComparacao => ({
       veredito: n.veredito,
       motivos: [...n.motivos],
@@ -1562,7 +1628,8 @@ export function compararAvaliadores(
       toquesReescritos: toquesReescritos(n),
     });
     out.discordancias.push({
-      letterId: l.id.slice(0, 8),
+      letterId: l.id.slice(-6),
+      numeros: { [a]: numeros[a]?.get(l.id) ?? 0, [b]: numeros[b]?.get(l.id) ?? 0 },
       estrategia: l.estrategia,
       ...(l.atributos ? { atributos: l.atributos } : {}),
       assunto: limpa ? limpa(l.toques[0]?.assunto ?? "") : "",
@@ -1623,7 +1690,10 @@ export function relatorioDeComparacao(c: ComparacaoDeAvaliadores): string {
   const ra = rotuloAvaliador(a);
   const rb = rotuloAvaliador(b);
   const linhas: string[] = [];
-  linhas.push(`${ra} e ${rb}${c.lote ? ` no lote ${c.lote}` : ""}: ${c.comparadas} cartas avaliadas pelos dois.`);
+  linhas.push(
+    `${ra} e ${rb}${c.lote ? ` no lote ${c.lote}` : ""}: ` +
+      `${c.comparadas} de ${c.totalDoLote} cartas do lote avaliadas pelos dois.`,
+  );
   const soUm = [a, b].filter((n) => (c.soDeUm[n] ?? 0) > 0).map((n) => `${c.soDeUm[n]} só por ${rotuloAvaliador(n)}`);
   if (soUm.length > 0) linhas.push(`  Fora da comparação: ${soUm.join(", ")}.`);
   if (c.comparadas === 0) {
@@ -1637,6 +1707,17 @@ export function relatorioDeComparacao(c: ComparacaoDeAvaliadores): string {
   linhas.push(
     `  Discordam em ${c.discordancias.length}: ${c.soUmEnviaria[a] ?? 0} só ${ra} enviaria, ${c.soUmEnviaria[b] ?? 0} só ${rb} enviaria.`,
   );
+  // As metas valem sobre o LOTE INTEIRO: carta que um dos dois ainda não avaliou não conta a favor.
+  const situacao = (hoje: number, meta: number) =>
+    hoje >= meta ? `hoje ${hoje}, batida` : `hoje ${hoje}, ${meta - hoje === 1 ? "falta 1" : `faltam ${meta - hoje}`}`;
+  linhas.push(
+    `  Metas do lote de ${c.totalDoLote}: os dois enviariam ${c.metas.ambosEnviariam} ou mais ` +
+      `(${situacao(c.ambosEnviariam, c.metas.ambosEnviariam)}); ` +
+      `concordam em ${c.metas.concordam} ou mais (${situacao(c.concordam, c.metas.concordam)}).` +
+      (c.comparadas < c.totalDoLote
+        ? ` Ainda ${c.totalDoLote - c.comparadas === 1 ? "falta 1 carta" : `faltam ${c.totalDoLote - c.comparadas} cartas`} para os dois avaliarem.`
+        : ""),
+  );
 
   if (c.discordancias.length > 0) {
     linhas.push("\n  Cartas em que discordam:");
@@ -1646,7 +1727,10 @@ export function relatorioDeComparacao(c: ComparacaoDeAvaliadores): string {
             .map(([k, v]) => rotuloValor(k, v))
             .join(", ")
         : "sem atributos";
-      linhas.push(`    ${d.letterId}  ${d.estrategia}  ${d.assunto ? `"${d.assunto}"  ` : ""}(${attrs})`);
+      linhas.push(
+        `    carta ${d.numeros[a] ?? "?"} de ${ra}, ${d.numeros[b] ?? "?"} de ${rb} (id ...${d.letterId})  ` +
+          `${d.estrategia}  ${d.assunto ? `"${d.assunto}"  ` : ""}(${attrs})`,
+      );
       for (const nome of [a, b]) {
         const n = d.notas[nome];
         if (!n) continue;

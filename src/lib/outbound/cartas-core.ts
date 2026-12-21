@@ -272,15 +272,24 @@ export function mesclarLetters(
     } else if (
       atual.avaliacao ||
       Object.keys(atual.avaliacoes ?? {}).length > 0 ||
-      Object.keys(atual.escolhasPar ?? {}).length > 0
+      Object.keys(atual.escolhasPar ?? {}).length > 0 ||
+      Object.keys(atual.escolhasRapidas ?? {}).length > 0
     ) {
-      if (mesmoTexto(atual, nova)) {
+      // As escolhas rápidas ("qual assunto abriria", "ideia preferida") guardam o ÍNDICE na lista da carta:
+      // só valem se a lista de assuntos e a de ideias continuam as mesmas. Antes a reimportação nem as
+      // contava como nota e as apagava, dos dois avaliadores.
+      const mesmasListas =
+        JSON.stringify(atual.assuntosAlternativos ?? []) === JSON.stringify(nova.assuntosAlternativos ?? []) &&
+        JSON.stringify(atual.ideias ?? []) === JSON.stringify(nova.ideias ?? []);
+      const temEscolhas = Object.keys(atual.escolhasRapidas ?? {}).length > 0;
+      if (mesmoTexto(atual, nova) && (!temEscolhas || mesmasListas)) {
         rows[i] = {
           ...nova,
           id: atual.id,
           ...(atual.avaliacao ? { avaliacao: atual.avaliacao } : {}),
           ...(atual.avaliacoes ? { avaliacoes: atual.avaliacoes } : {}),
           ...(atual.escolhasPar ? { escolhasPar: atual.escolhasPar } : {}),
+          ...(atual.escolhasRapidas ? { escolhasRapidas: atual.escolhasRapidas } : {}),
           ...marcaDeSimulada(atual.simulada === true || nova.simulada === true),
         };
         out.substituidas += 1;

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   aplicarAjuste,
+  janelasComAjustes,
   casoDaReferencia,
   fraseDoAjuste,
   lembretesDeClassificacao,
@@ -14,7 +15,13 @@ import {
 } from "../../src/lib/outbound/ajustes-core";
 import { previaDoAjuste, type EntradaDaPrevia } from "../../src/lib/outbound/ajustes-previa";
 import { buildCartaPrompt } from "../../src/lib/outbound/carta";
-import { planejarEnvioDeCartas, ritmoDoEnvio, type EntradaDoPlano } from "../../src/lib/outbound/cartas-envio";
+import {
+  gatilhosDaSemana,
+  janelasDoDia,
+  planejarEnvioDeCartas,
+  ritmoDoEnvio,
+  type EntradaDoPlano,
+} from "../../src/lib/outbound/cartas-envio";
 import { lerArquivoDeCritica, notaDaRubrica } from "../../src/lib/outbound/critica";
 import type { Dossie } from "../../src/lib/outbound/dossie";
 import { noticiaRecente } from "../../src/lib/outbound/pesquisa";
@@ -272,6 +279,52 @@ describe("plano das cartas com os ajustes do MORK", () => {
     );
     expect(soTarde.itens).toEqual([]);
     expect(soTarde.teto.teto).toBeLessThanOrEqual(20);
+  });
+
+  it("gravar UMA janela no console não troca a outra: ela continua vindo do ambiente", () => {
+    const doAmbiente = [
+      { startMin: 8 * 60, endMin: 10 * 60 },
+      { startMin: 15 * 60, endMin: 17 * 60 },
+    ];
+    const soManha = regrasEfetivas(ajustar({ mork: { manha: { ligada: true, inicio: 540, fim: 660 } } }));
+    expect(janelasComAjustes(doAmbiente, soManha.envio)).toEqual([
+      { startMin: 540, endMin: 660 },
+      { startMin: 15 * 60, endMin: 17 * 60 }, // a tarde do ambiente, e não 14:00 a 16:30 fixos
+    ]);
+    const manhaDesligada = regrasEfetivas(ajustar({ mork: { manha: { ligada: false, inicio: 540, fim: 660 } } }));
+    expect(janelasComAjustes(doAmbiente, manhaDesligada.envio)).toEqual([{ startMin: 15 * 60, endMin: 17 * 60 }]);
+    const asDuasDesligadas = regrasEfetivas(
+      ajustar({
+        mork: { manha: { ligada: false, inicio: 540, fim: 660 }, tarde: { ligada: false, inicio: 840, fim: 960 } },
+      }),
+    );
+    expect(janelasComAjustes(doAmbiente, asDuasDesligadas.envio)).toEqual(doAmbiente);
+    expect(janelasComAjustes(doAmbiente, regrasEfetivas(null).envio)).toEqual(doAmbiente);
+  });
+
+  it("sexta só de manhã, mesmo com a manhã desligada no console: nada sai à tarde", () => {
+    const regras = regrasEfetivas(ajustar({ mork: { manha: { ligada: false, inicio: 540, fim: 690 } } }));
+    const janelas = janelasComAjustes(
+      [
+        { startMin: 9 * 60, endMin: 11 * 60 + 30 },
+        { startMin: 14 * 60, endMin: 16 * 60 + 30 },
+      ],
+      regras.envio,
+    );
+    expect(janelas).toEqual([{ startMin: 14 * 60, endMin: 16 * 60 + 30 }]);
+    expect(janelasDoDia("2026-12-18", janelas)).toEqual([]); // sexta
+    expect(janelasDoDia("2026-12-17", janelas)).toEqual(janelas); // quinta
+    expect(gatilhosDaSemana(janelas, () => 0.5).filter((g) => g.weekday === 5)).toEqual([]);
+  });
+
+  it("o console não aceita manhã que passa de 12:00 nem tarde que começa antes", () => {
+    const v = valoresValidos({
+      mork: { manha: { ligada: true, inicio: 600, fim: 780 }, tarde: { ligada: true, inicio: 660, fim: 900 } },
+    });
+    expect(v.mork?.manha).toBeUndefined();
+    expect(v.mork?.tarde).toBeUndefined();
+    expect(valoresValidos({ mork: { manha: { ligada: true, inicio: 540, fim: 720 } } }).mork?.manha?.fim).toBe(720);
+    expect(valoresValidos({ mork: { tarde: { ligada: true, inicio: 720, fim: 900 } } }).mork?.tarde?.inicio).toBe(720);
   });
 });
 

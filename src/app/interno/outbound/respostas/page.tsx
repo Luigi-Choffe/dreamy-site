@@ -10,7 +10,7 @@ import type { Contact, ReplyClass } from "@/lib/outbound/types";
 import { classifyReplyAction } from "../actions";
 import { ComboContato } from "./combo-contato";
 import { TriagemIA } from "./triagem-ia";
-import { consoleHref, demoRequested, loadDashboardData, type SearchParams } from "../data";
+import { demoRequested, hrefDaCampanha, loadDashboardData, rotuloDoSlug, type SearchParams } from "../data";
 import { FormComEstado } from "../form-com-estado";
 import { PendingPill, SubmitButton } from "../pending";
 import { ConsoleShell } from "../shell";
@@ -73,6 +73,7 @@ export default async function OutboundRepliesPage({ searchParams }: { searchPara
   const { defs, contacts, enrollments, sends, replies } = data;
 
   const defsBySlug = new Map(defs.map((d) => [d.slug, d]));
+  const slugsDoRegistro = new Set(defsBySlug.keys());
   const contactsById = new Map(contacts.map((c) => [c.id, c]));
 
   // Métrica norte: respostas reais (sem "fora do escritório") sobre enviados de fato.
@@ -215,11 +216,11 @@ export default async function OutboundRepliesPage({ searchParams }: { searchPara
                           )}
                           <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
                             <Link
-                              href={consoleHref(`/interno/outbound/${reply.campaignSlug}`, isDemo)}
+                              href={hrefDaCampanha(reply.campaignSlug, slugsDoRegistro, isDemo)}
                               title={reply.campaignSlug}
                               className="inline-block max-w-[11rem] truncate rounded-full bg-background-secondary px-2 py-0.5 whitespace-nowrap text-foreground-muted transition-colors duration-(--duration-fast) hover:bg-brand-soft hover:text-brand-strong"
                             >
-                              {def?.industria ?? reply.campaignSlug}
+                              {def?.industria ?? rotuloDoSlug(reply.campaignSlug)}
                             </Link>
                             {step ? (
                               <span className="text-foreground-subtle uppercase tabular-nums" title="Passo provável">
@@ -255,7 +256,9 @@ export default async function OutboundRepliesPage({ searchParams }: { searchPara
                             />
                           </div>
                           <MenuLinha rotulo="Reclassificar resposta">
-                            <form action={classifyReplyAction} className="px-1.5 py-1">
+                            {/* `key` pela classe: depois de salvar, o form remonta com a classe NOVA no seletor. Sem
+                                isso o react-dom 19 devolvia o seletor à classe antiga, e um segundo "Salvar" desfazia. */}
+                            <form key={reply.classification} action={classifyReplyAction} className="px-1.5 py-1">
                               <input type="hidden" name="replyId" value={reply.id} />
                               {isDemo ? <input type="hidden" name="demo" value="1" /> : null}
                               <label

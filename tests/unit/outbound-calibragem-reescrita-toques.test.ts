@@ -178,19 +178,18 @@ describe("fluxo do Calibrador", () => {
     expect(fechado.editandoToque).toBeUndefined();
   });
 
-  it("salvar a versão de um toque grava na hora e marca o toque como não enviaria se ainda não tinha veredito", () => {
+  it("salvar a versão de um toque grava na hora e NÃO marca veredito nenhum por ela", () => {
     const aberto = passo(comVeredito(), { tipo: "abrirEditor", toque: "t3" }).fluxo;
     const r = passo(aberto, { tipo: "salvarVersaoDoToque", toque: "t3", corpo: "  Marina, posso mandar?  " });
     expect(r.fluxo.editando).toBe(false);
     expect(r.fluxo.rascunho.versoesDosToques).toEqual({ t3: { corpo: "Marina, posso mandar?" } });
-    expect(r.fluxo.rascunho.toques).toEqual({ t3: "nao_enviaria" });
+    expect(r.fluxo.rascunho.toques).toEqual({});
     expect(r.gravar).toEqual([
       {
         letterId: "a",
         avaliacao: {
           veredito: "enviaria",
           motivos: [],
-          toques: { t3: "nao_enviaria" },
           versoesDosToques: { t3: { corpo: "Marina, posso mandar?" } },
         },
       },
@@ -211,9 +210,14 @@ describe("fluxo do Calibrador", () => {
 
     f = passo(f, { tipo: "proxima" }).fluxo;
     expect(f.avaliacoes.a?.versoesDosToques).toEqual({ t4: { corpo: "Encerro aqui." } });
-    const desfeito = passo(f, { tipo: "desfazer" }).fluxo;
-    expect(desfeito.rascunho.versoesDosToques).toEqual({ t4: { corpo: "Encerro aqui." } });
-    expect(desfeito.rascunho.veredito).toBeNull();
+    // Desfazer volta para a carta com a nota inteira; desfazer de novo tira só o veredito (a reescrita fica).
+    const voltou = passo(f, { tipo: "desfazer" });
+    expect(voltou.gravar).toEqual([]);
+    expect(voltou.fluxo.rascunho.versoesDosToques).toEqual({ t4: { corpo: "Encerro aqui." } });
+    const desfeito = passo(voltou.fluxo, { tipo: "desfazer" });
+    expect(desfeito.fluxo.rascunho.versoesDosToques).toEqual({ t4: { corpo: "Encerro aqui." } });
+    expect(desfeito.fluxo.rascunho.veredito).toBeNull();
+    expect(desfeito.gravar[0]?.avaliacao?.versoesDosToques).toEqual({ t4: { corpo: "Encerro aqui." } });
 
     const revisto = passo(f, { tipo: "rever", id: "a" }).fluxo;
     expect(revisto.rascunho.versoesDosToques).toEqual({ t4: { corpo: "Encerro aqui." } });

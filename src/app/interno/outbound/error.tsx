@@ -9,7 +9,19 @@ import { Button } from "@/components/ui/Button";
  * A mensagem original do erro é exibida (as actions lançam mensagens acionáveis).
  * Renderiza fora do ConsoleShell, então traz o próprio escopo de material.
  */
-export default function ConsoleError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function ConsoleError({
+  error,
+  reset,
+  retry,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+  /** Next 16.3+: busca os dados de novo e re-renderiza. `reset` só re-renderiza, sem reler. */
+  retry?: () => void;
+}) {
+  // O modo demonstração mora na URL: sem levá-lo, "voltar" caía no console real.
+  const demo =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("demo") === "1" ? "?demo=1" : "";
   return (
     <div
       data-app="console"
@@ -32,11 +44,12 @@ export default function ConsoleError({ error, reset }: { error: Error & { digest
           tente de novo. Nada foi parcialmente aplicado.
         </p>
         <div className="mt-6 flex flex-wrap items-center gap-4">
-          <Button type="button" variant="secondary" size="sm" onClick={reset}>
+          {/* `retry` relê do servidor (uma falha de leitura só se resolve lendo de novo); `reset` não relia nada. */}
+          <Button type="button" variant="secondary" size="sm" onClick={() => (retry ? retry() : reset())}>
             Tentar novamente
           </Button>
           <Link
-            href="/interno/outbound"
+            href={`/interno/outbound${demo}`}
             className="text-small font-semibold text-brand-strong underline-offset-4 hover:underline"
           >
             Voltar à visão geral

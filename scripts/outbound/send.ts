@@ -14,9 +14,18 @@ import { parseArgs } from "node:util";
 import { campaigns } from "../../src/content/outbound";
 import { logger } from "../../src/lib/observability/logger";
 import { contatoParaEnvio } from "../../src/lib/outbound/colegas";
-import { assertSendReady, getOutboundEnv, replyToField, sendDateKey } from "../../src/lib/outbound/config";
+import {
+  assertSendReady,
+  getOutboundEnv,
+  MOTOR_ANTIGO_DESLIGADO,
+  motorAntigoAtivo,
+  replyToField,
+  sendDateKey,
+} from "../../src/lib/outbound/config";
+import { contatosEmDescanso } from "../../src/lib/outbound/descanso";
 import { buildEmail, lintEmail, lintErrors } from "../../src/lib/outbound/render";
 import { createResendClient, ResendApiError, type ResendEmailPayload } from "../../src/lib/outbound/resend";
+import { confirmacaoDoDisparo, pendentesPorCanal, recusaDefinitivaDoResend } from "../../src/lib/outbound/send-core";
 import { newId, openStore, runExclusive } from "../../src/lib/outbound/store";
 import type { CampaignDefinition, Enrollment, PlanItem, SendRecord } from "../../src/lib/outbound/types";
 import { buildPlan } from "./plan";
@@ -29,8 +38,18 @@ function chunk<T>(arr: T[], size: number): T[][] {
   return out;
 }
 
+/**
+ * Sem terminal não há quem digite: recusa. Antes devolvia `true`, e qualquer chamada sem terminal (um
+ * agente, um script) disparava o envio real sem confirmação. O caminho agendado usa `--yes` e nem chega
+ * aqui (e só passa com a variável do motor antigo ligada).
+ */
 async function confirmInteractive(): Promise<boolean> {
-  if (!process.stdin.isTTY) return true;
+  if (confirmacaoDoDisparo({ yes: false, tty: Boolean(process.stdin.isTTY) }) === "recusar") {
+    console.error(
+      "✖ Sem terminal interativo não dá para confirmar o disparo. Rode no terminal e digite ENVIAR (o agendamento usa --yes).",
+    );
+    return false;
+  }
   const { createInterface } = await import("node:readline/promises");
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const answer = await rl.question('  Digite "ENVIAR" para confirmar o disparo real: ');
@@ -61,9 +80,16 @@ async function resolvePending(mode: string): Promise<void> {
   }
   const store = openStore();
   const sends = await store.sends();
-  const pendings = sends.filter((s) => s.status === "pending");
+  // Só os "pending" do motor antigo. O da caixa (carta única) NUNCA é resolvido aqui: marcado "failed", o
+  // plano das cartas reenviava o mesmo e-mail; marcado "sent", virava "scheduled" e o toque seguinte nunca vencia.
+  const { doMotorAntigo: pendings, daCaixa } = pendentesPorCanal(sends);
+  if (daCaixa > 0) {
+    console.log(
+      `${daCaixa} pending(s) da caixa (carta única) ficam como estão: este comando não os resolve. Confira a pasta Enviados da caixa e use: pnpm outbound:cartas pendentes`,
+    );
+  }
   if (pendings.length === 0) {
-    console.log("Nenhum send pending — nada a resolver.");
+    console.log("Nenhum send pending do motor antigo — nada a resolver.");
     return;
   }
   if (mode === "failed") {
@@ -116,6 +142,14 @@ async function main() {
     return;
   }
 
+  // TRAVA DURA (falha 24), lida direto do ambiente e antes de qualquer outra coisa: sem a variável do
+  // dono, este comando não envia. Sai com 0 ("nada a fazer"): o ciclo agendado não entra em laço de erro.
+  if (!motorAntigoAtivo()) {
+    console.log(`Nada a enviar: ${MOTOR_ANTIGO_DESLIGADO}.`);
+    logger.info("outbound.send.motor_desligado", {});
+    return;
+  }
+
   const preview = await buildPlan(values.campaign);
   if (preview.blockedReason) {
     console.log(`Nada a enviar: ${preview.blockedReason}`);
@@ -160,6 +194,17 @@ async function main() {
   const defsBySlug = new Map(campaigns.map((d) => [d.slug, d]));
   const contacts = await store.contacts();
   const contactsById = new Map(contacts.map((c) => [c.id, c]));
+  // Segunda conferência do descanso (o plano já pula): nada é montado para quem descansa.
+  const descansam = contatosEmDescanso(
+    { enrollments: await store.enrollments(), sends: await store.sends() },
+    new Date(),
+  );
+  const emDescansoNoPlano = plan.items.filter((item) => descansam.has(item.contactId));
+  if (emDescansoNoPlano.length > 0) {
+    throw new Error(
+      `O plano traz ${emDescansoNoPlano.length} contato(s) em descanso (base antiga). Nada foi enviado; isto é um defeito do plano, avise o dono.`,
+    );
+  }
   const client = createResendClient(env.apiKey);
 
   const prepared: Array<{ item: PlanItem; sendId: string; payload: ResendEmailPayload }> = [];
@@ -243,7 +288,10 @@ async function main() {
     } catch (err) {
       const sends = await store.sends();
       const byId = new Map(sends.map((s) => [s.id, s]));
-      if (err instanceof ResendApiError) {
+      // 5xx e 409 NÃO provam que o lote ficou de fora: o servidor pode ter aceitado e falhado ao responder
+      // (ou o mesmo lote já estava em processamento). Tratados como recusa, o replano mandava de novo.
+      const recusaDefinitiva = recusaDefinitivaDoResend(err);
+      if (recusaDefinitivaDoResend(err)) {
         // Erro definitivo do Resend: o lote NÃO foi aceito — marcar failed libera o replano.
         for (const p of batch) {
           const record = byId.get(p.sendId);
@@ -256,9 +304,13 @@ async function main() {
         console.error(`✖ Lote rejeitado pelo Resend (HTTP ${err.status}) — nada foi enviado deste lote.`);
         console.error("  Registros marcados como failed; corrija a causa e rode outbound:send de novo.");
       } else {
-        // Timeout/rede: não dá para saber se o Resend aceitou — os "pending" ficam
-        // registrados e BLOQUEIAM novos envios até resolução humana.
-        console.error(`✖ Falha de rede/timeout no lote: ${err instanceof Error ? err.message : String(err)}`);
+        // Timeout, rede, erro do servidor (5xx) ou conflito (409): não dá para saber se o Resend aceitou — os
+        // "pending" ficam registrados e BLOQUEIAM novos envios até resolução humana.
+        console.error(
+          err instanceof ResendApiError
+            ? `✖ O Resend respondeu HTTP ${err.status}: não dá para saber se o lote saiu.`
+            : `✖ Falha de rede/timeout no lote: ${err instanceof Error ? err.message : String(err)}`,
+        );
         console.error(
           `  ${batch.length} envio(s) ficaram como "pending". Confira no painel do Resend se o lote saiu e resolva:`,
         );
@@ -267,7 +319,7 @@ async function main() {
       }
       logger.error("outbound.send.batch_falhou", {
         lote: batch.length,
-        definitivo: err instanceof ResendApiError,
+        definitivo: recusaDefinitiva,
       });
       process.exit(1);
     }

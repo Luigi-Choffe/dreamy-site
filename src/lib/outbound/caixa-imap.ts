@@ -4,6 +4,7 @@ import {
   CABECALHOS_DA_TRIAGEM,
   decodificarParteMime,
   enderecoDe,
+  messageIdComoVeio,
   normalizarMessageId,
   parsearCabecalhos,
   partesDoRelatorio,
@@ -97,10 +98,36 @@ export class ErroDaCaixaImap extends Error {
   }
 }
 
+/**
+ * O servidor respondeu NÃO a um pedido sobre UMA mensagem (FETCH de um UID) e a conexão continua de pé.
+ * Não é queda de conexão: tratada como queda, a passada recomeçava e parava para sempre na mesma
+ * mensagem. Quem chama tenta de novo algumas vezes e depois registra a falha e segue.
+ */
+export class ErroDaMensagemImap extends Error {
+  /** Código curto para o log, sem PII e sem texto do servidor. */
+  readonly codigo: string;
+
+  constructor(codigo: string) {
+    super("O servidor recusou a leitura desta mensagem.");
+    this.name = "ErroDaMensagemImap";
+    this.codigo = codigo;
+  }
+}
+
 interface ErroCru {
   code?: unknown;
   authenticationFailed?: unknown;
   serverResponseCode?: unknown;
+  /** "NO" ou "BAD": o servidor recusou o comando (imapflow); queda de rede não traz este campo. */
+  responseStatus?: unknown;
+}
+
+/** Recusa do servidor a UM comando (NO ou BAD), fora login e limite de uso: a conexão segue utilizável. */
+export function ehRecusaDeComando(err: unknown): boolean {
+  const cru = (typeof err === "object" && err !== null ? err : {}) as ErroCru;
+  if (cru.authenticationFailed === true) return false;
+  if (cru.code === "ETHROTTLE") return false;
+  return cru.responseStatus === "NO" || cru.responseStatus === "BAD";
 }
 
 /** Só letras, números e sublinhado: o código nunca carrega endereço nem frase do servidor. */
@@ -237,6 +264,22 @@ export function criarClienteDaCaixa(
     }
   }
 
+  /** Pedido sobre UMA mensagem: a recusa do servidor não derruba a passada (`ErroDaMensagemImap`). */
+  async function porMensagem<T>(fn: () => Promise<T>): Promise<T> {
+    if (caiu) throw new ErroDaCaixaImap("conexao", "conexao_fechada", "A conexão com a caixa caiu.");
+    try {
+      return await fn();
+    } catch (err) {
+      if (!caiu && ehRecusaDeComando(err)) {
+        const cru = err as ErroCru;
+        throw new ErroDaMensagemImap(
+          codigoSeguro(cru.serverResponseCode) || codigoSeguro(cru.responseStatus) || "recusada",
+        );
+      }
+      throw traduzirErroImap(err, onde);
+    }
+  }
+
   return {
     async abrir(pasta) {
       return seguro(async () => {
@@ -293,7 +336,7 @@ export function criarClienteDaCaixa(
     },
 
     async baixar(uid) {
-      return seguro(async () => {
+      return porMensagem(async () => {
         const msg = await imap.fetchOne(
           String(uid),
           { uid: true, source: { maxLength: MAX_BYTES_POR_MENSAGEM } },
@@ -304,7 +347,7 @@ export function criarClienteDaCaixa(
     },
 
     async sondarRelatorio(uid) {
-      return seguro(async () => {
+      return porMensagem(async () => {
         const estrutura = await imap.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
         if (!estrutura) return null;
         const partes = partesDoRelatorio(estrutura.bodyStructure);
@@ -406,6 +449,8 @@ export interface MensagemLida {
   mensagem: MensagemDaCaixa;
   /** `Message-ID` da mensagem recebida, normalizado. "" quando ela não tem. */
   messageId: string;
+  /** O mesmo id como veio no cabeçalho (maiúsculas preservadas), para responder na conversa. "" sem id. */
+  messageIdOriginal: string;
 }
 
 function blocoDeCabecalhos(fonte: Buffer): string {
@@ -433,5 +478,6 @@ export async function parsearMensagem(fonte: Buffer, recebidaEm: string): Promis
       ...(relatorio ? { relatorio } : {}),
     },
     messageId: normalizarMessageId(cabecalhos["message-id"]),
+    messageIdOriginal: messageIdComoVeio(cabecalhos["message-id"]),
   };
 }

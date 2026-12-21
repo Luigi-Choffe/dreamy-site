@@ -210,7 +210,8 @@ export function derivarEventos(fonte: FonteAoVivo): EventoAoVivo[] {
       tipo: "resposta_nova",
       agente: "trato",
       texto: g.n === 1 ? "Nova resposta na caixa" : `${g.n} respostas novas na caixa`,
-      href: "/interno/outbound/respostas",
+      // Resposta nova só existe na caixa (`inbox`) e só aparece na Central; a aba Respostas mostra outra lista.
+      href: "/interno/outbound/central#respostas",
     });
   }
 
@@ -225,7 +226,7 @@ export function derivarEventos(fonte: FonteAoVivo): EventoAoVivo[] {
       tipo: "resposta_classificada",
       agente: "trato",
       texto: g.n === 1 ? `TAY classificou uma resposta: ${ROTULO_CLASSE[classe]}` : `TAY classificou ${g.n} respostas`,
-      href: "/interno/outbound/respostas",
+      href: "/interno/outbound/central#respostas",
     });
   }
 

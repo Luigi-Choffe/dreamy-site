@@ -124,7 +124,8 @@ import {
   resumoDasEscolhas,
 } from "../../src/lib/outbound/calibragem-escolhas";
 import { aberturaDe, relatorioDeMolde, revisar } from "../../src/lib/outbound/revisor";
-import { openStore, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
+import { dirDoCalibradorLocal } from "../../src/lib/outbound/calibrador-local";
+import { openStore, outboundDir, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
 import type { Company, Contact, Letter, Pesquisa, SolutionAnchor } from "../../src/lib/outbound/types";
 import { cmdCriticar } from "./cartas-critica";
 import { cmdLinkedin } from "./cartas-linkedin";
@@ -703,12 +704,23 @@ function avaliadorOuFalha(raw: string | undefined): string {
 async function cmdAprender(values: { lote?: string; avaliador?: string; comparar?: string }): Promise<void> {
   if (!values.lote) uso();
   const lote = values.lote;
-  const store = openStore();
+  // Calibrador local ligado e com este lote: as notas estão na PASTA, não no banco. Ler do banco aqui
+  // dava "ninguém avaliou" (ou as notas de uma rodada antiga) logo depois de a pessoa terminar o lote.
+  const pastaLocal = dirDoCalibradorLocal(outboundDir());
+  const lojaLocal = pastaLocal ? openStore(pastaLocal) : null;
+  const usarLocal = lojaLocal ? (await lojaLocal.letters()).some((l) => l.lote === lote) : false;
+  const store = usarLocal && lojaLocal ? lojaLocal : openStore();
+  if (usarLocal) {
+    console.log(
+      "  (lendo as notas da pasta do Calibrador local: elas ainda não subiram para o banco; `pnpm outbound:calibrador-local subir --confirm` leva)",
+    );
+  }
   const [letters, base] = await Promise.all([store.letters(), carregarBase(store)]);
   const doLote = letters.filter((l) => l.lote === lote);
   if (doLote.length === 0) falhar(`Lote "${lote}" não tem cartas. Veja os lotes com: pnpm outbound:cartas listar`);
   const opts = { identidades: identidadesDe(base.contacts), outrasEmpresas: empresasConhecidas(base) };
-  const dir = path.join(store.dir, "calibragem");
+  // As preferências moram sempre em `.outbound/calibragem/`, venham as notas de onde vierem.
+  const dir = path.join(outboundDir(), "calibragem");
 
   if (values.comparar !== undefined) {
     const nomes = values.comparar.split(",").map((n) => n.trim());

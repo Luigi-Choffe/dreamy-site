@@ -20,7 +20,17 @@ const INTERVALO_MS = 30_000;
  * voltar, se o prazo já venceu, atualiza na hora. O horário exibido é o do
  * último render do SERVIDOR (vem pronto por prop), não o do relógio do navegador.
  */
-export function AutoAtualiza({ horario, iso }: { horario: string; iso: string }) {
+export function AutoAtualiza({
+  horario,
+  iso,
+  conferidoIso,
+}: {
+  /** A hora mostrada: quando a fonte foi conferida pela última vez. */
+  horario: string;
+  /** A hora deste pedido: muda a cada atualização e reinicia o prazo. */
+  iso: string;
+  conferidoIso?: string;
+}) {
   const router = useRouter();
   const [atualizando, startTransition] = useTransition();
 
@@ -51,7 +61,7 @@ export function AutoAtualiza({ horario, iso }: { horario: string; iso: string })
     <div className="flex items-center gap-2 text-xs text-foreground-muted">
       <span aria-hidden className="pulse-live size-2 shrink-0 rounded-full bg-brand" />
       <span className="tabular-nums">
-        atualizado às <time dateTime={iso}>{horario}</time>
+        atualizado às <time dateTime={conferidoIso ?? iso}>{horario}</time>
       </span>
       <button
         type="button"

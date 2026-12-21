@@ -32,7 +32,15 @@ export interface Item {
   /** Carta que a MIRA já devolveu uma vez: na segunda leitura ela passa. */
   revista?: boolean;
   interessado?: boolean;
+  /** Reunião que EXISTE no store do demo: o dia e a hora que a festa mostra. */
+  quando?: string;
   tipo: "dossie" | "carta" | "resposta" | "reuniao";
+}
+
+/** Uma reunião marcada no store do demo (pelo simulador), para o palco encenar. */
+export interface ReuniaoDoStore {
+  empresa: string;
+  quando: string;
 }
 
 export interface Viagem {
@@ -78,7 +86,12 @@ export interface Festa {
   ate: number;
 }
 
-/** Quanto a encenação somou desde que começou (o painel soma ao número do servidor). */
+/**
+ * Contas internas da encenação (ritmo da linha, para os testes do diretor). NÃO vão para a tela: os
+ * números do painel são os do store do demo, que o simulador move. Antes o painel somava estas contas ao
+ * número do servidor, e o palco e os números contavam histórias diferentes (o diretor "marcava" reuniões
+ * que não existiam no Pipeline).
+ */
 export interface Contagem {
   contatos: number;
   respostas: number;
@@ -102,6 +115,11 @@ export interface EstadoDoDiretor {
   festa: Festa | null;
   proximaRespostaEm: number;
   respostas: number;
+  /**
+   * Reuniões que o SIMULADOR marcou no store do demo e o palco ainda não encenou (`anunciarReuniao`). O
+   * diretor só comemora o que está aqui: a empresa da festa existe no Pipeline do demo.
+   */
+  reunioesDoStore: ReuniaoDoStore[];
 }
 
 export const FEED_MAX = 12;
@@ -203,10 +221,22 @@ export function estadoInicial(semente = 46): EstadoDoDiretor {
     falas: {},
     feed: [],
     contagem: { contatos: 0, respostas: 0, enviados: 0, reunioes: 0, tarefas: 0 },
+    reunioesDoStore: [],
     festa: null,
     proximaRespostaEm: 5200,
     respostas: 0,
   };
+}
+
+/** No máximo estas reuniões esperando o palco: aba que ficou fechada não despeja uma fila de festas. */
+const REUNIOES_NA_FILA = 2;
+
+/**
+ * O simulador marcou uma reunião no store do demo: entra na fila do palco. A próxima resposta que chega é
+ * a dessa empresa, o TAY a classifica como interesse e o MORK marca a reunião, com festa. Puro.
+ */
+export function anunciarReuniao(antes: EstadoDoDiretor, reuniao: ReuniaoDoStore): EstadoDoDiretor {
+  return { ...antes, reunioesDoStore: [...antes.reunioesDoStore, reuniao].slice(-REUNIOES_NA_FILA) };
 }
 
 /** Um passo da encenação. Puro: o estado recebido não é alterado. */
@@ -333,7 +363,7 @@ export function avancar(antes: EstadoDoDiretor, dt: number): EstadoDoDiretor {
       case "marcar": {
         if (!item) break;
         contar("reunioes");
-        const quando = r.um(QUANDO);
+        const quando = item.quando ?? r.um(QUANDO);
         e.festa = { id: id(), empresa: item.empresa, quando, ate: t + FESTA_MS };
         falar("mork", "Reunião marcada. Boa, time!");
         break;
@@ -348,17 +378,22 @@ export function avancar(antes: EstadoDoDiretor, dt: number): EstadoDoDiretor {
     }
   }
 
-  /* 3. Respostas chegando pela porta de entrada (a primeira é cedo e boa). */
+  /* 3. Respostas chegando pela porta de entrada. */
+  // Reunião esperando no store: a resposta dela não fica para depois.
+  if (e.reunioesDoStore.length > 0 && e.proximaRespostaEm > t + 1200) e.proximaRespostaEm = t + 1200;
   if (t >= e.proximaRespostaEm) {
     e.respostas += 1;
     const n = 60 + ((e.respostas * 7) % 40);
-    // Uma em cada quatro é interesse garantido: a reunião marcada nunca some por muito tempo.
-    const interessado = e.respostas % 4 === 1 || r.chance(0.1);
+    // Interesse (e reunião, e festa) só para o que o simulador marcou no store do demo: o que o palco
+    // comemora existe no Pipeline. Sem reunião na fila, a resposta é das que viram tarefa.
+    const [doStore, ...resto] = e.reunioesDoStore;
+    if (doStore) e.reunioesDoStore = resto;
     viajar("resposta", "entrada", "mork", {
-      empresa: empresaDoDemo(n),
+      empresa: doStore?.empresa ?? empresaDoDemo(n),
       pessoa: r.um(PESSOAS),
       tipo: "resposta",
-      interessado,
+      interessado: doStore !== undefined,
+      ...(doStore ? { quando: doStore.quando } : {}),
     });
     e.proximaRespostaEm = t + r.entre(11_000, 19_000);
   }

@@ -3,7 +3,14 @@ import Link from "next/link";
 import { requireSession } from "@/lib/outbound/auth";
 import type { OutboundEvent, OutboundEventType } from "@/lib/outbound/types";
 import { FiltroSelect } from "../contatos/filtros";
-import { consoleHref, demoRequested, loadDashboardData, type SearchParams } from "../data";
+import {
+  consoleHref,
+  demoRequested,
+  hrefDaCampanha,
+  loadDashboardData,
+  rotuloDoSlug,
+  type SearchParams,
+} from "../data";
 import { ConsoleShell } from "../shell";
 import {
   Chip,
@@ -92,6 +99,7 @@ export default async function OutboundActivityPage({ searchParams }: { searchPar
   const campanha = defs.find((d) => d.slug === campanhaRaw)?.slug;
 
   const defsBySlug = new Map(defs.map((d) => [d.slug, d]));
+  const slugsDoRegistro = new Set(defsBySlug.keys());
   const sendsById = new Map(sends.map((s) => [s.id, s]));
   const contactsById = new Map(contacts.map((c) => [c.id, c]));
 
@@ -286,11 +294,11 @@ export default async function OutboundActivityPage({ searchParams }: { searchPar
                             <td className="px-3 py-2">
                               {/* Chip-link da casa (mesma âncora de Contatos/Respostas). */}
                               <Link
-                                href={consoleHref(`/interno/outbound/${event.campaignSlug}`, isDemo)}
+                                href={hrefDaCampanha(event.campaignSlug, slugsDoRegistro, isDemo)}
                                 title={event.campaignSlug}
                                 className="inline-block max-w-[11rem] truncate rounded-full bg-background-secondary px-2 py-0.5 text-xs whitespace-nowrap text-foreground-muted transition-colors duration-(--duration-fast) hover:bg-brand-soft hover:text-brand-strong"
                               >
-                                {def?.industria ?? event.campaignSlug}
+                                {def?.industria ?? rotuloDoSlug(event.campaignSlug)}
                               </Link>
                             </td>
                             <td className="px-3 py-2 text-foreground-muted uppercase tabular-nums">

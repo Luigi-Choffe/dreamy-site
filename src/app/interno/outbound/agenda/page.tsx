@@ -58,6 +58,8 @@ export default async function OutboundAgendaPage({ searchParams }: { searchParam
       deals: data.deals,
       env,
       now,
+      // Demo: store fictício, a previsão não passa pelas travas do envio real.
+      simulacao: data.isDemo,
     },
     HORIZON_DAYS,
   );

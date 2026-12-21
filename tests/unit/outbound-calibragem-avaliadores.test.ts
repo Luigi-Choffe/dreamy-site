@@ -7,6 +7,9 @@ import {
   avaliadoresDe,
   comoAvaliador,
   compararAvaliadores,
+  metasDoLote,
+  ordemDeCalibragem,
+  numerosDoLote,
   identidadesDe,
   relatorioDeComparacao,
   resumoPorLote,
@@ -125,6 +128,60 @@ describe("avaliador", () => {
     expect(substituidas).toBe(1);
     expect(rows[0]).toMatchObject({ id: "a", atributos: { tom: "direto" }, avaliacoes: { alicia: nota("enviaria") } });
   });
+
+  it("reimportar preserva também as escolhas rápidas (assunto e ideia) dos dois avaliadores", () => {
+    const escolhas = {
+      alicia: { assunto: 1 as const, ideia: 0, em: "2026-12-20T10:00:00Z", por: "avaliador@exemplo.com" },
+      luigi: { assunto: 2 as const, em: "2026-12-20T11:00:00Z", por: "avaliador@exemplo.com" },
+    };
+    const assuntos = ["um", "dois", "três"];
+    const atual = carta("a", {
+      avaliacoes: { alicia: nota("enviaria") },
+      escolhasRapidas: escolhas,
+      assuntosAlternativos: assuntos,
+    });
+    const nova = carta("nova", { contactId: atual.contactId, assuntosAlternativos: assuntos });
+    const mesma = mesclarLetters([atual], [nova], "estrategia");
+    expect(mesma.substituidas).toBe(1);
+    expect(mesma.rows[0]?.escolhasRapidas).toEqual(escolhas);
+    // Carta SÓ com escolha rápida (ainda sem veredito) também conta como avaliada: não é trocada por cima.
+    const soEscolha = carta("b", { escolhasRapidas: { alicia: escolhas.alicia }, assuntosAlternativos: assuntos });
+    const comOutroTexto = carta("n", {
+      contactId: soEscolha.contactId,
+      assuntosAlternativos: assuntos,
+      toques: [{ id: "t1", offsetDays: 0, assunto: "Outro assunto", corpo: "Outro texto." }],
+    });
+    const preservada = mesclarLetters([soEscolha], [comOutroTexto], "estrategia");
+    expect(preservada.substituidas).toBe(0);
+    expect(preservada.preservadas).toHaveLength(1);
+    expect(preservada.rows[0]?.escolhasRapidas).toEqual({ alicia: escolhas.alicia });
+    // A escolha guarda o índice na lista: se a lista de assuntos mudou, a carta antiga fica como está.
+    const outraLista = carta("n2", { contactId: atual.contactId, assuntosAlternativos: ["x", "y", "z"] });
+    const naoTroca = mesclarLetters([atual], [outraLista], "estrategia");
+    expect(naoTroca.substituidas).toBe(0);
+    expect(naoTroca.rows[0]?.assuntosAlternativos).toEqual(assuntos);
+  });
+});
+
+describe("ordem das cartas por avaliador", () => {
+  it("cada avaliador tem a sua ordem, sempre a mesma entre aberturas, com as mesmas cartas", () => {
+    const letters = Array.from({ length: 16 }, (_, i) => carta(`o${i}`, { contactId: `c-${i}` }));
+    const deUm = ordemDeCalibragem(letters, "luigi").map((l) => l.id);
+    const deOutro = ordemDeCalibragem(letters, "alicia").map((l) => l.id);
+    expect(deUm).toEqual(ordemDeCalibragem([...letters].reverse(), "luigi").map((l) => l.id));
+    expect(deUm).not.toEqual(deOutro);
+    expect([...deUm].sort()).toEqual([...deOutro].sort());
+  });
+
+  it("comentário sem identidade conta uma vez só no aviso do relatório", () => {
+    const letters = [
+      carta("s1", {
+        contactId: "c-sumiu",
+        avaliacoes: { luigi: nota("enviaria"), alicia: nota("nao_enviaria", [], { comentario: "Frio demais." }) },
+      }),
+    ];
+    expect(compararAvaliadores(letters, ["luigi", "alicia"], { identidades: new Map() }).omitidosSemIdentidade).toBe(1);
+  });
 });
 
 describe("compararAvaliadores", () => {
@@ -164,7 +221,17 @@ describe("compararAvaliadores", () => {
     });
 
     const texto = relatorioDeComparacao(c);
-    expect(texto).toContain("Luigi e Alicia no lote calibragem-teste: 3 cartas avaliadas pelos dois.");
+    expect(texto).toContain("Luigi e Alicia no lote calibragem-teste: 3 de 4 cartas do lote avaliadas pelos dois.");
+    // As metas do dono (10 e 12 em 16) na proporção do lote: em 4 cartas, 3 e 3.
+    expect(c).toMatchObject({ totalDoLote: 4, metas: { ambosEnviariam: 3, concordam: 3 } });
+    expect(metasDoLote(16)).toEqual({ ambosEnviariam: 10, concordam: 12 });
+    expect(texto).toContain(
+      "Metas do lote de 4: os dois enviariam 3 ou mais (hoje 1, faltam 2); concordam em 3 ou mais (hoje 2, falta 1). Ainda falta 1 carta para os dois avaliarem.",
+    );
+    // A carta aparece pelo número na fila de cada um e pelo FIM do id (o começo é igual no modo local).
+    expect(d.letterId).toBe(letters[0]!.id.slice(-6));
+    expect(d.numeros.luigi).toBe(numerosDoLote(letters, "luigi").get(letters[0]!.id));
+    expect(texto).toMatch(/carta \d de Luigi, \d de Alicia \(id \.\.\./);
     expect(texto).toContain("Concordam em 2 de 3");
     expect(texto).toContain("1 só Luigi enviaria, 0 só Alicia enviaria");
     expect(texto).not.toMatch(/Marina|Aurora/);

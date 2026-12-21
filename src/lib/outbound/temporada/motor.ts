@@ -289,19 +289,60 @@ export function aposMudar(
 }
 
 /**
- * Duas abas abertas gravam o documento inteiro, cada uma com o que sabe. O que
- * SÓ CRESCE na temporada (o jogo da vila e as figurinhas) nunca é apagado pela
- * gravação mais velha: fica a união. O resto é de quem grava por último.
+ * Duas abas abertas gravam o documento inteiro, cada uma com o que sabe. Tudo o
+ * que SÓ CRESCE na temporada nunca é apagado pela gravação mais velha: fica a
+ * união. Isso vale para o jogo da vila, as figurinhas, as cutscenes e cenas
+ * vistas, as charadas respondidas, os marcos, os selos, as construções prontas
+ * e as contagens que só sobem. O que é escolha dela e pode mudar (som, ONG,
+ * visual, nomes, posições do quadro, barras) é de quem grava por último.
  */
 export function unirComOSalvo(salvo: EstadoDaTemporada, novo: EstadoDaTemporada): EstadoDaTemporada {
   const figurinhas: Record<string, number> = { ...novo.figurinhas };
   for (const [id, n] of Object.entries(salvo.figurinhas)) figurinhas[id] = Math.max(figurinhas[id] ?? 0, n);
-  return { ...novo, figurinhas, jogo: unirJogo(salvo.jogo, novo.jogo) };
+  // Registros por id: o que só um lado tem fica; nos dois, vale o de quem grava agora.
+  const cinema = { ...salvo.cinema, ...novo.cinema };
+  const cenas = { ...salvo.cenas, ...novo.cenas };
+  const charadas = { ...salvo.charadas, ...novo.charadas };
+  const cortes = { ...salvo.cortes, ...novo.cortes };
+  const vezes: EstadoDaTemporada["vezes"] = { ...salvo.vezes };
+  for (const [evento, n] of Object.entries(novo.vezes) as Array<[keyof typeof vezes, number]>) {
+    vezes[evento] = Math.max(vezes[evento] ?? 0, n);
+  }
+  const selados = new Set(novo.selos.map((x) => x.letterId));
+  const selos = [...salvo.selos.filter((x) => !selados.has(x.letterId)), ...novo.selos];
+  const feitas = [...salvo.mundo.feitas, ...novo.mundo.feitas.filter((id) => !salvo.mundo.feitas.includes(id))];
+  const casa = novo.casa ?? salvo.casa;
+  const onboarding = novo.onboarding ?? salvo.onboarding;
+  return {
+    ...novo,
+    aberturaVista: novo.aberturaVista || salvo.aberturaVista,
+    ...(casa ? { casa } : {}),
+    figurinhas,
+    marcos: [...new Set([...salvo.marcos, ...novo.marcos])],
+    servidas: Math.max(salvo.servidas, novo.servidas),
+    pausaOferecida: novo.pausaOferecida || salvo.pausaOferecida,
+    selos,
+    presentesAbertos: Math.max(salvo.presentesAbertos, novo.presentesAbertos),
+    estrelas: Math.max(salvo.estrelas, novo.estrelas),
+    bichos: novo.bichos.length > 0 ? novo.bichos : salvo.bichos,
+    cortes,
+    charadas,
+    cenas,
+    vezes,
+    avancadas: Math.max(salvo.avancadas, novo.avancadas),
+    bilhetesLidos: Math.max(salvo.bilhetesLidos, novo.bilhetesLidos),
+    mundo: { ...novo.mundo, feitas },
+    cinema,
+    // Na fila só o que nenhuma das abas viu ainda.
+    cinemaNaFila: [...new Set([...salvo.cinemaNaFila, ...novo.cinemaNaFila])].filter((id) => !cinema[id]),
+    jogo: unirJogo(salvo.jogo, novo.jogo),
+    ...(onboarding ? { onboarding } : {}),
+  };
 }
 
 /**
  * Grava (ou troca) o documento do avaliador na coleção, sem mexer nos outros.
- * Com um documento já salvo, o jogo e as figurinhas são UNIDOS (ver `unirComOSalvo`).
+ * Com um documento já salvo, tudo o que só cresce é UNIDO (ver `unirComOSalvo`).
  */
 export function salvarNaColecao(
   docs: readonly TemporadaDoc[],

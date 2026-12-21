@@ -1,9 +1,12 @@
 import {
   COMANDO_RETOMAR,
+  JANELAS_PADRAO,
   janelasConfiguradas,
+  MAILBOX_CAP_PADRAO,
   pausaDasCartas,
   planejarEnvioDeCartas,
   tetoConfigurado,
+  type JanelaDeCartas,
 } from "@/lib/outbound/cartas-envio";
 import {
   CAMPOS,
@@ -14,7 +17,7 @@ import {
 } from "@/lib/outbound/ajustes-core";
 import { avaliadoresDe } from "@/lib/outbound/calibragem";
 import { getOutboundEnv } from "@/lib/outbound/config";
-import { regrasEfetivas } from "@/lib/outbound/ajustes-core";
+import { MEIO_DIA, regrasEfetivas } from "@/lib/outbound/ajustes-core";
 import {
   concordanciaDaMira,
   loteParaCriticar,
@@ -94,6 +97,24 @@ export interface FichaDoAgente {
   };
 }
 
+/** As janelas de `OUTBOUND_CARTAS_JANELAS`; com valor inválido, as padrão (o erro aparece na Central e na CLI). */
+function janelasDoAmbiente(): JanelaDeCartas[] {
+  try {
+    return janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS);
+  } catch {
+    return JANELAS_PADRAO.map((j) => ({ ...j }));
+  }
+}
+
+/** O teto de `OUTBOUND_MAILBOX_DAILY_CAP`; com valor inválido, o padrão. */
+function tetoDoAmbiente(): number {
+  try {
+    return tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP);
+  } catch {
+    return MAILBOX_CAP_PADRAO;
+  }
+}
+
 export function montarFichas(data: DashboardData, now: Date = new Date()): Record<SeatSlug, FichaDoAgente> {
   const env = getOutboundEnv();
   const statusInput = { demands: data.demands, activities: data.agentActivities, now };
@@ -102,7 +123,9 @@ export function montarFichas(data: DashboardData, now: Date = new Date()): Recor
   const mira = numerosDaMira({ letters: data.letters, contacts: data.contacts });
 
   // MORK: a mesma conta do `cartas enviar --dry-run` (plano puro, sem enviar nada).
-  const janelas = janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS);
+  // Ambiente com valor inválido não pode derrubar a casca inteira (esta função roda em TODA página, demo
+  // incluso): a ficha segue com o padrão, e quem diz qual é o erro é a Central, como já fazia.
+  const janelas = janelasDoAmbiente();
   const plano = planejarEnvioDeCartas({
     letters: data.letters,
     contacts: data.contacts,
@@ -115,7 +138,7 @@ export function montarFichas(data: DashboardData, now: Date = new Date()): Recor
     now,
     utcOffset: env.utcOffset,
     window: env.window,
-    tetoConfigurado: tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP),
+    tetoConfigurado: tetoDoAmbiente(),
     janelas,
   });
   const pausa = pausaDasCartas(data.state);
@@ -156,7 +179,7 @@ export function montarFichas(data: DashboardData, now: Date = new Date()): Recor
       : [],
     garimpo: [{ rotulo: "Abrir contatos", href: "/interno/outbound/contatos" }],
     trato: [
-      { rotulo: "Abrir respostas pendentes", href: "/interno/outbound/respostas" },
+      { rotulo: "Abrir respostas pendentes", href: "/interno/outbound/central#respostas" },
       { rotulo: "Abrir toques de hoje", href: "/interno/outbound/hoje" },
     ],
     forja: [{ rotulo: "Abrir demandas", href: "/interno/outbound/demandas" }],
@@ -195,8 +218,11 @@ function ajustesDa(agente: AgenteAjustavel, data: DashboardData): NonNullable<Fi
   const padroes: Record<string, unknown> = Object.fromEntries(campos.map((c) => [c, valorPadrao(agente, c)]));
   if (agente === "mork") {
     // O padrão do MORK é o do .env.local (teto e janelas), não um número fixo.
-    padroes.teto = tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP);
-    const [manha, tarde] = janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS);
+    padroes.teto = tetoDoAmbiente();
+    // Manhã é a janela que começa antes de 12:00 (a mesma regra de `janelasComAjustes`), não "a primeira".
+    const doAmbiente = janelasDoAmbiente();
+    const manha = doAmbiente.find((j) => j.startMin < MEIO_DIA);
+    const tarde = doAmbiente.find((j) => j.startMin >= MEIO_DIA);
     if (manha) padroes.manha = { ligada: true, inicio: manha.startMin, fim: manha.endMin };
     padroes.tarde = tarde
       ? { ligada: true, inicio: tarde.startMin, fim: tarde.endMin }

@@ -3,14 +3,16 @@ import {
   isBusinessDay,
   isoAtLocalMinute,
   localParts,
+  MOTOR_ANTIGO_DESLIGADO,
   rampCap,
   sendDateKey,
   type OutboundEnv,
 } from "./config";
+import { contatosEmDescanso } from "./descanso";
 import { feriadoNacional } from "./feriados";
 import { evaluateGuardRails } from "./guardrails";
 import { normalizeEmpresa } from "./ops-core";
-import { buildEmail, campaignContentHash, lintEmail, lintErrors } from "./render";
+import { buildEmail, campaignContentHash, lintEmail, lintErrors, semEmail } from "./render";
 import { normalizeEmail } from "./store";
 import type {
   CampaignDefinition,
@@ -47,6 +49,13 @@ export interface PlanInput {
   rng?: () => number;
   /** Restringe o plano a uma campanha. */
   campaignFilter?: string;
+  /**
+   * Previsão sobre um store FICTÍCIO (demo do console, testes da cadência): as duas travas do mundo real
+   * (a variável do motor antigo e o descanso da base antiga) não entram. NENHUM caminho de envio passa
+   * este campo: `buildPlan` (scripts/outbound/plan.ts), que alimenta o `outbound:send`, monta a entrada
+   * sem ele, e o resultado de uma simulação nunca é enviado.
+   */
+  simulacao?: boolean;
 }
 
 export interface PlanSkip {
@@ -168,16 +177,30 @@ export function computePlan(input: PlanInput): PlanResult {
     aprovacaoBloqueada,
   });
 
+  // TRAVA DURA (falha 24): o motor antigo só planeja com a variável ligada pelo dono. A pausa das
+  // campanhas era o único freio, e um clique ou um comando sem terminal a desfazia.
+  if (!input.simulacao && env.resendAtivo !== true) return blocked(MOTOR_ANTIGO_DESLIGADO);
+
   if (state.breakerTrippedAt) {
     return blocked(
       `circuit breaker global disparado em ${state.breakerTrippedAt} (${state.breakerReason ?? "sem motivo registrado"}) — religar exige outbound:arm reset-breaker --confirm`,
     );
   }
+  // "pending" do motor antigo e "pending" da caixa (carta única) são coisas diferentes: o da caixa NUNCA
+  // se resolve pelo comando do Resend (marcar "failed" reenviava a carta; "sent" a deixava "scheduled").
   const pendings = input.sends.filter((s) => s.status === "pending");
+  const pendentesDaCaixa = pendings.filter((s) => s.canal === "mailbox").length;
+  const pendentesAntigos = pendings.length - pendentesDaCaixa;
   if (pendings.length > 0) {
-    return blocked(
-      `${pendings.length} envio(s) "pending" de um run interrompido — confira o painel do Resend e resolva com outbound:send --resolve-pending <failed|sent> antes de qualquer envio novo`,
-    );
+    const partes = [
+      pendentesAntigos > 0
+        ? `${pendentesAntigos} envio(s) "pending" do motor antigo, de um run interrompido — confira o painel do Resend e resolva com outbound:send --resolve-pending <failed|sent>`
+        : "",
+      pendentesDaCaixa > 0
+        ? `${pendentesDaCaixa} envio(s) "pending" da caixa (carta única) — confira a pasta Enviados da caixa e resolva com pnpm outbound:cartas pendentes (nunca com outbound:send)`
+        : "",
+    ].filter(Boolean);
+    return blocked(`${partes.join("; ")}. Nada sai antes disso`);
   }
   if (!isBusinessDay(now, env.utcOffset)) return blocked("fora de dia útil (envios só de segunda a sexta)");
   // Feriado nacional = fim de semana (07/09/2026 saiu ciclo na Independência; nunca mais).
@@ -206,10 +229,19 @@ export function computePlan(input: PlanInput): PlanResult {
   const skipped: PlanSkip[] = [];
   const skip = (enrollmentId: string, reason: string) => skipped.push({ enrollmentId, reason });
   const byCampaign = new Map<string, Candidate[]>();
+  // Quem descansa (descanso.ts) não recebe pelo motor antigo, mesmo com ele ligado.
+  const emDescanso = input.simulacao
+    ? new Map<string, string>()
+    : contatosEmDescanso({ enrollments: input.enrollments, sends: input.sends }, now);
 
   for (const enrollment of input.enrollments) {
     if (enrollment.status !== "active") continue;
     if (input.campaignFilter && enrollment.campaignSlug !== input.campaignFilter) continue;
+    const descansa = emDescanso.get(enrollment.contactId);
+    if (descansa) {
+      skip(enrollment.id, descansa);
+      continue;
+    }
 
     const def = defsBySlug.get(enrollment.campaignSlug);
     if (!def) {
@@ -303,7 +335,8 @@ export function computePlan(input: PlanInput): PlanResult {
         continue;
       }
     } catch (err) {
-      skip(enrollment.id, err instanceof Error ? err.message : String(err));
+      // O motivo é gravado no plano e impresso no terminal: traz o id do contato, nunca um endereço.
+      skip(enrollment.id, semEmail(err instanceof Error ? err.message : String(err)));
       continue;
     }
 

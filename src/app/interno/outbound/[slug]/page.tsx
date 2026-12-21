@@ -9,7 +9,7 @@ import { evaluateGuardRails } from "@/lib/outbound/guardrails";
 import { stepFunnel } from "@/lib/outbound/metrics";
 import { campaignContentHash } from "@/lib/outbound/render";
 import type { StopReason } from "@/lib/outbound/types";
-import { pauseCampaignAction, resumeCampaignAction } from "../actions";
+import { pauseCampaignAction } from "../actions";
 import { demoRequested, loadDashboardData, type SearchParams } from "../data";
 import { ConsoleShell } from "../shell";
 import {
@@ -149,14 +149,14 @@ export default async function OutboundCampaignPage({
   const failedSends = campaignSends.filter((s) => s.status === "failed").length;
   const hasStops = stopsByReason.size > 0 || canceledSends > 0 || failedSends > 0;
 
+  // Pausada: o console só pausa. Retomar envio é do dono, pelo terminal (regra da casa).
   const headerExtra = isPaused ? (
-    <form action={resumeCampaignAction} className="flex items-center gap-2">
-      <input type="hidden" name="slug" value={campaign.slug} />
-      {isDemo ? <input type="hidden" name="demo" value="1" /> : null}
-      <Button type="submit" variant="secondary" size="sm">
-        Retomar campanha
-      </Button>
-    </form>
+    <p data-retomar-so-no-terminal="" className="max-w-xs text-right text-xs text-foreground-muted">
+      Campanha pausada. Retomar é só pelo terminal, pelo dono:{" "}
+      <code className="font-mono text-[0.7rem] text-foreground">
+        pnpm outbound:campaign resume --slug {campaign.slug}
+      </code>
+    </p>
   ) : (
     <form action={pauseCampaignAction} className="flex flex-wrap items-center gap-2">
       <input type="hidden" name="slug" value={campaign.slug} />

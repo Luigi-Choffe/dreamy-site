@@ -253,7 +253,7 @@ function getLoginRateLimiter(): RateLimiter {
   return loginLimiter;
 }
 
-/** Base pública dos links: `OUTBOUND_APP_URL` quando definida; senão a origem da request. */
+/** Base pública dos links: `OUTBOUND_APP_URL` quando definida; senão a origem da request (só fora de produção). */
 export function appBaseUrl(requestOrigin: string): string {
   const configured = process.env.OUTBOUND_APP_URL?.trim();
   for (const candidate of [configured, requestOrigin]) {
@@ -331,9 +331,15 @@ export async function sendLoginLink(rawEmail: string, origin: string, opts: Send
     return;
   }
   if (!process.env.OUTBOUND_APP_URL?.trim() && isProductionRuntime()) {
-    logger.warn("outbound.auth.app_url_ausente", {
-      hint: "defina OUTBOUND_APP_URL para fixar a base dos links (hoje: origem da request)",
+    // Em produção o link NUNCA é montado a partir da origem do pedido: quem forja o Host/Origin receberia
+    // um link válido apontando para o domínio dele. Sem a variável, o link não sai.
+    logger.error("outbound.auth.login_link", {
+      result: "skipped",
+      reason: "sem_app_url",
+      hint: "defina OUTBOUND_APP_URL com o endereço público do console; sem ela o link de acesso não é enviado em produção",
+      emailHash,
     });
+    return;
   }
 
   try {

@@ -250,5 +250,19 @@ describe("prompt e resposta", () => {
       prioridade: "alta",
       ref: "carta:carta-baixa",
     });
+    expect(r.resposta).toContain("abaixo do corte");
+  });
+
+  it("demo: com a pior carta ACIMA do corte, a MIRA não diz que ela está abaixo", () => {
+    const d = dados();
+    const todasBoas = {
+      ...d,
+      letters: d.letters.map((l) =>
+        l.critica ? { ...l, critica: { ...l.critica, nota: Math.max(l.critica.nota, 8.5) } } : l,
+      ),
+    };
+    const r = respostaDeDemo("mira", todasBoas);
+    expect(r.resposta).not.toContain("abaixo do corte");
+    expect(r.resposta).toContain("a mais baixa do lote");
   });
 });

@@ -78,7 +78,7 @@ describe("medidor de uso do banco", () => {
 });
 
 describe("modo econômico da leitura com memória", () => {
-  it("com a cota no fim, para de seguir o sinal e só volta ao banco depois da pausa longa", async () => {
+  it("com a cota no fim, só a conferência por tempo estica; o sinal local continua valendo (falha 22)", async () => {
     let conferencias = 0;
     let cargas = 0;
     let sinal = "a";
@@ -109,16 +109,23 @@ describe("modo econômico da leitura com memória", () => {
     expect((await leitura.contacts())[0]!.id).toBe("v2");
     expect([conferencias, cargas]).toEqual([2, 2]);
 
-    // Econômico: o sinal muda, mas a leitura segura o que tem.
+    // Econômico, gravação de FORA (o sinal não muda): uma hora depois a leitura segura o que tem.
     economia = true;
     conteudo = "v3";
-    sinal = "c";
     relogio += 60 * 60_000;
     expect((await leitura.contacts())[0]!.id).toBe("v2");
     expect([conferencias, cargas]).toEqual([2, 2]);
 
+    // Só depois da pausa longa ela volta ao banco por conta própria.
     relogio += PAUSA_ECONOMICA_MS;
     expect((await leitura.contacts())[0]!.id).toBe("v3");
     expect([conferencias, cargas]).toEqual([3, 3]);
+
+    // Econômico, gravação DESTA máquina (o sinal mudou): vale na hora. Ignorar o sinal fazia o vigia
+    // triar com a base velha e perder a resposta de quem tinha acabado de receber a carta.
+    conteudo = "v4";
+    sinal = "c";
+    expect((await leitura.contacts())[0]!.id).toBe("v4");
+    expect([conferencias, cargas]).toEqual([4, 4]);
   });
 });

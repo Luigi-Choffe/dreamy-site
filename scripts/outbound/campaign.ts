@@ -22,6 +22,7 @@ import { campaignContentHash, lintEmail, renderTemplate } from "../../src/lib/ou
 import { createResendClient } from "../../src/lib/outbound/resend";
 import { openStore, runExclusive } from "../../src/lib/outbound/store";
 import type { CampaignDefinition } from "../../src/lib/outbound/types";
+import { exigirTerminalDoDono } from "../../src/lib/outbound/cartas-aprovacao";
 
 /**
  * Variáveis de amostra do approve (custom vazio). Toda variável de template fora
@@ -253,6 +254,8 @@ async function cmdResume(flags: Flags) {
     console.log(`Campanha "${slug}" não está pausada — nada a fazer.`);
     return;
   }
+  // Retomar envio é do dono, no terminal dele (o console só pausa; agente, script e cron não retomam).
+  exigirTerminalDoDono(Boolean(process.stdin.isTTY && process.stdout.isTTY), "Retomar campanha");
   const pausadaPorBounce = runtime.pausedReason === "bounce-rate";
   delete runtime.pausedAt;
   delete runtime.pausedReason;

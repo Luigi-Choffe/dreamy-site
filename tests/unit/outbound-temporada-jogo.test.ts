@@ -1102,6 +1102,41 @@ describe("gravação: duas abas e o que só cresce", () => {
     expect(salvarNaColecao(docs, "outra", vazio(), AGORA).find((d) => d.id === "fulana")?.estado).toEqual(salvo);
   });
 
+  it("cutscene vista, cena, charada, marco, selo e construção de uma aba não somem quando a aba velha grava", () => {
+    const a = vazio({
+      casa: "azul",
+      cinema: { prologo: { em: "2030-01-05T10:00:00.000Z" } },
+      cinemaNaFila: ["cap4"],
+      cenas: { c1: { em: "2030-01-05T10:00:00.000Z", fala: "Uma." } },
+      charadas: { q: { escolha: 0, certa: true } },
+      marcos: [4],
+      selos: [{ letterId: "l1", d: "", em: "2030-01-05T10:00:00.000Z" }],
+      mundo: { feitas: ["portao", "banca"], barras: {} },
+      servidas: 3,
+      avancadas: 5,
+      estrelas: 2,
+      vezes: { enviaria: 4 },
+    } as Partial<EstadoDaTemporada>);
+    // A aba velha, aberta antes de tudo isso, grava uma preferência.
+    const b = vazio({
+      som: true,
+      cinema: { cap4: { em: "2030-01-05T11:00:00.000Z" } },
+      vezes: { enviaria: 1, ideia: 2 },
+    });
+    const salvo = salvarNaColecao(salvarNaColecao([], "fulana", a, AGORA), "fulana", b, AGORA)[0]!.estado;
+    expect(Object.keys(salvo.cinema).sort()).toEqual(["cap4", "prologo"]);
+    expect(salvo.cinemaNaFila).toEqual([]); // a que a outra aba viu sai da fila
+    expect(Object.keys(salvo.cenas)).toEqual(["c1"]);
+    expect(salvo.charadas.q).toMatchObject({ certa: true });
+    expect(salvo.marcos).toEqual([4]);
+    expect(salvo.selos.map((x) => x.letterId)).toEqual(["l1"]);
+    expect(salvo.mundo.feitas).toEqual(["portao", "banca"]);
+    expect(salvo).toMatchObject({ casa: "azul", servidas: 3, avancadas: 5, estrelas: 2, aberturaVista: true });
+    expect(salvo.vezes).toEqual({ enviaria: 4, ideia: 2 });
+    // O que é escolha dela é de quem grava por último.
+    expect(salvo.som).toBe(true);
+  });
+
   it("a mesma missão nas duas abas: vale o aceite mais antigo e a entrega", () => {
     const cedo = { aceita: "2030-01-01T10:00:00.000Z", base: { cartas: 1, reescritas: 0, carinhos: 0, racoes: 0 } };
     const tarde = { aceita: "2030-01-02T10:00:00.000Z", base: { cartas: 4, reescritas: 0, carinhos: 0, racoes: 0 } };

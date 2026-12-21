@@ -204,6 +204,7 @@ export function EnsinarDaSelecao({
   avaliadores?: readonly string[];
 }) {
   const [aberto, setAberto] = useState<string | null>(null);
+  const [cortado, setCortado] = useState(false);
   return (
     <div className="mt-1.5">
       {aberto === null ? (
@@ -211,7 +212,10 @@ export function EnsinarDaSelecao({
           type="button"
           onClick={() => {
             const selecao = typeof window !== "undefined" ? (window.getSelection()?.toString() ?? "").trim() : "";
-            setAberto((selecao || textoSugerido).slice(0, 300));
+            const inteiro = selecao || textoSugerido;
+            // O ensinamento cabe em 300 caracteres: quando a seleção passa disso, ela é cortada E a tela avisa.
+            setCortado(inteiro.length > 300);
+            setAberto(inteiro.slice(0, 300));
           }}
           className="text-[0.64rem] font-semibold text-foreground-muted hover:text-brand-strong hover:underline focus-visible:ring-2 focus-visible:ring-[#46eb7e]/60 focus-visible:outline-none"
         >
@@ -219,6 +223,11 @@ export function EnsinarDaSelecao({
         </button>
       ) : (
         <div className="max-w-xl">
+          {cortado ? (
+            <p role="status" className="mb-1 text-[0.7rem] font-semibold text-warning">
+              A seleção passou de 300 caracteres e foi cortada. Confira o fim da frase antes de ensinar.
+            </p>
+          ) : null}
           <EnsinarRapido
             key={aberto}
             agente={agente}

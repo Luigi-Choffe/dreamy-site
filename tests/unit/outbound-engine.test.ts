@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { OutboundEnv } from "../../src/lib/outbound/config";
+import { MOTOR_ANTIGO_DESLIGADO, motorAntigoAtivo, type OutboundEnv } from "../../src/lib/outbound/config";
+import { MOTIVO_DO_DESCANSO } from "../../src/lib/outbound/descanso";
 import { computePlan, dailyCap, usedTodayCount } from "../../src/lib/outbound/engine";
 import { campaignContentHash } from "../../src/lib/outbound/render";
 import type {
@@ -110,6 +111,7 @@ interface PlanOverrides {
   now?: Date;
   rng?: () => number;
   campaignFilter?: string;
+  simulacao?: boolean;
 }
 
 function plan(over: PlanOverrides = {}) {
@@ -125,6 +127,9 @@ function plan(over: PlanOverrides = {}) {
     env: ENV,
     now: NOW,
     rng: () => 0.5,
+    // A cadência é testada como simulação (store fictício): as duas travas do mundo real (variável do
+    // motor antigo e descanso da base) têm os testes delas em "travas do motor antigo", mais abaixo.
+    simulacao: true,
     ...over,
     campaignDefs,
     runtimes,
@@ -324,6 +329,66 @@ describe("computePlan — elegibilidade", () => {
     });
     expect(r.items).toHaveLength(0);
     expect(r.blockedReason).toMatch(/pending/);
+  });
+});
+
+describe("travas do motor antigo (caminho real, sem simulação)", () => {
+  const LIGADO: OutboundEnv = { ...ENV, resendAtivo: true };
+  /** Depois do fim do descanso da base antiga (01/06/2027): terça, 10:00 em São Paulo. */
+  const DEPOIS_DO_DESCANSO = new Date("2027-06-08T13:00:00Z");
+
+  it("sem a variável do dono o plano recusa, com o motivo; ambiente montado sem o campo conta como desligado", () => {
+    const r = plan({ simulacao: false });
+    expect(r.items).toEqual([]);
+    expect(r.blockedReason).toBe(MOTOR_ANTIGO_DESLIGADO);
+    expect(plan({ simulacao: false, env: { ...ENV, resendAtivo: false } }).blockedReason).toBe(MOTOR_ANTIGO_DESLIGADO);
+    // A variável só liga com o valor exato 1.
+    expect(motorAntigoAtivo({})).toBe(false);
+    expect(motorAntigoAtivo({ OUTBOUND_RESEND_ATIVO: "true" })).toBe(false);
+    expect(motorAntigoAtivo({ OUTBOUND_RESEND_ATIVO: "0" })).toBe(false);
+    expect(motorAntigoAtivo({ OUTBOUND_RESEND_ATIVO: " 1 " })).toBe(true);
+  });
+
+  it("com a variável ligada, quem está em descanso é pulado com o motivo; depois do descanso volta a entrar", () => {
+    const descansando = plan({ simulacao: false, env: LIGADO });
+    expect(descansando.blockedReason).toBeUndefined();
+    expect(descansando.items).toEqual([]);
+    expect(descansando.skipped.map((x) => x.reason)).toEqual([MOTIVO_DO_DESCANSO]);
+    const depois = plan({ simulacao: false, env: LIGADO, now: DEPOIS_DO_DESCANSO });
+    expect(depois.items).toHaveLength(1);
+  });
+
+  it("pending da caixa (carta única) não manda resolver pelo comando do Resend; os dois tipos saem separados", () => {
+    const daCaixa = send({ id: "s-carta", idempotencyKey: "carta/L1/t1", status: "pending", canal: "mailbox" });
+    const antigo = send({ id: "s-antigo", idempotencyKey: "k-pend", status: "pending" });
+    const soCaixa = plan({ sends: [daCaixa] }).blockedReason ?? "";
+    expect(soCaixa).toContain('1 envio(s) "pending" da caixa');
+    expect(soCaixa).toContain("pasta Enviados");
+    expect(soCaixa).toContain("pnpm outbound:cartas pendentes");
+    expect(soCaixa).not.toContain("--resolve-pending");
+    const osDois = plan({ sends: [daCaixa, antigo] }).blockedReason ?? "";
+    expect(osDois).toContain('1 envio(s) "pending" do motor antigo');
+    expect(osDois).toContain("--resolve-pending");
+    expect(osDois).toContain('1 envio(s) "pending" da caixa');
+  });
+
+  it("variável ausente no template: o motivo gravado traz o id do contato, nunca o e-mail", () => {
+    const def = campaign({
+      steps: [
+        {
+          id: "e1",
+          offsetDays: 0,
+          subject: "oi {{empresa}}",
+          body: "{{abertura_que_nao_existe}} faz sentido conversar?",
+        },
+      ],
+    });
+    const r = plan({ campaignDefs: [def] });
+    expect(r.items).toEqual([]);
+    const motivo = r.skipped[0]?.reason ?? "";
+    expect(motivo).toContain("abertura_que_nao_existe");
+    expect(motivo).toContain("contato c1");
+    expect(motivo).not.toContain("@");
   });
 });
 

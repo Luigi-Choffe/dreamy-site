@@ -349,15 +349,24 @@ describe("tickDoDemo: nunca escreve fora do demo", () => {
   });
 });
 
+/** O navegador manda a origem em todo POST da própria página; a rota recusa pedido sem ela. */
+const MESMA_ORIGEM = { origin: "http://localhost", host: "localhost" };
+
 describe("POST /api/outbound/demo-vivo", () => {
   it("sem sessão: 401; sem demo=1: 400 e nada roda", async () => {
     const { POST } = await import("../../src/app/api/outbound/demo-vivo/route");
     sessao.atual = null;
     expect(
-      (await POST(new NextRequest("http://localhost/api/outbound/demo-vivo?demo=1", { method: "POST" }))).status,
+      (
+        await POST(
+          new NextRequest("http://localhost/api/outbound/demo-vivo?demo=1", { method: "POST", headers: MESMA_ORIGEM }),
+        )
+      ).status,
     ).toBe(401);
     sessao.atual = { email: "operador@exemplo.com" };
-    const res = await POST(new NextRequest("http://localhost/api/outbound/demo-vivo", { method: "POST" }));
+    const res = await POST(
+      new NextRequest("http://localhost/api/outbound/demo-vivo", { method: "POST", headers: MESMA_ORIGEM }),
+    );
     expect(res.status).toBe(400);
     expect(res.headers.get("cache-control")).toBe("no-store");
   });

@@ -169,3 +169,12 @@ export function chunk<T>(rows: T[], size: number): T[][] {
   for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));
   return out;
 }
+
+/**
+ * Os slugs que passam pela régua de bounce por campanha do motor antigo. Lote de carta única
+ * (`cartas:<lote>`, canal da caixa) fica de fora: a régua dele é a da caixa (vigia), e aqui um bounce de
+ * carta gravava uma pausa fantasma para um slug que nem é campanha.
+ */
+export function campanhasDaReguaDeBounce(sends: ReadonlyArray<Pick<SendRecord, "campaignSlug">>): string[] {
+  return [...new Set(sends.map((s) => s.campaignSlug))].filter((slug) => !slug.startsWith("cartas:"));
+}

@@ -168,6 +168,29 @@ describe("prepareImport", () => {
     expect(result.invalid.map((i) => i.rowNumber)).toEqual([10, 11]);
   });
 
+  it("duplicata e supressão comparam a caixa: +algo e gmail com ponto não reentram por outra grafia", () => {
+    let seq = 0;
+    const r = prepareImport({
+      headers,
+      rows: [
+        ["hugo+novo@sai.com.br", "Hugo", "", "CEO", "Sai", "Saúde", ""], // suprimido como hugo@sai.com.br
+        ["fred+x@velho.com.br", "Fred", "", "CTO", "Velha", "Saúde", ""], // já existe como fred@velho.com.br
+        ["lia@nova.com.br", "Lia", "", "CEO", "Nova", "Saúde", ""],
+        ["lia+2@nova.com.br", "Lia", "", "CEO", "Nova", "Saúde", ""], // a mesma caixa, repetida no lote
+      ],
+      mapping: MAPPING,
+      batchId: "batch-2",
+      existingEmails: new Set(["fred@velho.com.br"]),
+      suppressedEmails: new Set(["hugo@sai.com.br"]),
+      now: new Date("2026-08-27T12:00:00Z"),
+      makeId: () => `d${++seq}`,
+    });
+    expect(r.contacts.find((c) => c.email === "hugo+novo@sai.com.br")?.status).toBe("suppressed");
+    expect(r.duplicatesExisting.map((d) => d.rowNumber)).toEqual([3]);
+    expect(r.duplicatesInBatch.map((d) => d.rowNumber)).toEqual([5]);
+    expect(r.contacts.filter((c) => c.status === "active").map((c) => c.email)).toEqual(["lia@nova.com.br"]);
+  });
+
   it("normaliza e-mail, preenche metadados do lote e mantém colunas extras em custom", () => {
     const result = run();
     const ana = result.contacts.find((c) => c.email === "ana@empresa.com.br")!;

@@ -5,6 +5,7 @@ import { logger } from "@/lib/observability/logger";
 import { aiAvailable, aiModelLabel, generateBriefing, type BriefingAggregates } from "@/lib/outbound/ai";
 import { logAgentActivity } from "@/lib/outbound/agent-log";
 import { getSession } from "@/lib/outbound/auth";
+import { pedidoDaMesmaOrigem } from "@/lib/security/request";
 import { getOutboundEnv, sendDateKey } from "@/lib/outbound/config";
 import { dailyCap, usedTodayCount } from "@/lib/outbound/engine";
 import { evaluateGuardRails } from "@/lib/outbound/guardrails";
@@ -42,6 +43,8 @@ function view(briefing: AiBriefing) {
 export async function POST(request: NextRequest) {
   const session = await getSession();
   if (!session) return json(401, { ok: false, code: "unauthorized" });
+  // Só a própria página chama esta rota: pedido de outra origem (um site aberto em outra aba) é recusado.
+  if (!pedidoDaMesmaOrigem(request.headers)) return json(403, { ok: false, code: "outra_origem" });
 
   const body = (await request.json().catch(() => null)) as { demo?: boolean } | null;
   const isDemo = body?.demo === true;

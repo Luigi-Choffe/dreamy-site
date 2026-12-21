@@ -202,20 +202,39 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
   );
 }
 
+/** "12 min", "3 h": quanto tempo faz, em poucas letras. */
+function duracaoCurta(ms: number): string {
+  const min = Math.round(ms / 60_000);
+  return min < 90 ? `${min} min` : `${Math.round(min / 60)} h`;
+}
+
 /** Horário da leitura e o botão de atualizar (no cabeçalho). */
 async function EstadoDaLeitura({ isDemo }: { isDemo: boolean }) {
   const { data } = await lerDados(isDemo);
   const now = new Date();
+  // A hora que a tela mostra é a da última conferência NO BANCO, não a do pedido: com a cota no fim (ou o
+  // banco fora) a página responde da memória, e dizer "atualizado agora" escondia dado de horas atrás.
+  const conferido = new Date(data.lidoEm);
+  const atraso = now.getTime() - conferido.getTime();
   return (
     <div className="flex flex-col items-start gap-1 sm:items-end">
-      <AutoAtualiza horario={horarioFmt.format(now)} iso={now.toISOString()} />
-      <p className="pl-4 text-[0.6875rem] text-foreground-subtle tabular-nums sm:pl-0">
-        {data.deCache
-          ? "nada mudou no banco desde a última leitura"
-          : data.leituraMs !== null
-            ? `leitura em ${(data.leituraMs / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`
-            : null}
-      </p>
+      <AutoAtualiza horario={horarioFmt.format(conferido)} iso={now.toISOString()} conferidoIso={data.lidoEm} />
+      {data.semConferir ? (
+        <p role="status" data-sem-conferir="" className="pl-4 text-[0.6875rem] font-semibold text-warning sm:pl-0">
+          banco sem resposta desde {horarioFmt.format(new Date(data.semConferir.desde))}: a tela mostra o que estava em
+          memória
+        </p>
+      ) : (
+        <p className="pl-4 text-[0.6875rem] text-foreground-subtle tabular-nums sm:pl-0">
+          {atraso > 2 * 60_000
+            ? `banco conferido há ${duracaoCurta(atraso)}`
+            : data.deCache
+              ? "nada mudou no banco desde a última leitura"
+              : data.leituraMs !== null
+                ? `leitura em ${(data.leituraMs / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`
+                : null}
+        </p>
+      )}
     </div>
   );
 }
@@ -336,6 +355,8 @@ async function CorpoDaCentral({ sp, isDemo }: { sp: SearchParams; isDemo: boolea
       state: data.state,
       env,
       now,
+      // Demo: store fictício, a previsão não passa pelas travas do envio real.
+      simulacao: data.isDemo,
     },
     HORIZONTE_DIAS,
   );

@@ -12,6 +12,69 @@ const VAR_RE = /\{\{\s*([\w.]+)\s*\}\}/g;
 /** Resto de placeholder malformado após o render: `{{nome}` sem fechar, `{nome}` com chave simples etc. */
 const BROKEN_PLACEHOLDER_RE = /\{\{|\}\}|\{[\w.]+\}/;
 
+/** Palavras que, entre colchetes, só podem ser um campo que ninguém preencheu ("[Nome]", "[nome da empresa]"). */
+const CAMPO_ENTRE_COLCHETES =
+  /^(?:(?:primeiro |first |último |ultimo |last )?(?:nome|name)|sobrenome|empresa|company|cargo|cidade|estado|setor|segmento|ind[uú]stria|produto|link|url|data|contato|e-?mail|telefone|assunto|x)(?: d[aeo]s? [\p{L} ]{2,30})?$/iu;
+const INSTRUCAO_ENTRE_COLCHETES =
+  /^(?:inserir|insira|colocar|coloque|preencher|preencha|insert|adicionar|adicione)\b/iu;
+const COLCHETES_RE = /\[([^\[\]\n]{1,40})\]/g;
+/** `undefined`, `null` e `NaN` como palavra solta (um valor que faltou e foi impresso assim). "nulo" não casa. */
+const VALOR_VAZIO_RE = /(?<![\p{L}\p{N}_.])(?:undefined|null|NaN)(?![\p{L}\p{N}_])/u;
+/** Só em maiúsculas: "XXX" é o buraco clássico de rascunho; minúsculas aparecem em texto de teste e em medidas. */
+const XXX_RE = /(?<![\p{L}\p{N}])X{3,}(?![\p{L}\p{N}])/u;
+/** "TODO" de quem deixou para depois: maiúsculo e sozinho (com vizinha em maiúsculas é frase gritada, outra regra). */
+const TODO_RE = /(?<![\p{L}\p{N}])TODO(?![\p{L}\p{N}])/gu;
+
+/**
+ * O primeiro marcador que ficou SEM preencher no texto, ou undefined. Além das chaves do template
+ * (`{{nome}` sem fechar, `{nome}`), pega o que um redator (gente ou modelo) deixa para trás e que o lint
+ * antigo deixava chegar ao lead: `[Nome]`, `[EMPRESA]`, `[inserir dado]`, `undefined`, `null`, `NaN`,
+ * `XXX` e `TODO`. Colchete de citação legítima (`[sic]`, `[...]`, um trecho em minúsculas) não é marcador.
+ */
+export function marcadorNaoPreenchido(texto: string): string | undefined {
+  const chave = texto.match(BROKEN_PLACEHOLDER_RE)?.[0];
+  if (chave) return chave;
+  for (const m of texto.matchAll(COLCHETES_RE)) {
+    const dentro = (m[1] as string).trim();
+    if (dentro === "" || /^(?:sic|\.{3}|…|\d+)$/i.test(dentro)) continue;
+    const letras = dentro.replace(/[^\p{L}]/gu, "");
+    const emMaiusculas = letras.length >= 2 && letras === letras.toUpperCase();
+    const comCaraDeVariavel =
+      /^[\p{L}]+(?:_[\p{L}\p{N}]+)+$/u.test(dentro) || /^[\p{Ll}]+\p{Lu}[\p{L}]*$/u.test(dentro);
+    if (
+      emMaiusculas ||
+      comCaraDeVariavel ||
+      CAMPO_ENTRE_COLCHETES.test(dentro) ||
+      INSTRUCAO_ENTRE_COLCHETES.test(dentro)
+    ) {
+      return m[0];
+    }
+  }
+  const vazio = texto.match(VALOR_VAZIO_RE)?.[0] ?? texto.match(XXX_RE)?.[0];
+  if (vazio) return vazio;
+  for (const m of texto.matchAll(TODO_RE)) {
+    const i = m.index ?? 0;
+    const antes = texto.slice(0, i).match(/([\p{L}]+)\s*$/u)?.[1] ?? "";
+    const depois = texto.slice(i + 4).match(/^\s*([\p{L}]+)/u)?.[1] ?? "";
+    const gritada = (p: string) => p.length >= 2 && p === p.toUpperCase();
+    if (!gritada(antes) && !gritada(depois)) return "TODO";
+  }
+  return undefined;
+}
+
+/** Nenhum endereço de e-mail em mensagem de erro, motivo gravado ou linha de terminal: vira "[e-mail]". */
+export function semEmail(texto: string): string {
+  return texto.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[e-mail]");
+}
+
+/** `a***@dominio.com`: dá para reconhecer a linha da planilha sem imprimir o endereço. */
+export function emailMascarado(email: string | undefined | null): string {
+  const limpo = (email ?? "").trim();
+  const arroba = limpo.lastIndexOf("@");
+  if (arroba <= 0) return limpo === "" ? "(sem e-mail)" : "(e-mail inválido)";
+  return `${limpo[0]}***${limpo.slice(arroba)}`;
+}
+
 /**
  * Hash estável do conteúdo aprovável de uma campanha (slug + passos). Usado pelo
  * approve/motor para invalidar aprovações quando a copy muda depois do approve.
@@ -104,14 +167,15 @@ export function buildEmail(
   const body = renderTemplate(step.body, vars);
   const missing = [...new Set([...subject.missing, ...body.missing])];
   if (missing.length > 0) {
-    throw new Error(`Variáveis ausentes para ${contact.email} em ${campaign.slug}/${step.id}: ${missing.join(", ")}`);
+    // Nunca o e-mail: esta mensagem vira motivo gravado no plano e linha de terminal lida por agente.
+    throw new Error(`Variáveis ausentes em ${campaign.slug}/${step.id}: ${missing.join(", ")} (contato ${contact.id})`);
   }
   // Placeholder malformado ({{nome} sem fechar, {nome} com chave simples) escaparia
   // do render e chegaria LITERAL ao prospect — nunca enviar.
-  const broken = subject.value.match(BROKEN_PLACEHOLDER_RE)?.[0] ?? body.value.match(BROKEN_PLACEHOLDER_RE)?.[0];
+  const broken = marcadorNaoPreenchido(subject.value) ?? marcadorNaoPreenchido(body.value);
   if (broken) {
     throw new Error(
-      `Placeholder malformado em ${campaign.slug}/${step.id} (sobrou "${broken}" após o render) — corrija o template.`,
+      `Placeholder malformado em ${campaign.slug}/${step.id} (sobrou "${semEmail(broken)}" após o render) — corrija o template.`,
     );
   }
   // Assinatura anexada pelo MOTOR (identidade + linha legal LGPD em todo envio) —
@@ -260,12 +324,12 @@ export function lintEmail(subject: string, body: string, opts: LintOptions = {})
     issues.push({ level: "error", rule: "html", detail: "corpo deve ser texto puro (HTML é gerado)" });
   }
 
-  const brokenPlaceholder = subject.match(BROKEN_PLACEHOLDER_RE)?.[0] ?? body.match(BROKEN_PLACEHOLDER_RE)?.[0];
+  const brokenPlaceholder = marcadorNaoPreenchido(subject) ?? marcadorNaoPreenchido(body);
   if (brokenPlaceholder) {
     issues.push({
       level: "error",
       rule: "placeholder",
-      detail: `placeholder malformado sobrou no texto: "${brokenPlaceholder}" (use {{variavel}} com chaves duplas fechadas)`,
+      detail: `marcador sem preencher sobrou no texto: "${brokenPlaceholder}" (campo de template, colchete de rascunho ou valor vazio: escreva o texto de verdade)`,
     });
   }
 

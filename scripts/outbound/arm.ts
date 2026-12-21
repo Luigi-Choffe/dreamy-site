@@ -12,6 +12,7 @@ import { logger } from "../../src/lib/observability/logger";
 import { getOutboundEnv, rampCap } from "../../src/lib/outbound/config";
 import type { OutboundEnv } from "../../src/lib/outbound/config";
 import { openStore, runExclusive } from "../../src/lib/outbound/store";
+import { exigirTerminalDoDono } from "../../src/lib/outbound/cartas-aprovacao";
 
 const ENV_NAMES = [
   "OUTBOUND_RESEND_API_KEY",
@@ -89,6 +90,7 @@ async function main() {
       console.error("  e ENVIA E-MAIL REAL sem confirmação por sessão, dentro de caps/janela/guard-rails.");
       process.exit(1);
     }
+    exigirTerminalDoDono(Boolean(process.stdin.isTTY && process.stdout.isTTY), "Armar a automação");
     state.armed = true;
     state.armedAt = new Date().toISOString();
     await store.saveState(state);
@@ -130,6 +132,7 @@ async function main() {
       console.error("  Religue somente após investigação humana (PRD §21): causa identificada e corrigida.");
       process.exit(1);
     }
+    exigirTerminalDoDono(Boolean(process.stdin.isTTY && process.stdout.isTTY), "Religar o breaker");
     const trippedAt = state.breakerTrippedAt;
     delete state.breakerTrippedAt;
     delete state.breakerReason;

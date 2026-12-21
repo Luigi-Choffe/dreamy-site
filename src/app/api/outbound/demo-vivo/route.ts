@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { demoDir } from "@/app/interno/outbound/data";
 import { getSession } from "@/lib/outbound/auth";
+import { pedidoDaMesmaOrigem } from "@/lib/security/request";
 import { tickDoDemo } from "@/lib/outbound/demo-vivo-tick";
 
 export const runtime = "nodejs";
@@ -21,6 +22,8 @@ function json(status: number, body: unknown) {
 export async function POST(request: NextRequest) {
   const session = await getSession();
   if (!session) return json(401, { ok: false, code: "unauthorized" });
+  // Só a própria página chama esta rota: pedido de outra origem (um site aberto em outra aba) é recusado.
+  if (!pedidoDaMesmaOrigem(request.headers)) return json(403, { ok: false, code: "outra_origem" });
   if (request.nextUrl.searchParams.get("demo") !== "1") {
     return json(400, { ok: false, code: "so-demo", error: "O simulador só roda no modo demonstração (?demo=1)." });
   }

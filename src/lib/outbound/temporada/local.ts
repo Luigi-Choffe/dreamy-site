@@ -125,8 +125,24 @@ export function avisosDo3d(tema: Tema): string[] {
       );
     }
   }
+  // Elenco que começa escondido e nunca entra: a cena passa e ele não aparece.
+  for (const cena of cenas) {
+    const entram = new Set(cena.acoes.filter((a) => a.tipo === "surgir" || a.tipo === "cair").map((a) => a.quem));
+    const presos = cena.elenco.filter((e) => e.visivel === false && !entram.has(e.id)).map((e) => e.id);
+    if (presos.length > 0) {
+      avisos.push(
+        `cutscene "${cena.id}": elenco que começa invisível e não tem ação de entrada ("surgir" ou "cair"): ${presos.join(", ")}. Ele nunca aparece`,
+      );
+    }
+  }
   for (const [id, modelo] of Object.entries(modelos)) {
     const m = medidasDoModelo(modelo);
+    // Modelo sem tamanho (peças com medida zero): não aparece e não dá para clicar.
+    if (m.largura < 0.01 || m.altura < 0.01) {
+      avisos.push(
+        `modelo "${id}": sem tamanho (largura ${m.largura.toFixed(2)}, altura ${m.altura.toFixed(2)}): confira os tamanhos das peças, ele não aparece na vila`,
+      );
+    }
     if (Math.abs(m.min[1]) > 0.06) {
       avisos.push(`modelo "${id}": a base está em y = ${m.min[1].toFixed(2)} (o chão é y = 0)`);
     }

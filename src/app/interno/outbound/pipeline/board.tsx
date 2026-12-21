@@ -83,7 +83,10 @@ export function PipelineBoard({ deals, isDemo }: { deals: BoardDeal[]; isDemo: b
   const [dropTarget, setDropTarget] = useState<DealStage | null>(null);
   /** Movimento aguardando motivo/data no diálogo. */
   const [pending, setPending] = useState<{ deal: BoardDeal; to: DealStage; ask: "motivo" | "reuniao" } | null>(null);
-  const dialogInputRef = useRef<HTMLElement | null>(null);
+  // Um ref por diálogo. Com um só para os dois, ele apontava para o campo do ÚLTIMO diálogo montado (o da
+  // reunião, fechado): "Por que perdemos?" abria com o foco no X e o primeiro Enter fechava a janela.
+  const motivoRef = useRef<HTMLTextAreaElement | null>(null);
+  const reuniaoRef = useRef<HTMLInputElement | null>(null);
 
   const byStage = useMemo(() => {
     const map = new Map<DealStage, BoardDeal[]>(DEAL_STAGES.map((s) => [s, []]));
@@ -242,7 +245,7 @@ export function PipelineBoard({ deals, isDemo }: { deals: BoardDeal[]; isDemo: b
         onClose={() => setPending(null)}
         title="Por que perdemos?"
         description={pending ? `${pending.deal.empresa} sai do funil com o motivo registrado no histórico.` : undefined}
-        initialFocusRef={dialogInputRef as React.RefObject<HTMLElement>}
+        initialFocusRef={motivoRef}
       >
         <form action={confirmDialog} className="flex flex-col gap-4">
           <Field id="perdido-motivo" label="Motivo" required>
@@ -251,7 +254,7 @@ export function PipelineBoard({ deals, isDemo }: { deals: BoardDeal[]; isDemo: b
               name="motivo"
               rows={3}
               required
-              ref={dialogInputRef as React.RefObject<HTMLTextAreaElement>}
+              ref={motivoRef}
               placeholder="ex.: fechou com o fornecedor atual; sem orçamento neste ano"
             />
           </Field>
@@ -276,17 +279,11 @@ export function PipelineBoard({ deals, isDemo }: { deals: BoardDeal[]; isDemo: b
         onClose={() => setPending(null)}
         title="Quando é a reunião?"
         description={pending ? `${pending.deal.empresa} entra em "reunião marcada" com data e hora.` : undefined}
-        initialFocusRef={dialogInputRef as React.RefObject<HTMLElement>}
+        initialFocusRef={reuniaoRef}
       >
         <form action={confirmDialog} className="flex flex-col gap-4">
           <Field id="reuniao-quando" label="Data e hora" required>
-            <Input
-              id="reuniao-quando"
-              name="reuniaoEm"
-              type="datetime-local"
-              required
-              ref={dialogInputRef as React.RefObject<HTMLInputElement>}
-            />
+            <Input id="reuniao-quando" name="reuniaoEm" type="datetime-local" required ref={reuniaoRef} />
           </Field>
           <div className="flex flex-wrap items-center justify-end gap-3">
             <Button type="button" variant="ghost" size="sm" onClick={() => setPending(null)}>

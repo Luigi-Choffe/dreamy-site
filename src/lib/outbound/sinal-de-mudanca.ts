@@ -21,6 +21,24 @@ export const ARQUIVO_DO_SINAL = ".mudou";
 
 let contador = 0;
 
+// No globalThis: o `next dev` recarrega módulos a cada edição, e a contagem precisa sobreviver a isso
+// (a leitura com memória, que a compara, também mora lá).
+const processo = globalThis as typeof globalThis & { __outboundGravacoes?: number };
+
+/**
+ * Quantas gravações ESTE processo já fez no banco. É o sinal que não depende de disco: no hospedado o
+ * arquivo `.mudou` não pode ser escrito, e sem isto a página relia da memória e mostrava o estado de
+ * antes da action que ela mesma acabou de rodar.
+ */
+export function gravacoesDoProcesso(): number {
+  return processo.__outboundGravacoes ?? 0;
+}
+
+/** Conta uma gravação deste processo. Síncrono e sem disco: nunca falha. */
+export function contarGravacao(): void {
+  processo.__outboundGravacoes = (processo.__outboundGravacoes ?? 0) + 1;
+}
+
 /** Reescreve o sinal. Nunca lança: falhar aqui não pode derrubar a gravação que já aconteceu. */
 export async function tocarSinal(dir: string): Promise<void> {
   try {
@@ -51,15 +69,22 @@ export function ehGravacao(sql: string): boolean {
   return !/^\s*select\b/i.test(sql);
 }
 
-/** O mesmo cliente SQL, tocando o sinal depois de toda gravação (inclusive a que falhou no meio). */
+/**
+ * O mesmo cliente SQL, avisando depois de toda gravação (inclusive a que falhou no meio): conta a
+ * gravação na memória do processo e toca o sinal em disco.
+ */
 export function comSinalDeMudanca(client: SqlClient, tocar: () => Promise<void>): SqlClient {
+  const avisar = async () => {
+    contarGravacao();
+    await tocar();
+  };
   return {
     async query<T>(text: string, params?: unknown[]): Promise<T[]> {
       if (!ehGravacao(text)) return client.query<T>(text, params);
       try {
         return await client.query<T>(text, params);
       } finally {
-        await tocar();
+        await avisar();
       }
     },
     async transaction(statements) {
@@ -67,7 +92,7 @@ export function comSinalDeMudanca(client: SqlClient, tocar: () => Promise<void>)
       try {
         await client.transaction(statements);
       } finally {
-        await tocar();
+        await avisar();
       }
     },
   };

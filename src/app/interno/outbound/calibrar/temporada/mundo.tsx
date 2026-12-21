@@ -476,7 +476,10 @@ function Diorama({
         aria-label={rotulo}
         className={cn(m.rolo, explorar && m.arrastavel)}
         onKeyDown={(e) => {
-          // As setas andam pelo mundo e ficam aqui: não viram veredito no Calibrador por baixo.
+          // Só na janela grande as setas andam pelo mundo (e ficam aqui, sem virar veredito por baixo). Na
+          // faixa ao lado da carta, as setas continuam sendo o veredito: depois de clicar num morador o foco
+          // ficava aqui e a seta rolava a faixa em vez de dar a nota.
+          if (!explorar && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return;
           const passos: Record<string, number> = { ArrowLeft: -3 * u, ArrowRight: 3 * u, Home: -1e6, End: 1e6 };
           const passoDaTecla = passos[e.key];
           if (passoDaTecla === undefined) return;

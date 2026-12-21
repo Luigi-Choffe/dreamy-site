@@ -17,6 +17,7 @@ import { nomeDaSessao } from "@/lib/outbound/bandeja-core";
 import { janelasConfiguradas, tetoConfigurado } from "@/lib/outbound/cartas-envio";
 import { getOutboundEnv } from "@/lib/outbound/config";
 import { openStore, runExclusive } from "@/lib/outbound/store";
+import { storeDeLeitura } from "@/lib/outbound/store-leitura";
 import { TEAM } from "@/lib/outbound/team";
 import { demoDir } from "./data";
 import type { EstadoForm } from "./stateful-actions";
@@ -53,7 +54,8 @@ export async function previaAjusteAction(formData: FormData): Promise<{ texto?: 
   await requireSession();
   try {
     const mudanca = lerMudanca(formData);
-    const { store } = abrirStore(formData);
+    // A prévia é só leitura e dispara a cada mexida (250 ms): pela leitura com memória, nunca direto do banco.
+    const store = formData.get("demo") === "1" ? openStore(demoDir()) : storeDeLeitura();
     const env = getOutboundEnv();
     const [state, letters, contacts, companies, pesquisas, inbox, sends] = await Promise.all([
       store.state(),

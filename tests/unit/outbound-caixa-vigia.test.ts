@@ -401,6 +401,7 @@ function passadaVazia(extra: Partial<ResultadoDaPassada> = {}): ResultadoDaPassa
     gravadas: 0,
     duplicadas: 0,
     falhas: 0,
+    seguradas: 0,
     avisos: [],
     recomecos: [],
     ...extra,

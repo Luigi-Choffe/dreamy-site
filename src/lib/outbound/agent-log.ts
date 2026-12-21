@@ -11,7 +11,7 @@ export async function logAgentActivity(
   activity: Omit<AgentActivity, "id" | "at"> & { at?: string },
 ): Promise<void> {
   const { at, ...rest } = activity;
-  const rows = await store.agentActivities();
-  rows.push({ id: newId(), ...rest, at: at ?? new Date().toISOString() });
-  await store.saveAgentActivities(rows);
+  // Uma linha, um INSERT (`appendAgentActivity`): antes cada action e cada e-mail relia e regravava o
+  // diário inteiro no banco. O formato que as telas leem é o mesmo.
+  await store.appendAgentActivity({ id: newId(), ...rest, at: at ?? new Date().toISOString() });
 }

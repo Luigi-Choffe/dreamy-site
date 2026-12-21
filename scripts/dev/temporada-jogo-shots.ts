@@ -31,7 +31,8 @@ const altura = 900;
 const avaliador = process.argv[3] ?? "marina";
 const out = path.join(process.argv[4] ?? path.join(".outbound", "qa", "jogo", avaliador), String(largura));
 const base = process.argv[5] ?? "http://localhost:3000";
-const URL = `${base}/interno/outbound/calibrar?demo=1&lote=calibragem-04&avaliador=${avaliador}`;
+const LOTE = "calibragem-04";
+const URL = `${base}/interno/outbound/calibrar?demo=1&lote=${LOTE}&avaliador=${avaliador}`;
 const TOTAL = 16;
 
 const inicio = Date.now();
@@ -86,8 +87,11 @@ async function main() {
   /** As notas dela no store de demo, por carta: o jogo nunca pode mexer nisto. */
   const notas = async (): Promise<string> => {
     const raw = await readFile(path.join(".outbound-demo", "letters.json"), "utf8").catch(() => "[]");
-    const cartas = JSON.parse(raw) as Array<{ id: string; avaliacoes?: Record<string, unknown> }>;
-    const dela = cartas.flatMap((c) => (c.avaliacoes?.[avaliador] ? [[c.id, c.avaliacoes[avaliador]]] : []));
+    const cartas = JSON.parse(raw) as Array<{ id: string; lote?: string; avaliacoes?: Record<string, unknown> }>;
+    // Só as cartas DESTE lote: o demo pode trazer notas do mesmo avaliador em outros lotes.
+    const dela = cartas
+      .filter((c) => c.lote === LOTE)
+      .flatMap((c) => (c.avaliacoes?.[avaliador] ? [[c.id, c.avaliacoes[avaliador]]] : []));
     return JSON.stringify(dela);
   };
   const jogoGravado = async () => {

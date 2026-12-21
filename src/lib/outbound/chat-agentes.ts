@@ -440,9 +440,14 @@ export function respostaDeDemo(slug: SeatSlug, d: DadosDoChat): RespostaDoAgente
     if (!pior) return { resposta: `Ainda não li nenhum lote.${ROTULO_DEMO}` };
     const c = pior.critica!;
     return {
-      resposta: `A que mais me preocupa é a carta de ${quem(contatos.get(pior.contactId))}: nota ${fmtNota(c.nota)}, abaixo do corte de ${regras.corteCritica}. ${
+      // Só diz "abaixo do corte" quando está: com o lote inteiro acima do corte, a pior nota ainda passa.
+      resposta: `A que mais me preocupa é a carta de ${quem(contatos.get(pior.contactId))}: nota ${fmtNota(c.nota)}, ${
+        c.nota < regras.corteCritica
+          ? `abaixo do corte de ${regras.corteCritica}`
+          : `a mais baixa do lote (o corte é ${regras.corteCritica}, ela passa)`
+      }. ${
         c.apagaria ? `O que faria apagar: ${c.apagaria}. ` : ""
-      }A nota mais baixa foi em "${Object.entries(c.rubrica).sort((a, b) => (a[1] as number) - (b[1] as number))[0]?.[0]}". Vale o NIX reescrever o t1 antes do aprovo.${ROTULO_DEMO}`,
+      }A nota mais baixa foi em "${Object.entries(c.rubrica).sort((a, b) => (a[1] as number) - (b[1] as number))[0]?.[0]}". ${c.nota < regras.corteCritica ? "Vale o NIX reescrever o t1 antes do aprovo." : "Se sobrar tempo, vale o NIX olhar o t1 dela."}${ROTULO_DEMO}`,
       demanda: {
         titulo: `Reescrever carta: ${quem(contatos.get(pior.contactId))}`,
         cadeira: "verbo",

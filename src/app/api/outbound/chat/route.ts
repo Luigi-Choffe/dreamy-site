@@ -3,6 +3,7 @@ import { campaigns } from "@/content/outbound";
 import { logger } from "@/lib/observability/logger";
 import { aiAvailable, aiModelLabel, responderComoAgente } from "@/lib/outbound/ai";
 import { getSession } from "@/lib/outbound/auth";
+import { pedidoDaMesmaOrigem } from "@/lib/security/request";
 import { janelasConfiguradas, tetoConfigurado } from "@/lib/outbound/cartas-envio";
 import {
   buildAgentChatPrompt,
@@ -16,7 +17,8 @@ import { getOutboundEnv, sendDateKey } from "@/lib/outbound/config";
 import { dailyCap, usedTodayCount } from "@/lib/outbound/engine";
 import { evaluateGuardRails } from "@/lib/outbound/guardrails";
 import { meetingStats, wasSent } from "@/lib/outbound/metrics";
-import { openStore, type OutboundStore } from "@/lib/outbound/store";
+import { openStore } from "@/lib/outbound/store";
+import { storeDeLeitura, type LeituraDoStore } from "@/lib/outbound/store-leitura";
 import { TEAM, type SeatSlug } from "@/lib/outbound/team";
 import { demoDir } from "@/app/interno/outbound/data";
 
@@ -61,7 +63,7 @@ function parseHistorico(raw: ChatBody["historico"]): TurnoDoChat[] {
 }
 
 /** Tudo que os contextos dos agentes leem, de uma vez (leitura sem lock). */
-async function dadosDoChat(store: OutboundStore, now: Date): Promise<DadosDoChat> {
+async function dadosDoChat(store: LeituraDoStore, now: Date): Promise<DadosDoChat> {
   const env = getOutboundEnv();
   const [
     contacts,
@@ -120,6 +122,8 @@ async function dadosDoChat(store: OutboundStore, now: Date): Promise<DadosDoChat
 export async function POST(request: NextRequest) {
   const session = await getSession();
   if (!session) return json(401, { ok: false, code: "unauthorized" });
+  // Só a própria página chama esta rota: pedido de outra origem (um site aberto em outra aba) é recusado.
+  if (!pedidoDaMesmaOrigem(request.headers)) return json(403, { ok: false, code: "outra_origem" });
 
   const body = (await request.json().catch(() => null)) as ChatBody | null;
   const pergunta = typeof body?.pergunta === "string" ? body.pergunta.trim().slice(0, PERGUNTA_MAX) : "";
@@ -145,7 +149,9 @@ export async function POST(request: NextRequest) {
   const env = getOutboundEnv();
   const now = new Date();
   const dateKey = sendDateKey(now, env.utcOffset);
-  const store = openStore();
+  // Só leitura: pela leitura com memória (store-leitura.ts). Uma pergunta relia 22 coleções inteiras do
+  // banco, 8 delas duas vezes; agora sai da memória e só vai ao banco o que mudou.
+  const store = storeDeLeitura();
   const [sends, replies, deals, tasks, demands, suppressions, activities, state] = await Promise.all([
     store.sends(),
     store.replies(),

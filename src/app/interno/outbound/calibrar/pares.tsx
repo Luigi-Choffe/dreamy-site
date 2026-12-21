@@ -760,6 +760,9 @@ export function CalibradorDePares({
     const alvo = e.target as HTMLElement | null;
     if (alvo instanceof HTMLInputElement || alvo instanceof HTMLTextAreaElement || alvo instanceof HTMLSelectElement)
       return;
+    if (alvo?.isContentEditable) return;
+    // Janela aberta por cima (como usar, a temporada): os atalhos não escolhem o par escondido atrás.
+    if (alvo?.closest?.('[role="dialog"]') || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
     const tecla = e.key.toLowerCase();
     if (tecla === "a" || tecla === "1") {
       e.preventDefault();

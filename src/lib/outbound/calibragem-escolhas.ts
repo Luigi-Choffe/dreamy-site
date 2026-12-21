@@ -1,4 +1,5 @@
 import { REGRAS_CARTA } from "./regras-carta";
+import { comLapide, semLapide } from "./calibragem-lapides";
 import type { Letter, LetterEscolhaRapida, LetterVeredito } from "./types";
 
 /**
@@ -80,7 +81,12 @@ export function aplicarEscolhaRapida(
       em: ctx.em,
       por: ctx.por,
     };
-  const nova: Letter = { ...letter };
+  const semAsDele = escolhas[ctx.avaliador] === undefined;
+  const nova: Letter = semAsDele
+    ? letter.escolhasRapidas?.[ctx.avaliador]
+      ? comLapide({ ...letter }, ctx.avaliador, "escolhas", ctx.em)
+      : { ...letter }
+    : semLapide({ ...letter }, ctx.avaliador, "escolhas");
   if (Object.keys(escolhas).length > 0) nova.escolhasRapidas = escolhas;
   else delete nova.escolhasRapidas;
   const rows = [...letters];

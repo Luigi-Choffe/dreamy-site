@@ -420,7 +420,7 @@ export const interacaoSchema = z
   });
 export type InteracaoDoTema = z.infer<typeof interacaoSchema>;
 
-export const TIPOS_DE_PISTA = ["objeto", "testemunho", "documento", "foto", "pegada"] as const;
+export const TIPOS_DE_PISTA = ["objeto", "relato", "documento", "foto", "pegada"] as const;
 
 /** O mistério: pistas liberadas pelo trabalho, achadas na vila, e a acusação no fim. */
 export const casoSchema = z.object({

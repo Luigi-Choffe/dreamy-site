@@ -146,10 +146,25 @@ export function novoMessageId(enderecoDoRemetente: string, uuid: string = random
 
 const MESSAGE_ID_RE = /^<[^\s<>@]+@[^\s<>@]+>$/;
 
-/** "Re: <assunto do primeiro toque>", sem dobrar o prefixo. */
+/** Prefixos de resposta e de encaminhamento que os programas de e-mail põem no assunto (o Outlook em português usa RES: e ENC:). */
+const PREFIXO_DE_ASSUNTO_RE = /^(?:re|res|resp|enc|fw|fwd|aw|tr|rv)(?:\[\d+\])?\s*:\s*/i;
+
+/** O assunto sem os prefixos de resposta e encaminhamento acumulados ("RES: Re: Fwd: x" vira "x"). */
+export function assuntoSemPrefixo(assunto: string): string {
+  let limpo = assunto.trim();
+  while (PREFIXO_DE_ASSUNTO_RE.test(limpo)) limpo = limpo.replace(PREFIXO_DE_ASSUNTO_RE, "").trim();
+  return limpo;
+}
+
+/**
+ * "Re: <assunto>", sem dobrar o prefixo: "RES: uma ideia" (resposta vinda do Outlook em português) vira
+ * "Re: uma ideia", e não "Re: RES: uma ideia". Reconhece RE, RES, ENC, FW e Fwd, em qualquer caixa.
+ */
 export function assuntoDeResposta(assuntoDoPrimeiroToque: string): string {
   const limpo = assuntoDoPrimeiroToque.trim();
-  return /^re:\s/i.test(limpo) ? limpo : `Re: ${limpo}`;
+  if (/^re:\s/i.test(limpo) && !PREFIXO_DE_ASSUNTO_RE.test(limpo.replace(/^re:\s*/i, ""))) return limpo;
+  const semPrefixo = assuntoSemPrefixo(limpo);
+  return semPrefixo === "" ? "Re:" : `Re: ${semPrefixo}`;
 }
 
 export interface MensagemPessoalInput {

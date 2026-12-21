@@ -165,6 +165,14 @@ export function createPgStore(client: SqlClient, dir: string): OutboundStore {
     saveDemands: (rows) => saveCollection("demands", rows),
     agentActivities: () => collection<AgentActivity>("agentActivities"),
     saveAgentActivities: (rows) => saveCollection("agentActivities", rows),
+    async appendAgentActivity(row) {
+      // Só esta linha (como `upsertSend`): o `seq` novo a põe no fim da coleção, que é a ordem do diário.
+      await client.query(
+        `INSERT INTO outbound_documents (collection, id, data) VALUES ('agentActivities', $1, $2::jsonb)
+         ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data`,
+        [row.id, JSON.stringify(row)],
+      );
+    },
     briefings: () => collection<AiBriefing>("briefings"),
     saveBriefings: (rows) => saveCollection("briefings", rows),
     workspaceSettings: () => collection<WorkspaceSettings>("settings"),
@@ -212,14 +220,34 @@ export function createPgStore(client: SqlClient, dir: string): OutboundStore {
 
 // ─── Lock distribuído (mesma semântica do lockfile: TTL + roubo de lock órfão) ──
 
+/**
+ * Pega o lock se ele está livre, vencido ou JÁ É DESTE DONO. O último caso cobre a resposta perdida: o
+ * INSERT entra no banco, a rede cai antes da resposta e a repetição (`withNetworkRetry`) encontra a
+ * própria linha. Sem o `OR holder = ...` ela não devolvia linha, o dono achava que não tinha pegado e
+ * ficava 10 min esperando o lock que era dele.
+ */
 export async function acquireDbLock(client: SqlClient, name: string, holder: string, ttlMs: number): Promise<boolean> {
   const rows = await client.query<{ name: string }>(
     `INSERT INTO outbound_locks (name, holder, expires_at)
      VALUES ($1, $2, now() + ($3::text || ' milliseconds')::interval)
      ON CONFLICT (name) DO UPDATE
        SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
-       WHERE outbound_locks.expires_at < now()
+       WHERE outbound_locks.expires_at < now() OR outbound_locks.holder = EXCLUDED.holder
      RETURNING name`,
+    [name, holder, String(ttlMs)],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Renova o prazo do lock enquanto o dono ainda trabalha. Devolve `false` quando a linha não é mais deste
+ * dono (o prazo venceu e outro comando assumiu): quem perdeu o lock NÃO pode mais gravar.
+ */
+export async function renewDbLock(client: SqlClient, name: string, holder: string, ttlMs: number): Promise<boolean> {
+  const rows = await client.query<{ name: string }>(
+    `UPDATE outbound_locks SET expires_at = now() + ($3::text || ' milliseconds')::interval
+      WHERE name = $1 AND holder = $2
+      RETURNING name`,
     [name, holder, String(ttlMs)],
   );
   return rows.length > 0;

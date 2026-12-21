@@ -340,6 +340,24 @@ describe("mensagemDaResposta: mesma conversa", () => {
     ]);
   });
 
+  it("o Message-ID do lead vai nos cabeçalhos COMO VEIO (maiúsculas), e RES: do Outlook não vira Re: RES:", () => {
+    const msg = mensagemDaResposta({
+      item: resposta({
+        messageId: "<bn8pr01mb0004@empresa-exemplo.com.br>",
+        messageIdOriginal: "<BN8PR01MB0004@Empresa-Exemplo.com.br>",
+        assunto: "RES: conferência no recebimento",
+      }),
+      contato: contato(),
+      sends: [envio()],
+      letters: [carta],
+      corpo: "Fala Joana, tudo bem?",
+      messageId: "<nova@remetente-exemplo.com.br>",
+    });
+    expect(msg.inReplyTo).toBe("<BN8PR01MB0004@Empresa-Exemplo.com.br>");
+    expect(msg.references).toEqual(["<t1@remetente-exemplo.com.br>", "<BN8PR01MB0004@Empresa-Exemplo.com.br>"]);
+    expect(msg.subject).toBe("Re: conferência no recebimento");
+  });
+
   it("chave de reserva do vigia (sem Message-ID) não vai em cabeçalho", () => {
     const msg = mensagemDaResposta({
       item: resposta({ messageId: "<sem-id-abc@caixa.local>" }),

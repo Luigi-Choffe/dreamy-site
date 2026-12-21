@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { addDaysToDateKey, sendDateKey } from "./config";
 import { caixaPausada, ehDiaUtil, somarDiasUteis } from "./cartas-envio";
 import { applyStageMove, ensureFollowUpTask, isAutoStage, stageIndex } from "./crm-core";
-import { mensagemPessoal, type MailChannelError, type MailMessage } from "./mailbox";
+import { assuntoDeResposta, mensagemPessoal, type MailChannelError, type MailMessage } from "./mailbox";
+import { chaveDeEmail } from "./store-common";
 import type {
   Contact,
   CrmTask,
@@ -767,7 +768,8 @@ export function mensagemDaResposta(input: {
     )
     .sort((a, b) => (a.sentAt ?? a.scheduledAt ?? "").localeCompare(b.sentAt ?? b.scheduledAt ?? ""))
     .map((s) => s.messageId as string);
-  const doLead = messageIdReal(item.messageId) ? item.messageId : undefined;
+  // Para os cabeçalhos vale o id como a pessoa o mandou; o normalizado (minúsculas) é só para comparar.
+  const doLead = messageIdReal(item.messageId) ? (item.messageIdOriginal ?? item.messageId) : undefined;
   const cadeia = [...new Set([...nossos, ...(doLead ? [doLead] : [])])];
   const assuntoDaCarta = item.letterId
     ? input.letters.find((l) => l.id === item.letterId)?.toques[0]?.assunto
@@ -776,7 +778,7 @@ export function mensagemDaResposta(input: {
   const primeiro = cadeia[0];
   return mensagemPessoal({
     para: input.contato.email,
-    assunto: `Re: ${assunto}`,
+    assunto: assuntoDeResposta(assunto),
     corpo: validarCorpo(input.corpo),
     messageId: input.messageId,
     ...(primeiro
@@ -867,7 +869,9 @@ export function bloqueioDaResposta(item: InboxItem, estado: EstadoDaTrava): stri
   }
   if (item.tratamento) return "Esta resposta já foi resolvida (enviada ou respondida pelo Gmail).";
   if (!estado.contato) return "O contato desta resposta não está mais na base.";
-  if (estado.contato.status === "suppressed" || estado.suprimidos.has(estado.contato.email.trim().toLowerCase())) {
+  // Supressão compara pela `chaveDeEmail`: a mesma caixa escrita de outro jeito continua fora.
+  const suprimidos = new Set([...estado.suprimidos].map(chaveDeEmail));
+  if (estado.contato.status === "suppressed" || suprimidos.has(chaveDeEmail(estado.contato.email))) {
     return "O contato está na lista de supressão (pediu para sair): nada é enviado.";
   }
   return undefined;

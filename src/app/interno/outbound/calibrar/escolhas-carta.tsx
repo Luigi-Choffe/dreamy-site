@@ -1,9 +1,10 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { LetterEscolhaRapida, LetterIdeia } from "@/lib/outbound/types";
 import { cn } from "@/lib/utils/cn";
 import { gravarEscolhaRapidaAction } from "./actions";
+import { voltarCampo } from "./fluxo";
 
 /**
  * Guia v4, Calibrador carta única (calibragem-04): "Qual assunto você abriria?"
@@ -62,10 +63,27 @@ export function EscolhasDaCarta({
 }) {
   const id = useId();
   const [erro, setErro] = useState("");
+  // A escolha mais recente da tela e o número do último pedido de cada campo: a falha de um pedido só
+  // desfaz o campo DELE, e só se nenhum toque mais novo veio depois.
+  const escolhaRef = useRef(escolha);
+  useEffect(() => {
+    escolhaRef.current = escolha;
+  }, [escolha]);
+  const pedidos = useRef({ assunto: 0, ideia: 0 });
   if ((!assuntos || assuntos.length !== 3) && (!ideias || ideias.length === 0)) return null;
   const ordem = ordemEstavel(3, `${letterId}:${avaliador}`);
 
   const gravar = async (campo: "assunto" | "ideia", valor: number | "nenhum" | null, anterior: EscolhaNaTela) => {
+    pedidos.current[campo] += 1;
+    const pedido = pedidos.current[campo];
+    /**
+     * Volta só o campo que falhou. Antes a tela inteira voltava ao retrato de antes do toque: falhar o
+     * assunto apagava da tela a ideia que tinha sido gravada com sucesso nesse meio-tempo.
+     */
+    const desfazerOCampo = () => {
+      if (pedidos.current[campo] !== pedido) return;
+      aoMudar(voltarCampo(escolhaRef.current, anterior, campo));
+    };
     setErro("");
     const dados = new FormData();
     dados.set("operacao", JSON.stringify({ letterId, campo, valor }));
@@ -74,11 +92,11 @@ export function EscolhasDaCarta({
     try {
       const r = await gravarEscolhaRapidaAction(dados);
       if (!r.ok) {
-        aoMudar(anterior);
+        desfazerOCampo();
         setErro(r.error ?? "Não deu para gravar a escolha. Tente de novo.");
       }
     } catch {
-      aoMudar(anterior);
+      desfazerOCampo();
       setErro("Sem resposta do servidor. Confira se o app continua rodando e toque de novo.");
     }
   };
@@ -91,10 +109,13 @@ export function EscolhasDaCarta({
     if (novoValor === null) delete nova[campo];
     else if (campo === "assunto") nova.assunto = novoValor as EscolhaNaTela["assunto"];
     else nova.ideia = novoValor as number;
+    escolhaRef.current = nova;
     aoMudar(nova);
     void gravar(campo, novoValor, anterior);
     if (novoValor !== null && botao) aoReagir?.(campo, botao);
   };
+
+  const jaEscolheuIdeia = escolha.ideia !== undefined;
 
   const CHIP = cn(
     "inline-flex min-h-10 w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-small font-semibold",
@@ -217,14 +238,21 @@ export function EscolhasDaCarta({
                     <div className="min-w-0 flex-1 basis-64">
                       <p className="flex flex-wrap items-center gap-2">
                         <span className={ROTULO}>Ideia {i + 1}</span>
-                        {ideia.escolhida ? (
-                          <span className="rounded-full bg-foreground px-2 py-0.5 text-[0.65rem] font-bold text-background">
+                        {/* Qual ideia virou a carta e a nota do redator só aparecem DEPOIS da escolha dela:
+                            antes, as duas marcas diziam qual era a "certa" e a preferência deixava de ser dela. */}
+                        {jaEscolheuIdeia && ideia.escolhida ? (
+                          <span
+                            data-ideia-da-carta
+                            className="rounded-full bg-foreground px-2 py-0.5 text-[0.65rem] font-bold text-background"
+                          >
                             a da carta
                           </span>
                         ) : null}
-                        <span className="text-xs text-foreground-subtle tabular-nums">
-                          caramba {String(ideia.caramba).replace(".", ",")} de 10
-                        </span>
+                        {jaEscolheuIdeia ? (
+                          <span className="text-xs text-foreground-subtle tabular-nums">
+                            caramba {String(ideia.caramba).replace(".", ",")} de 10
+                          </span>
+                        ) : null}
                       </p>
                       <p className="mt-1 text-small leading-relaxed font-semibold text-foreground">{ideia.oQue}</p>
                       <p className="mt-1 text-xs leading-relaxed text-foreground-muted">

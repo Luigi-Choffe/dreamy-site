@@ -20,7 +20,13 @@ import { evaluateGuardRails } from "../../src/lib/outbound/guardrails";
 import { createResendClient, ResendApiError } from "../../src/lib/outbound/resend";
 import type { ResendClient } from "../../src/lib/outbound/resend";
 import { openStore, runExclusive } from "../../src/lib/outbound/store";
-import { applySync, chunk, consultaExpirada, isPollable } from "../../src/lib/outbound/sync-core";
+import {
+  applySync,
+  campanhasDaReguaDeBounce,
+  chunk,
+  consultaExpirada,
+  isPollable,
+} from "../../src/lib/outbound/sync-core";
 import type { SendRecord } from "../../src/lib/outbound/types";
 
 /**
@@ -186,7 +192,9 @@ async function main() {
   // Guard-rail por campanha: bounce ≥ 3% com amostra mínima pausa a campanha e cancela agendados.
   const runtimeBySlug = new Map(runtimes.map((r) => [r.slug, r]));
   const campanhasPausadas: string[] = [];
-  for (const slug of new Set(updatedSends.map((s) => s.campaignSlug))) {
+  // Lote de carta única não é campanha do motor antigo: `campanhasDaReguaDeBounce` deixa "cartas:<lote>" de
+  // fora (antes um bounce de carta gravava uma pausa fantasma para esse slug).
+  for (const slug of campanhasDaReguaDeBounce(updatedSends)) {
     let runtime = runtimeBySlug.get(slug);
     const rails = evaluateGuardRails(updatedSends, slug, runtime?.bounceCheckpoint);
     if (!rails.bounceTripped) continue;

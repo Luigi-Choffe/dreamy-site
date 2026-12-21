@@ -95,7 +95,8 @@ function pedir(body: unknown) {
     new NextRequest("http://localhost/api/outbound/chat", {
       method: "POST",
       body: JSON.stringify(body),
-      headers: { "content-type": "application/json" },
+      // O navegador manda a origem em todo POST da própria página; a rota recusa pedido sem ela.
+      headers: { "content-type": "application/json", origin: "http://localhost", host: "localhost" },
     }),
   );
 }

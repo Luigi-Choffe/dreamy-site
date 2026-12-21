@@ -89,7 +89,8 @@ export async function cancelScheduledSends(
   let rewound = 0;
 
   for (const send of sends) {
-    if (send.status !== "scheduled" || !match(send)) continue;
+    // Registro de carta única (canal "mailbox") não é agendamento do Resend: nunca é cancelado nem rebobinado aqui.
+    if (send.status !== "scheduled" || send.canal === "mailbox" || !match(send)) continue;
     try {
       if (client && send.resendEmailId) await client.cancelEmail(send.resendEmailId);
       send.status = "canceled";

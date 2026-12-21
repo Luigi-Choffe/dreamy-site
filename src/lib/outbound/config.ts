@@ -24,7 +24,25 @@ export interface OutboundEnv {
   utcOffset: string;
   window: SendWindow;
   dailyCapEnv: number | null;
+  /**
+   * Trava dura do motor ANTIGO (campanhas pelo Resend): só `OUTBOUND_RESEND_ATIVO` com o valor exato `1`
+   * liga. Ausente ou qualquer outro valor: o plano do motor antigo recusa e o `outbound:send` não envia.
+   * Opcional no tipo para que um ambiente montado à mão sem o campo conte como DESLIGADO.
+   */
+  resendAtivo?: boolean;
 }
+
+/**
+ * O motor antigo está ligado neste ambiente? Só com `OUTBOUND_RESEND_ATIVO` valendo exatamente `1`.
+ * O molde antigo foi encerrado e a base dele descansa (descanso.ts): religar é decisão do dono, nunca
+ * de agente, do console ou de um agendador que ficou instalado.
+ */
+export function motorAntigoAtivo(env: Record<string, string | undefined> = process.env): boolean {
+  return env.OUTBOUND_RESEND_ATIVO?.trim() === "1";
+}
+
+export const MOTOR_ANTIGO_DESLIGADO =
+  "motor antigo (campanhas pelo Resend) desligado por decisão do dono: nada sai por ele. Religar é decisão do dono, com a variável OUTBOUND_RESEND_ATIVO no .env.local (explicada no .env.example)";
 
 function parseWindow(raw: string | undefined): SendWindow {
   const fallback: SendWindow = { startMin: 9 * 60, endMin: 17 * 60 + 30 };
@@ -85,6 +103,7 @@ export function getOutboundEnv(): OutboundEnv {
     utcOffset: process.env.OUTBOUND_UTC_OFFSET?.trim() || "-03:00",
     window: parseWindow(process.env.OUTBOUND_SEND_WINDOW),
     dailyCapEnv: Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : null,
+    resendAtivo: motorAntigoAtivo(),
   };
 }
 

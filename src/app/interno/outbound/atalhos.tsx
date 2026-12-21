@@ -27,8 +27,10 @@ export function AtalhosDoConsole({ hrefs }: { hrefs: string[] }) {
         return;
       }
 
-      if (e.altKey && !e.ctrlKey && !e.metaKey && !digitando && e.key >= "1" && e.key <= "9") {
-        const href = hrefs[Number(e.key) - 1];
+      // `e.code`, não `e.key`: no Mac, Option+1 entrega outro caractere ("¡") e o atalho nunca casava.
+      const digito = /^Digit([1-9])$/.exec(e.code)?.[1];
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !digitando && digito) {
+        const href = hrefs[Number(digito) - 1];
         if (href) {
           e.preventDefault();
           router.push(href);

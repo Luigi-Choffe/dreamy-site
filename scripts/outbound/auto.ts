@@ -8,6 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { logger } from "../../src/lib/observability/logger";
+import { motorAntigoAtivo } from "../../src/lib/outbound/config";
 import { openStore, runExclusive } from "../../src/lib/outbound/store";
 import { gerarToquesPreviosNoStore } from "../../src/lib/outbound/toque-previo";
 import { buildPlan, linhasAlertaAprovacao } from "./plan";
@@ -47,8 +48,13 @@ async function main() {
 
   const store = openStore();
   const state = await store.state();
+  // Motor antigo desligado pelo dono (falha 24): é "nada a fazer", não erro. O ciclo segue (relatório e
+  // toques) sem tentar enviar e sem alertar por aprovação de campanha que não vai rodar mesmo.
+  const motorLigado = motorAntigoAtivo();
   if (dryRun) {
     console.log("\n── outbound:auto · envio PULADO (--dry-run) ──");
+  } else if (!motorLigado) {
+    console.log("\n── outbound:auto · envio PULADO: motor antigo desligado por decisão do dono (nada a fazer) ──");
   } else if (!state.armed) {
     console.log("\n── outbound:auto · envio PULADO: automação desarmada (pnpm outbound:arm arm --confirm) ──");
   } else if (state.breakerTrippedAt) {
@@ -83,12 +89,12 @@ async function main() {
 
   // Alerta destacado no FIM do ciclo (só leitura): campanha "ready" com inscritos
   // presos por aprovação ausente/invalidada não pode passar batida no log do dia.
-  const alertas = linhasAlertaAprovacao(await buildPlan());
+  const alertas = motorLigado ? linhasAlertaAprovacao(await buildPlan()) : [];
   if (alertas.length > 0) {
     console.log("\n── outbound:auto · ALERTAS ──");
     for (const linha of alertas) console.log(linha);
   }
-  logger.info("outbound.auto.done", { dryRun, armed: state.armed, alertasAprovacao: alertas.length });
+  logger.info("outbound.auto.done", { dryRun, armed: state.armed, motorLigado, alertasAprovacao: alertas.length });
 }
 
 main().catch((err) => {

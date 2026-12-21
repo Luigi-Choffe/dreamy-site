@@ -101,6 +101,23 @@ export function JanelaDaTemporada({
     fecharRef.current = aoFechar;
   }, [aoFechar]);
 
+  // O que está ATRÁS da janela fica inerte (sem foco, sem clique, fora do leitor de tela): com o foco no
+  // <body>, o Tab alcançava a carta escondida. As janelas vivem direto no <body> (portal); todo o resto do
+  // <body> é o fundo. Outras janelas, cutscenes e avisos ao vivo ficam de fora.
+  useEffect(() => {
+    if (!montado) return;
+    const fundo = [...document.body.children].filter(
+      (el): el is HTMLElement =>
+        el instanceof HTMLElement &&
+        !el.matches('[role="dialog"], [data-cinema], [aria-live], script, style, link, next-route-announcer') &&
+        !el.hasAttribute("inert"),
+    );
+    for (const el of fundo) el.setAttribute("inert", "");
+    return () => {
+      for (const el of fundo) el.removeAttribute("inert");
+    };
+  }, [montado]);
+
   useEffect(() => {
     if (!montado) return;
     registrar(tipo, 1);

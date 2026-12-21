@@ -10,6 +10,7 @@ import {
   type Estimativa,
   type OpcoesDePreferencias,
 } from "./calibragem";
+import { comLapide, semLapide } from "./calibragem-lapides";
 import {
   AVALIADOR_PADRAO,
   LETTER_ATRIBUTOS,
@@ -45,7 +46,12 @@ const LIMITE_FRASES_POR_LADO = 40;
 
 /** O mínimo de uma carta que o modo por pares precisa. */
 export type CartaDePar = Pick<Letter, "id" | "lote" | "contactId" | "estrategia" | "toques"> &
-  Partial<Pick<Letter, "par" | "variante" | "atributos" | "escolhasPar" | "status" | "createdAt" | "simulada">>;
+  Partial<
+    Pick<
+      Letter,
+      "par" | "variante" | "atributos" | "escolhasPar" | "notasDesfeitas" | "status" | "createdAt" | "simulada"
+    >
+  >;
 
 /* ─── Os pares do lote ────────────────────────────────────────────────────── */
 
@@ -326,7 +332,10 @@ export function aplicarEscolhasDePar<T extends CartaDePar>(
     const { [avaliador]: _antiga, ...outras } = l.escolhasPar ?? {};
     const todas = nova ? { ...outras, [avaliador]: nova } : outras;
     const { escolhasPar: _todas, ...resto } = l;
-    return (Object.keys(todas).length > 0 ? { ...resto, escolhasPar: todas } : resto) as T;
+    const comEscolhas = (Object.keys(todas).length > 0 ? { ...resto, escolhasPar: todas } : resto) as T;
+    // Desfazer deixa a lápide (a subida do Calibrador local desfaz a escolha do banco); escolha nova a tira.
+    if (nova) return semLapide(comEscolhas, avaliador, "par");
+    return _antiga ? comLapide(comEscolhas, avaliador, "par", carimbo.em) : comEscolhas;
   });
   return out;
 }

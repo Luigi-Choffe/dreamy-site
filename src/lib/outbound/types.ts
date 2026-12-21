@@ -576,6 +576,16 @@ export interface LetterFraseMarcada {
   marca: LetterMarcaFrase;
 }
 
+/**
+ * Lápides do Calibrador (calibragem-lapides.ts): quando o avaliador DESFEZ cada tipo de registro (ISO).
+ * Serve só à união entre a pasta do Calibrador local e o banco: sem ela, a nota desfeita voltava.
+ */
+export interface LetterDesfeitas {
+  nota?: string;
+  escolhas?: string;
+  par?: string;
+}
+
 export interface LetterEscolhaPar {
   resultado: LetterResultadoPar;
   /** Id da outra carta do par. */
@@ -653,6 +663,8 @@ export interface Letter {
    * `avaliacao`: `avaliacoesDe` (calibragem.ts) migra na leitura, sem script de banco.
    */
   avaliacoes?: Record<string, LetterAvaliacao>;
+  /** O que cada avaliador desfez, e quando (chave = nome). Ver `LetterDesfeitas`. */
+  notasDesfeitas?: Record<string, LetterDesfeitas>;
   /**
    * Mensagem curta para o LinkedIn (até 200 caracteres, sem link, travessão nem
    * emoji), na mesma voz e com o mesmo gatilho do t1: diz que mandou um e-mail.
@@ -802,8 +814,13 @@ export interface InboxItem {
    * texto da resposta automática. "bounce": vazio.
    */
   texto: string;
-  /** `Message-ID` da mensagem recebida (com os sinais de menor e maior). Chave de dedupe. */
+  /** `Message-ID` da mensagem recebida (com os sinais de menor e maior), em minúsculas. Chave de dedupe e de busca. */
   messageId: string;
+  /**
+   * O mesmo id COMO VEIO no cabeçalho, gravado só quando difere do normalizado. É o que vai em
+   * `In-Reply-To` e `References` da resposta ao lead: o id é sensível a maiúsculas.
+   */
+  messageIdOriginal?: string;
   tipo: InboxTipo;
   /** Precisa de olho humano: dúvida entre descadastro e resposta comum, ou bounce sem código legível. */
   revisar: boolean;

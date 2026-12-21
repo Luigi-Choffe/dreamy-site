@@ -90,7 +90,7 @@ export async function responderAoLeadAction(_prev: EstadoForm | null, formData: 
       }
       const r = await enviarResposta(
         // Na demo nada sai: a trava do .env.local é do envio real.
-        { ...deps, canal, remetente, travaAtiva: isDemo ? () => true : () => travaDoEnvLocal() },
+        { ...deps, canal, remetente, travaAtiva: isDemo ? () => true : () => travaDoEnvLocal(), demo: isDemo },
         { inboxId, por, classe, ...(corpo !== undefined ? { corpo } : {}) },
       );
       if (r.status !== "sent") throw new Error(r.mensagem);

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getOutboundEnv, sendDateKey } from "./config";
 import type { OutboundStore } from "./store";
+import { chaveDeEmail } from "./store-common";
 import type { Contact, CrmTask, Enrollment, Letter, Reply, SendRecord, Suppression } from "./types";
 
 /**
@@ -177,7 +178,7 @@ export function candidatosToqueDeCarta(input: {
 }): CandidatoToqueDeCarta[] {
   const byId = new Map(input.contacts.map((c) => [c.id, c]));
   const cartas = new Map(input.letters.filter(temMensagem).map((l) => [l.id, l]));
-  const suprimidos = new Set(input.suppressions.map((s) => s.email.trim().toLowerCase()));
+  const suprimidos = new Set(input.suppressions.map((s) => chaveDeEmail(s.email)));
   const responderam = new Set(input.replies.map((r) => r.contactId));
   const vistas = new Set<string>();
   const out: CandidatoToqueDeCarta[] = [];
@@ -187,7 +188,7 @@ export function candidatosToqueDeCarta(input: {
     if (!letter || letter.simulada === true || vistas.has(letter.id)) continue;
     const contact = byId.get(send.contactId);
     if (!contact || contact.status !== "active") continue;
-    if (suprimidos.has(contact.email.trim().toLowerCase()) || responderam.has(contact.id)) continue;
+    if (suprimidos.has(chaveDeEmail(contact.email)) || responderam.has(contact.id)) continue;
     if (!linkedinUrl(contact)) continue;
     const quando = send.sentAt ?? send.scheduledAt;
     if (!quando) continue;

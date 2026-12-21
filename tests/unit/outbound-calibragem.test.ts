@@ -466,6 +466,20 @@ describe("anonimizar", () => {
     expect(limpo).toBe("Fale em [CONTATO], veja [CONTATO] ou ligue [CONTATO].");
   });
 
+  it("sigla curta do nome da empresa some quando aparece em maiúsculas; a sigla societária não conta", () => {
+    const sigla = identidadesDe([{ id: "c-2", nome: "Paulo", empresa: "ABC Logística S.A." }]).get("c-2")!;
+    expect(anonimizar("Paulo, a ABC cresceu e a SA do grupo também. O abc da operação.", sigla)).toBe(
+      "[NOME], a [EMPRESA] cresceu e a SA do grupo também. O abc da operação.",
+    );
+  });
+
+  it("sobrenome que também é palavra comum só some com inicial maiúscula", () => {
+    const comum = identidadesDe([{ id: "c-3", nome: "Marcos", sobrenome: "Dias", empresa: "Aurora" }]).get("c-3")!;
+    expect(anonimizar("Marcos Dias, volto em dois dias. marcos responde rápido.", comum)).toBe(
+      "[NOME], volto em dois dias. marcos responde rápido.",
+    );
+  });
+
   it("empresa de outro lead só some com inicial maiúscula", () => {
     const limpo = anonimizar("Na Vale isso vale a pena.", identidade, ["Vale S.A."]);
     expect(limpo).toBe("Na [EMPRESA] isso vale a pena.");
@@ -716,7 +730,7 @@ describe("fluxo do Calibrador", () => {
     expect(passo(decidida, { tipo: "pular" }).fluxo).toBe(decidida);
   });
 
-  it("desfazer a última devolve a carta e manda apagar a nota no store", () => {
+  it("desfazer sem veredito na tela VOLTA para a carta anterior, com a nota no lugar (nada sai do store)", () => {
     const avaliada = andar(
       fluxoInicial(cartas),
       { tipo: "veredito", veredito: "nao_enviaria" },
@@ -724,19 +738,31 @@ describe("fluxo do Calibrador", () => {
       { tipo: "proxima" },
     ).fluxo;
     const r = passo(avaliada, { tipo: "desfazer" });
-    expect(r.gravar).toEqual([{ letterId: "a", avaliacao: null }]);
+    expect(r.gravar).toEqual([]);
     expect(r.fluxo.fila).toEqual(["a", "b", "c"]);
     expect(r.fluxo.feitas).toEqual([]);
-    expect(r.fluxo.avaliacoes.a).toBeUndefined();
-    // O que ele digitou não se perde; o veredito, sim.
+    expect(r.fluxo.avaliacoes.a).toMatchObject({ veredito: "nao_enviaria", comentario: "frio" });
     expect(r.fluxo.rascunho).toEqual({
-      veredito: null,
+      veredito: "nao_enviaria",
       motivos: [],
       comentario: "frio",
       versao: null,
       toques: {},
       versoesDosToques: {},
     });
+    // Desfazer de novo tira o veredito, mas a nota com o comentário FICA no store (antes ia `null`).
+    const dois = passo(r.fluxo, { tipo: "desfazer" });
+    expect(dois.gravar).toEqual([
+      { letterId: "a", avaliacao: { veredito: "nao_enviaria", motivos: [], comentario: "frio" } },
+    ]);
+    expect(dois.fluxo.rascunho).toMatchObject({ veredito: null, comentario: "frio" });
+    expect(dois.fluxo.avaliacoes.a).toMatchObject({ comentario: "frio" });
+    // Com o texto dela na tela e sem veredito, pular e voltar esperam: sair jogaria o texto fora.
+    expect(passo(dois.fluxo, { tipo: "pular" }).fluxo).toBe(dois.fluxo);
+    expect(passo(dois.fluxo, { tipo: "desfazer" }).fluxo).toBe(dois.fluxo);
+    // Escolher o veredito de novo regrava a nota inteira.
+    const refeita = passo(dois.fluxo, { tipo: "veredito", veredito: "enviaria" });
+    expect(refeita.gravar[0]?.avaliacao).toEqual({ veredito: "enviaria", motivos: [], comentario: "frio" });
   });
 
   it("desfazer com veredito na tela limpa só esse veredito", () => {
@@ -748,16 +774,17 @@ describe("fluxo do Calibrador", () => {
     expect(passo(fluxoInicial(cartas), { tipo: "desfazer" }).gravar).toEqual([]);
   });
 
-  it('"eu escreveria assim" sem veredito vira não enviaria, e ele pode trocar', () => {
+  it('"eu escreveria assim" sem veredito NÃO infere o veredito: a versão espera a escolha dela', () => {
     const versao = { assunto: "novo", corpo: "Texto dele." };
     const r = andar(fluxoInicial(cartas), { tipo: "abrirEditor" }, { tipo: "salvarVersao", versao });
     expect(r.fluxo.editando).toBe(false);
-    expect(r.fluxo.rascunho).toMatchObject({ veredito: "nao_enviaria", versao });
-    expect(r.gravar).toEqual([
-      { letterId: "a", avaliacao: { veredito: "nao_enviaria", motivos: [], versaoLuigi: versao } },
-    ]);
-    const trocou = passo(r.fluxo, { tipo: "veredito", veredito: "enviaria" });
-    expect(trocou.gravar[0]?.avaliacao).toEqual({ veredito: "enviaria", motivos: [], versaoLuigi: versao });
+    expect(r.fluxo.rascunho).toMatchObject({ veredito: null, versao });
+    // Sem veredito não há nota para gravar: nada vai para o store (e a tela não diz "salva").
+    expect(r.gravar).toEqual([]);
+    // Enquanto isso, a carta não pode ser pulada (a versão iria embora).
+    expect(passo(r.fluxo, { tipo: "pular" }).fluxo).toBe(r.fluxo);
+    const escolheu = passo(r.fluxo, { tipo: "veredito", veredito: "enviaria" });
+    expect(escolheu.gravar[0]?.avaliacao).toEqual({ veredito: "enviaria", motivos: [], versaoLuigi: versao });
   });
 
   it("com o editor aberto, veredito, próxima e desfazer esperam", () => {

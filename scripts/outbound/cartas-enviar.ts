@@ -34,6 +34,7 @@ import {
   aprovarLote,
   exigirConfirmacaoDoLuigi,
   exigirTerminal,
+  exigirTerminalDoDono,
   type HistoricoDeCampanhas,
 } from "../../src/lib/outbound/cartas-aprovacao";
 import {
@@ -59,7 +60,8 @@ import {
 import { getOutboundEnv } from "../../src/lib/outbound/config";
 import { assertMailboxReady, createSmtpChannel, getMailboxEnv } from "../../src/lib/outbound/mailbox";
 import { travaDoEnvLocal } from "../../src/lib/outbound/resposta";
-import { openStore, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
+import { lerBatimento } from "../../src/lib/outbound/caixa-vigia";
+import { openStore, outboundDir, runExclusive, type OutboundStore } from "../../src/lib/outbound/store";
 import { gerarToquesPreviosNoStore } from "../../src/lib/outbound/toque-previo";
 import type { Contact, Letter } from "../../src/lib/outbound/types";
 
@@ -238,7 +240,12 @@ export function imprimirPlano(
 }
 
 async function confirmarNoTerminal(): Promise<boolean> {
-  if (!process.stdin.isTTY) return true;
+  // Sem terminal não há quem digite: recusa. (O gatilho agendado roda com --yes, depois de o lote ter sido
+  // aprovado pelo dono no terminal, e não passa por aqui.) Antes devolvia `true` e enviava sem confirmação.
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error("✖ Sem terminal interativo não há confirmação: nada foi enviado. (O gatilho agendado usa --yes.)");
+    return false;
+  }
   const { createInterface } = await import("node:readline/promises");
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const resposta = await rl.question('  Digite "ENVIAR" para confirmar o envio real: ');
@@ -290,7 +297,11 @@ export async function cmdEnviar(values: {
   if (pausa)
     logger.info("outbound.cartas.enviar.pausado", { em: pausa.em, por: pausa.por, confirm: Boolean(values.confirm) });
   if (plano.bloqueio) console.log(`\n  Nada sai agora: ${plano.bloqueio}.`);
-  else if (vigia && plano.itens.length > 0) console.log(`\n  Nada sai agora: ${vigia.motivo}.`);
+  else if (vigia?.tipo === "atrasado" && plano.itens.length > 0) console.log(`\n  Nada sai agora: ${vigia.motivo}.`);
+  else if (vigia && plano.itens.length > 0) {
+    // "aguardando" aqui olha o último envio da caixa INTEIRA; a execução confere por empresa do destinatário.
+    console.log(`\n  Pode esperar a leitura do vigia: ${vigia.motivo}. A execução confere por destinatário.`);
+  }
 
   if (!values.confirm) {
     const caixa = getMailboxEnv();
@@ -323,10 +334,13 @@ export async function cmdEnviar(values: {
     console.log("\nNada a enviar nesta execução.");
     return;
   }
-  if (vigia) {
+  // Só o vigia ATRASADO pára o gatilho aqui. O "aguardando" desta pré-checagem não sabe quem é o próximo
+  // destinatário (olha o último envio da caixa inteira) e pulava gatilhos inteiros por um envio a OUTRA
+  // empresa: quem decide é a execução, que confere dentro do lock, por empresa, a cada e-mail.
+  if (vigia?.tipo === "atrasado") {
     console.log("\nNada a enviar nesta execução: o vigia da caixa não está em dia.");
-    logger[vigia.tipo === "atrasado" ? "error" : "info"]("outbound.cartas.enviar.vigia", { tipo: vigia.tipo });
-    if (vigia.tipo === "atrasado") process.exitCode = 1;
+    logger.error("outbound.cartas.enviar.vigia", { tipo: vigia.tipo });
+    process.exitCode = 1;
     return;
   }
   if (!values.yes && !(await confirmarNoTerminal())) {
@@ -349,6 +363,8 @@ export async function cmdEnviar(values: {
     esperar: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     exclusivo: (fn) => runExclusive("cartas-enviar", fn),
     travaAtiva: () => travaDoEnvLocal(),
+    // Batimento LOCAL do vigia: exigido para todo toque seguinte (arquivo desta máquina, sem custo de banco).
+    batimentoDoVigia: () => lerBatimento(outboundDir()),
     aoAvancar: (linha) => console.log(`  ${new Date().toISOString().slice(11, 19)}Z  ${linha}`),
   });
 
@@ -411,6 +427,10 @@ export async function cmdPendentes(values: { resolver?: string }): Promise<void>
     return;
   }
 
+  // Resolver pendente decide se um e-mail saiu ou volta a ser elegível: é do dono, no terminal.
+  if (modo !== undefined) {
+    exigirTerminalDoDono(Boolean(process.stdin.isTTY && process.stdout.isTTY), "Resolver envios pendentes");
+  }
   if (modo === undefined) {
     const contatos = new Map((await store.contacts()).map((c) => [c.id, c]));
     console.log(`${pendentes.length} envio(s) pending da caixa própria (execução interrompida no meio de um envio):`);
@@ -460,6 +480,7 @@ export async function cmdRetomar(values: { confirm?: boolean }): Promise<void> {
     console.log("Dry-run: nada mudou. Para soltar a trava: pnpm outbound:cartas retomar --confirm");
     return;
   }
+  exigirTerminalDoDono(Boolean(process.stdin.isTTY && process.stdout.isTTY), "Retomar o envio de cartas");
   await runExclusive("cartas-retomar", async () => {
     const state = await store.state();
     const pausa = pausaDasCartas(state);

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireSession } from "@/lib/outbound/auth";
+import { pedidoDaMesmaOrigem } from "@/lib/security/request";
 import { gravarTemporada } from "../../gravar-temporada";
 
 export const runtime = "nodejs";
@@ -18,17 +19,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: NextRequest) {
   await requireSession();
   // A action já nasce conferindo a origem; a rota confere aqui: só a própria página grava.
-  const origem = request.headers.get("origin");
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  let mesma = request.headers.get("sec-fetch-site") === "same-origin";
-  if (origem) {
-    try {
-      mesma = new URL(origem).host === host;
-    } catch {
-      mesma = false;
-    }
-  }
-  if (!mesma) {
+  if (!pedidoDaMesmaOrigem(request.headers)) {
     return NextResponse.json({ ok: false, error: "Pedido de outra origem: nada foi gravado." }, { status: 403 });
   }
   let dados: FormData;

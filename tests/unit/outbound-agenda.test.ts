@@ -69,7 +69,17 @@ const BASE = {
   state: { armed: true },
   env: ENV,
   now: MONDAY,
+  // Previsão sobre store fictício: sem as travas do mundo real (testadas em outbound-engine.test.ts).
+  simulacao: true,
 };
+
+describe("previsão com o motor antigo desligado", () => {
+  it("o console real não finge previsão: diz que o motor antigo está desligado", () => {
+    const real = forecastCadence({ ...BASE, simulacao: false }, 5);
+    expect(real.blockedReason).toMatch(/motor antigo/);
+    expect(real.days.flatMap((d) => d.items)).toEqual([]);
+  });
+});
 
 describe("forecastCadence", () => {
   it("projeta a cadência dia a dia por data-calendário (a hora do envio não conta), sem tocar a entrada", () => {

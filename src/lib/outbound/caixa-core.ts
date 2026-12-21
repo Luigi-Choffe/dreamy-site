@@ -91,6 +91,16 @@ export function normalizarMessageId(id: string | undefined): string {
   return limpo === "" ? "" : `<${limpo}>`;
 }
 
+/**
+ * O `Message-ID` como a pessoa o mandou (com os sinais, sem mexer na caixa das letras), para os cabeçalhos
+ * `In-Reply-To` e `References` da NOSSA resposta: o id é sensível a maiúsculas, e a forma normalizada
+ * (minúsculas, boa para comparar) fazia a resposta cair fora da conversa dela em alguns programas de e-mail.
+ */
+export function messageIdComoVeio(id: string | undefined): string {
+  const limpo = (id ?? "").match(/<[^<>\s]+>/)?.[0] ?? "";
+  return limpo;
+}
+
 function idsEm(valor: string | undefined): string[] {
   if (!valor) return [];
   return [...valor.matchAll(/<[^<>\s]+>/g)].map((m) => normalizarMessageId(m[0]));
@@ -236,7 +246,10 @@ export function triar(cabecalhos: Cabecalhos, indice: IndiceDaCaixa, pasta: Past
     });
     return falhou ? { acao: "ler" } : { acao: "sondar" };
   }
-  if (pasta === "spam") return { acao: "ignorar" };
+  // No spam, quem RESPONDE a um e-mail nosso (cita o nosso Message-ID) é lido como na entrada: a regra de
+  // privacidade (não ler o spam) protege quem nunca falou com a gente, não quem está respondendo. O que só
+  // casa pelo remetente continua ignorado.
+  if (pasta === "spam") return citaNosso ? { acao: "ler" } : { acao: "ignorar" };
   if (citaNosso) return { acao: "ler" };
   const contato = indice.contatoPorEmail.get(remetente);
   if (contato && ultimoEnvioNaJanela(indice, contato.id, quando)) return { acao: "ler" };
@@ -573,9 +586,32 @@ export interface LeituraDeDescadastro {
   revisar: boolean;
 }
 
-/** Lê SÓ o texto escrito pela pessoa (sem a citação). */
-export function lerDescadastro(textoDaPessoa: string): LeituraDeDescadastro {
+/**
+ * O ASSUNTO inteiro é o pedido para sair ("descadastro", "unsubscribe", "remover", "sair da lista"),
+ * descontados os prefixos de resposta. É como chega o pedido feito pelo botão do programa de e-mail
+ * (`List-Unsubscribe` por mailto): corpo vazio e o assunto que o nosso cabeçalho propõe.
+ */
+const ASSUNTO_DE_DESCADASTRO =
+  /^(por favor[, ]*|favor[, ]*|please[, ]*)?(unsubscribe|descadastr\w*|remover|remova|remove|me remova( da lista)?|(quero )?sair da lista|cancelar (a )?inscricao|opt[- ]?out)[ .!]*$/;
+
+function assuntoPedeDescadastro(assunto: string | undefined): boolean {
+  let t = normalizarTexto(assunto ?? "");
+  const prefixo = /^(re|res|resp|enc|fw|fwd)\s*:\s*/;
+  while (prefixo.test(t)) t = t.replace(prefixo, "");
+  return ASSUNTO_DE_DESCADASTRO.test(t);
+}
+
+/**
+ * Lê SÓ o texto escrito pela pessoa (sem a citação) e, quando dado, o assunto: pedido de descadastro no
+ * assunto vale mesmo com o corpo vazio. Com texto no corpo que puxa para o outro lado (pergunta,
+ * ressalva), o assunto sozinho não suprime: alguém revisa.
+ */
+export function lerDescadastro(textoDaPessoa: string, assunto?: string): LeituraDeDescadastro {
   const t = normalizarTexto(textoDaPessoa);
+  if (assuntoPedeDescadastro(assunto)) {
+    const contra = t !== "" && CONTRA_SINAL.some((re) => re.test(t));
+    return contra ? { descadastro: false, revisar: true } : { descadastro: true, revisar: false };
+  }
   if (t === "") return { descadastro: false, revisar: false };
   if (SO_A_ORDEM.test(t)) return { descadastro: true, revisar: false };
   const explicito = PEDIDO_EXPLICITO.some((re) => re.test(t));
@@ -819,8 +855,9 @@ export function classificar(
     };
   }
 
-  // Na pasta de spam só relatório de entrega é lido.
-  if (opts.pasta === "spam") return IGNORAR;
+  // Na pasta de spam só é lido o relatório de entrega e a resposta que cita um e-mail NOSSO (o filtro do
+  // provedor errou: é uma resposta de verdade, e ignorá-la deixava o próximo toque sair para quem respondeu).
+  if (opts.pasta === "spam" && citado === undefined) return IGNORAR;
 
   let send = citado;
   const conversaNova = send === undefined;
@@ -838,10 +875,36 @@ export function classificar(
   }
 
   const escrito = textoEscrito(bruto).texto;
-  const leitura = lerDescadastro(escrito);
+  const leitura = lerDescadastro(escrito, mensagem.assunto);
   if (leitura.descadastro) return { tipo: "descadastro", ...vinculo, texto: escrito, revisar: false, conversaNova };
   return { tipo: "resposta", ...vinculo, texto: escrito, revisar: leitura.revisar, conversaNova };
 }
+
+/**
+ * O vínculo que os cabeçalhos da triagem provam, SEM o corpo: para a mensagem que o vigia não conseguiu
+ * ler. Cita um e-mail nosso, ou (fora do spam) vem de quem recebeu carta na janela. Sem vínculo, undefined.
+ */
+export function vinculoPelosCabecalhos(
+  cabecalhos: Cabecalhos,
+  indice: IndiceDaCaixa,
+  pasta: Pasta,
+  quando: Date,
+): (Vinculo & { conversaNova: boolean }) | undefined {
+  const remetente = enderecoDe(cabecalhos.from);
+  if (remetente !== "" && remetente === indice.enderecoProprio) return undefined;
+  const citado = idsCitados(cabecalhos)
+    .map((id) => indice.porMessageId.get(id))
+    .find((s) => s !== undefined);
+  if (citado) return { ...vinculoDe(citado), conversaNova: false };
+  if (pasta === "spam") return undefined;
+  const contato = indice.contatoPorEmail.get(remetente);
+  const send = contato ? ultimoEnvioNaJanela(indice, contato.id, quando) : undefined;
+  return send ? { ...vinculoDe(send), conversaNova: true } : undefined;
+}
+
+/** O que fica no lugar do texto quando a mensagem não pôde ser lida (o conteúdo nunca foi baixado). */
+export const TEXTO_DE_MENSAGEM_ILEGIVEL =
+  "O vigia não conseguiu ler esta mensagem. Abra a caixa de e-mail, veja o que a pessoa escreveu e classifique aqui. Enquanto isso, nenhum toque novo sai para este contato.";
 
 /* ─── Sequência parada (consulta do módulo de envio) ───────────────────────── */
 

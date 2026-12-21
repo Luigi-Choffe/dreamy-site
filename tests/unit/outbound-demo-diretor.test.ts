@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  anunciarReuniao,
   avancar,
   CADEIRAS,
   estadoInicial,
@@ -38,13 +39,36 @@ describe("diretor do demo (encenação do Aquário)", () => {
     expect(soma / n).toBeGreaterThan(5);
   });
 
-  it("a primeira reunião sai cedo e a linha entrega e-mails o tempo todo", () => {
-    expect(rodar(20_000).contagem.reunioes).toBeGreaterThanOrEqual(1);
+  it("a linha entrega e-mails o tempo todo, e sozinho o diretor NÃO marca reunião nem comemora", () => {
     const minuto = rodar(60_000).contagem;
     expect(minuto.enviados).toBeGreaterThanOrEqual(8);
     expect(minuto.enviados).toBeLessThanOrEqual(30);
     expect(minuto.respostas).toBeLessThan(minuto.enviados);
-    expect(minuto.reunioes).toBeLessThanOrEqual(minuto.respostas);
+    // Dez minutos sem nada vindo do store do demo: nenhuma reunião, nenhuma festa.
+    let festas = 0;
+    const dez = rodar(10 * 60_000, 46, (e) => {
+      if (e.festa) festas += 1;
+    });
+    expect(dez.contagem.reunioes).toBe(0);
+    expect(festas).toBe(0);
+  });
+
+  it("reunião que o simulador marcou no store vira cena: a festa traz a empresa e a hora do Pipeline", () => {
+    let e = estadoInicial();
+    for (let k = 0; k < 20; k += 1) e = avancar(e, PASSO);
+    e = anunciarReuniao(e, { empresa: "Empresa do Pipeline Demo", quando: "quinta-feira, 14:00" });
+    let festa: EstadoDoDiretor["festa"] = null;
+    for (let k = 0; k < 150 && !festa; k += 1) {
+      e = avancar(e, PASSO);
+      festa = e.festa;
+    }
+    expect(festa).toMatchObject({ empresa: "Empresa do Pipeline Demo", quando: "quinta-feira, 14:00" });
+    expect(e.contagem.reunioes).toBe(1);
+    expect(e.reunioesDoStore).toEqual([]);
+    // aba que ficou fechada não despeja uma fila de festas
+    let cheio = estadoInicial();
+    for (let k = 0; k < 9; k += 1) cheio = anunciarReuniao(cheio, { empresa: `Empresa ${k} Demo`, quando: "sexta" });
+    expect(cheio.reunioesDoStore.length).toBeLessThanOrEqual(2);
   });
 
   it("não acumula: filas, viagens, falas e feed ficam pequenos em 20 minutos", () => {
@@ -55,7 +79,8 @@ describe("diretor do demo (encenação do Aquário)", () => {
         expect(e.feed.length).toBeLessThanOrEqual(FEED_MAX);
       });
     }
-  });
+    // Três simulações de 20 minutos: sob carga passava de 5 s.
+  }, 30_000);
 
   it("é puro: não altera o estado recebido e repete com a mesma semente", () => {
     const a = rodar(9_000);

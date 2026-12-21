@@ -120,8 +120,10 @@ describe("triagem só com cabeçalhos", () => {
     expect(tri("bounce-pessoal-sem-relacao")).toBe("sondar");
   });
 
-  it("na pasta de spam só relatório de entrega interessa", () => {
-    expect(tri("resposta-citacao-gmail", "spam")).toBe("ignorar");
+  it("na pasta de spam interessa o relatório de entrega e a resposta que CITA um e-mail nosso; o resto não", () => {
+    // O filtro do provedor errou: é uma resposta de verdade a uma carta nossa.
+    expect(tri("resposta-citacao-gmail", "spam")).toBe("ler");
+    // Conversa nova no spam (só casa pelo remetente): continua ignorada.
     expect(tri("resposta-conversa-nova", "spam")).toBe("ignorar");
     expect(tri("bounce-gmail", "spam")).toBe("ler");
   });
@@ -281,6 +283,29 @@ describe("descadastro (conservador)", () => {
     expect(lerDescadastro(longo)).toEqual({ descadastro: false, revisar: true });
   });
 
+  it("pedido pelo botão do programa de e-mail: corpo vazio e o descadastro no ASSUNTO", () => {
+    expect(lerDescadastro("")).toEqual({ descadastro: false, revisar: false });
+    for (const assunto of [
+      "descadastro",
+      "Unsubscribe",
+      "RES: Descadastro",
+      "remover",
+      "Sair da lista",
+      "Re: unsubscribe.",
+    ]) {
+      expect(lerDescadastro("", assunto), assunto).toEqual({ descadastro: true, revisar: false });
+    }
+    // assunto de conversa comum não suprime ninguém
+    expect(lerDescadastro("", "Re: conferência no recebimento")).toEqual({ descadastro: false, revisar: false });
+    expect(lerDescadastro("", "sair da lista de espera")).toEqual({ descadastro: false, revisar: false });
+    // corpo que puxa para o outro lado: alguém revisa
+    expect(lerDescadastro("Antes de sair, vocês atendem o Sul?", "descadastro")).toEqual({
+      descadastro: false,
+      revisar: true,
+    });
+    expect(lerDescadastro("Enviado do meu celular", "descadastro")).toEqual({ descadastro: true, revisar: false });
+  });
+
   it("fixtures: claro vira descadastro, ambíguo vira resposta com revisar", async () => {
     const claro = await classificarEml("descadastro-claro");
     expect(claro).toMatchObject({ tipo: "descadastro", contactId: "elisa", sendId: "s-elisa-1", revisar: false });
@@ -383,7 +408,9 @@ describe("bounce", () => {
 
   it("vale também na pasta de spam", async () => {
     expect((await classificarEml("bounce-gmail", "spam")).tipo).toBe("bounce");
-    expect((await classificarEml("resposta-citacao-gmail", "spam")).tipo).toBe("ignorar");
+    // Resposta no spam que cita o nosso Message-ID é resposta (antes era ignorada e o toque seguinte saía).
+    expect((await classificarEml("resposta-citacao-gmail", "spam")).tipo).toBe("resposta");
+    expect((await classificarEml("resposta-conversa-nova", "spam")).tipo).toBe("ignorar");
   });
 
   it("relatório sem código nem ação legível não suprime: vai para revisão", () => {

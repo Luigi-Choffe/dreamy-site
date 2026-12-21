@@ -404,18 +404,19 @@ FASE 5 — ESCALA E REFINAMENTO
 
 Somente nomes em `.env.example`; valores nunca commitados. Lista vigente (ADR-023/024 substituíram as propostas originais de senha de dashboard, webhook Svix e tokens de descadastro — voltam nas fases do §29.3):
 
-| Variável                                                              | Uso                                                                            |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `OUTBOUND_RESEND_API_KEY`                                             | conta Resend dedicada ao outbound (≠ transacional do site)                     |
-| `OUTBOUND_FROM` / `OUTBOUND_REPLY_TO`                                 | remetente e caixa de respostas (identidade em `src/lib/outbound/signature.ts`) |
-| `OUTBOUND_SEND_WINDOW` / `OUTBOUND_UTC_OFFSET` / `OUTBOUND_DAILY_CAP` | janela, fuso e cap manual (rampa §17 vale o menor)                             |
-| `OUTBOUND_STORE_DIR`                                                  | diretório do store em arquivos (dev/demo)                                      |
-| `OUTBOUND_DATABASE_URL`                                               | Postgres Neon (pooled) — liga o store hospedado; CLIs e console no mesmo banco |
-| `OUTBOUND_TEAM_EMAILS`                                                | allowlist do login por link mágico                                             |
-| `OUTBOUND_SESSION_SECRET`                                             | HMAC do cookie de sessão (30 dias)                                             |
-| `OUTBOUND_APP_URL`                                                    | base pública dos links de login                                                |
-| `OUTBOUND_AUTH_DISABLED`                                              | desliga o login SÓ fora de produção                                            |
-| `OUTBOUND_PLATFORM_ONLY`                                              | `/` → console (deploy da plataforma)                                           |
+| Variável                                                              | Uso                                                                                                                                              |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OUTBOUND_RESEND_API_KEY`                                             | conta Resend dedicada ao outbound (≠ transacional do site)                                                                                       |
+| `OUTBOUND_FROM` / `OUTBOUND_REPLY_TO`                                 | remetente e caixa de respostas (identidade em `src/lib/outbound/signature.ts`)                                                                   |
+| `OUTBOUND_SEND_WINDOW` / `OUTBOUND_UTC_OFFSET` / `OUTBOUND_DAILY_CAP` | janela, fuso e cap manual (rampa §17 vale o menor)                                                                                               |
+| `OUTBOUND_RESEND_ATIVO`                                               | trava dura do motor antigo: sem ela valendo o número um, `outbound:send` e o plano do motor antigo recusam; fica vazia (ligar é decisão do dono) |
+| `OUTBOUND_STORE_DIR`                                                  | diretório do store em arquivos (dev/demo)                                                                                                        |
+| `OUTBOUND_DATABASE_URL`                                               | Postgres Neon (pooled) — liga o store hospedado; CLIs e console no mesmo banco                                                                   |
+| `OUTBOUND_TEAM_EMAILS`                                                | allowlist do login por link mágico                                                                                                               |
+| `OUTBOUND_SESSION_SECRET`                                             | HMAC do cookie de sessão (30 dias)                                                                                                               |
+| `OUTBOUND_APP_URL`                                                    | base pública dos links de login                                                                                                                  |
+| `OUTBOUND_AUTH_DISABLED`                                              | desliga o login SÓ fora de produção                                                                                                              |
+| `OUTBOUND_PLATFORM_ONLY`                                              | `/` → console (deploy da plataforma)                                                                                                             |
 
 ## 26. RISCOS E MITIGAÇÃO
 

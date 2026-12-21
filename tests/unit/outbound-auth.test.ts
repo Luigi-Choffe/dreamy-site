@@ -331,6 +331,24 @@ describe("link de acesso — sendLoginLink", () => {
     expect(console.error).toHaveBeenCalled();
   });
 
+  it("em produção, sem OUTBOUND_APP_URL o link NÃO é enviado (nunca montado a partir da origem do pedido)", async () => {
+    const fetchMock = stubResend();
+    vi.stubEnv("OUTBOUND_APP_URL", "");
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("NODE_ENV", "production");
+    // A origem veio do pedido: quem forja o Host receberia um link válido para o domínio dele.
+    await sendLoginLink("luigi@dreamy.app.br", "https://dominio-de-outra-pessoa.example");
+    expect(fetchMock).not.toHaveBeenCalled();
+    // Com a variável, o link sai, e para o endereço configurado.
+    vi.stubEnv("OUTBOUND_APP_URL", "https://mork.bedreamy.com.br/");
+    await sendLoginLink("luigi@dreamy.app.br", "https://dominio-de-outra-pessoa.example");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(String((JSON.parse(String(init.body)) as Array<{ text: string }>)[0]?.text)).toContain(
+      "https://mork.bedreamy.com.br/api/outbound/auth/callback",
+    );
+  });
+
   it("rate limit: 5 links por e-mail a cada 15 min", async () => {
     const fetchMock = stubResend();
     vi.stubEnv("OUTBOUND_TEAM_EMAILS", "limite@dreamy.app.br");

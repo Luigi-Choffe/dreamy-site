@@ -4,9 +4,11 @@ import { revalidatePath } from "next/cache";
 import { logger } from "@/lib/observability/logger";
 import { logAgentActivity } from "@/lib/outbound/agent-log";
 import { requireSession } from "@/lib/outbound/auth";
-import { validarAvaliador } from "@/lib/outbound/calibragem";
+import { dirDoCalibradorLocal } from "@/lib/outbound/calibrador-local";
+import { anonimizar, identidadesDe, validarAvaliador, type Identidade } from "@/lib/outbound/calibragem";
 import { desativar, ensinar, type OrigemDoEnsinamento } from "@/lib/outbound/ensinar-core";
-import { newId, openStore, runExclusive } from "@/lib/outbound/store";
+import { newId, openStore, outboundDir, runExclusive } from "@/lib/outbound/store";
+import { storeDeLeitura, type LeituraDoStore } from "@/lib/outbound/store-leitura";
 import { demoDir } from "./data";
 import type { EstadoForm } from "./stateful-actions";
 
@@ -36,9 +38,31 @@ function origemDe(formData: FormData): OrigemDoEnsinamento {
   return { tipo: "digitado" };
 }
 
+/**
+ * Onde o ensinamento é gravado: a pasta do demo, a do Calibrador local (quando o modo está ligado) ou o
+ * banco. É a mesma escolha das actions do Calibrador: sem ela, "Ensinar uma frase desta carta" no modo
+ * local caía no banco (fora do ar) e não gravava. O `subir` leva os ensinamentos da pasta para o banco.
+ */
 function lugar(formData: FormData) {
-  const dir = formData.get("demo") === "1" ? demoDir() : undefined;
+  const dir = formData.get("demo") === "1" ? demoDir() : (dirDoCalibradorLocal(outboundDir()) ?? undefined);
   return { dir, store: dir ? openStore(dir) : openStore() };
+}
+
+/**
+ * De quem é o texto ensinado: o contato da carta (ou da resposta) de origem. O ensinamento vai para o
+ * prompt das cartas de OUTROS leads, então o nome e a empresa desta pessoa saem antes de gravar
+ * (`anonimizar`). Só leitura, fora do lock; no banco, pela leitura com memória.
+ */
+async function identidadeDaOrigem(fonte: LeituraDoStore, origem: OrigemDoEnsinamento): Promise<Identidade | undefined> {
+  let contactId: string | undefined;
+  if (origem.tipo === "carta") {
+    contactId = (await fonte.letters()).find((l) => l.id === origem.letterId)?.contactId;
+  } else if (origem.tipo === "resposta") {
+    contactId = (await fonte.inbox()).find((i) => i.id === origem.inboxId)?.contactId;
+  }
+  if (!contactId) return undefined;
+  const contato = (await fonte.contacts()).find((c) => c.id === contactId);
+  return contato ? identidadesDe([contato]).get(contato.id) : undefined;
 }
 
 export async function ensinarComEstado(formData: FormData): Promise<EstadoForm & { duplicado?: boolean }> {
@@ -47,6 +71,9 @@ export async function ensinarComEstado(formData: FormData): Promise<EstadoForm &
     const por = validarAvaliador(texto(formData, "por") || undefined);
     const agente = texto(formData, "agente");
     const { store, dir } = lugar(formData);
+    const origem = origemDe(formData);
+    const identidade = await identidadeDaOrigem(dir ? store : storeDeLeitura(), origem);
+    const semIdentidade = (t: string) => (identidade ? anonimizar(t, identidade) : t);
     const r = await runExclusive(
       "console-ensinar",
       async () => {
@@ -57,9 +84,9 @@ export async function ensinarComEstado(formData: FormData): Promise<EstadoForm &
             por,
             agente: agente as "verbo" | "mira",
             tipo: texto(formData, "tipo") as "boa" | "ruim" | "regra",
-            texto: texto(formData, "texto"),
-            ...(texto(formData, "motivo") ? { motivo: texto(formData, "motivo") } : {}),
-            origem: origemDe(formData),
+            texto: semIdentidade(texto(formData, "texto")),
+            ...(texto(formData, "motivo") ? { motivo: semIdentidade(texto(formData, "motivo")) } : {}),
+            origem,
           },
           new Date(),
           newId,

@@ -21,6 +21,7 @@ import {
   type RowIssue,
 } from "../../src/lib/outbound/import-core";
 import { parseCsv, parseXlsx, type ParsedTable } from "../../src/lib/outbound/parse";
+import { emailMascarado, semEmail } from "../../src/lib/outbound/render";
 import { newId, normalizeEmail, openStore, runExclusive } from "../../src/lib/outbound/store";
 import type { ImportBatch } from "../../src/lib/outbound/types";
 import { CLAY_HEADER_MAP } from "./import-map";
@@ -40,7 +41,10 @@ function printIssues(title: string, issues: RowIssue[], limit = 20): void {
   if (issues.length === 0) return;
   console.log(`\n${title} (${issues.length}):`);
   for (const issue of issues.slice(0, limit)) {
-    console.log(`  linha ${String(issue.rowNumber).padStart(5)}  ${issue.email ?? "(sem e-mail)"}  ${issue.detail}`);
+    // Quem roda é um agente: o endereço inteiro entraria no contexto do modelo. A linha da planilha acha o caso.
+    console.log(
+      `  linha ${String(issue.rowNumber).padStart(5)}  ${emailMascarado(issue.email)}  ${semEmail(issue.detail)}`,
+    );
   }
   if (issues.length > limit) console.log(`  … e mais ${issues.length - limit}.`);
 }

@@ -305,9 +305,17 @@ describe("fluxo da tela por pares", () => {
     expect(escolha.gravar).toEqual([
       { a: "a1", b: "b1", escolha: { vencedora: "B", frases: { B: [{ frase: "X.", marca: "boa" }] } } },
     ]);
+    // Com frase marcada, a mesma escolha de novo desfaz SÓ a vencedora na tela: o que está no banco (as
+    // frases) fica, e nada vai `null`.
     const desfaz = passoDePar(escolha.fluxo, { tipo: "escolher", vencedora: "B" });
-    expect(desfaz.gravar).toEqual([{ a: "a1", b: "b1", escolha: null }]);
-    expect(desfaz.fluxo.salvas.k1).toBeUndefined();
+    expect(desfaz.gravar).toEqual([]);
+    expect(desfaz.fluxo.rascunho.vencedora).toBeNull();
+    expect(desfaz.fluxo.salvas.k1).toMatchObject({ vencedora: "B" });
+    // Sem nada escrito, aí sim o par volta a ficar sem escolha no banco.
+    const limpa = passoDePar(inicial(), { tipo: "escolher", vencedora: "A" });
+    const semNada = passoDePar(limpa.fluxo, { tipo: "escolher", vencedora: "A" });
+    expect(semNada.gravar).toEqual([{ a: "a1", b: "b1", escolha: null }]);
+    expect(semNada.fluxo.salvas.k1).toBeUndefined();
     f = passoDePar(escolha.fluxo, { tipo: "marcar", lado: "B", frase: "X." }).fluxo;
     expect(f.rascunho.frases.B).toEqual({});
   });

@@ -11,7 +11,7 @@ import {
   tempoDesde,
   type RespostaNaFila,
 } from "@/lib/outbound/resposta-core";
-import { travaDoEnvLocal } from "@/lib/outbound/resposta";
+import { estadoDoDemo, travaDoEnvLocal } from "@/lib/outbound/resposta";
 import { normalizeEmail } from "@/lib/outbound/store-common";
 import type { Contact } from "@/lib/outbound/types";
 import type { DashboardData } from "../data";
@@ -258,11 +258,14 @@ export function RespostasEsperando({
   const suprimidos = new Set(data.suppressions.map((s) => normalizeEmail(s.email)));
   // Na demo nada sai: a trava do .env.local é só do envio real.
   const travaAtiva = data.isDemo ? true : travaDoEnvLocal();
-  const pausa = caixaPausada(data.state, agora);
+  // Demo: nada sai (canal falso). As travas de processo real não aparecem como aviso nem travam o botão.
+  const estado = data.isDemo ? estadoDoDemo(data.state) : data.state;
+  const pausa = caixaPausada(estado, agora);
 
   return (
     <div className="flex flex-col gap-4">
-      {!linkDaAgenda ? (
+      {/* Aviso de configuração do ambiente real: quem assiste à demonstração não tem o que fazer com ele. */}
+      {!linkDaAgenda && !data.isDemo ? (
         <p className="rounded-lg bg-warning-soft px-4 py-2.5 text-small text-warning">
           Sem link de agenda: os rascunhos pedem dois horários. Para incluir o link, defina{" "}
           <Code>OUTBOUND_BOOKING_URL</Code> no .env.local.
@@ -274,7 +277,7 @@ export function RespostasEsperando({
         // Confere as travas como se a classe da tela já estivesse marcada (o clique marca e envia junto).
         const bloqueio = bloqueioDaResposta(
           { ...f.item, classificacao: f.classe },
-          { sends: data.sends, contato, suprimidos, inbox: data.inbox, state: data.state, travaAtiva, agora },
+          { sends: data.sends, contato, suprimidos, inbox: data.inbox, state: estado, travaAtiva, agora },
         );
         return (
           <Cartao

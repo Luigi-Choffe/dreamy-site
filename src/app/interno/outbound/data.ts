@@ -61,6 +61,47 @@ export function consoleHref(pathname: string, isDemo: boolean, extra?: Record<st
   return qs ? `${pathname}?${qs}` : pathname;
 }
 
+/**
+ * Para onde o chip de campanha leva. Slug que é campanha do registro abre a página dela; o que não é
+ * (`cartas:<lote>` da carta única, `caixa` da resposta sem carta) não tem página: `/interno/outbound/<slug>`
+ * caía no 404 do site. Esses levam às respostas da Central, que é onde a carta única aparece.
+ */
+export function hrefDaCampanha(slug: string, slugsDoRegistro: ReadonlySet<string>, isDemo: boolean): string {
+  return slugsDoRegistro.has(slug)
+    ? consoleHref(`/interno/outbound/${slug}`, isDemo)
+    : `${consoleHref("/interno/outbound/central", isDemo)}#respostas`;
+}
+
+/** O nome que o chip mostra quando o slug não é campanha do registro ("cartas:piloto" vira "cartas · piloto"). */
+export function rotuloDoSlug(slug: string): string {
+  if (slug.startsWith("cartas:")) return `cartas · ${slug.slice("cartas:".length)}`;
+  return slug === "caixa" ? "caixa de respostas" : slug;
+}
+
+/**
+ * As campanhas que a tela mostra. No console real, o registro inteiro. No DEMO, só as que têm atividade no
+ * store do demo (inscrição, envio ou aprovação): o registro traz as campanhas e a copy de verdade da
+ * operação, e a demonstração, mostrada a clientes em potencial, as exibia inteiras em "Rascunhos".
+ */
+export function campanhasDaTela(
+  isDemo: boolean,
+  store: {
+    enrollments: ReadonlyArray<{ campaignSlug: string }>;
+    sends: ReadonlyArray<{ campaignSlug: string }>;
+    runtimes: ReadonlyArray<{ slug: string }>;
+  },
+  registro: readonly CampaignDefinition[] = campaigns,
+): CampaignDefinition[] {
+  const ordenadas = [...registro].sort((a, b) => a.slug.localeCompare(b.slug));
+  if (!isDemo) return ordenadas;
+  const comAtividade = new Set([
+    ...store.enrollments.map((e) => e.campaignSlug),
+    ...store.sends.map((s) => s.campaignSlug),
+    ...store.runtimes.map((r) => r.slug),
+  ]);
+  return ordenadas.filter((d) => comAtividade.has(d.slug));
+}
+
 /** Defaults de marca quando o documento singleton ainda não existe no store. */
 export function defaultWorkspaceSettings(): WorkspaceSettings {
   return {
@@ -177,7 +218,7 @@ export async function loadDashboardData(isDemo: boolean): Promise<DashboardData>
   ]);
   return {
     isDemo,
-    defs: [...campaigns].sort((a, b) => a.slug.localeCompare(b.slug)),
+    defs: campanhasDaTela(isDemo, { enrollments, sends, runtimes }),
     contacts,
     enrollments,
     sends,

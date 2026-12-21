@@ -111,10 +111,17 @@ export function passoDePar(fluxo: FluxoDePares, acao: AcaoDePar): PassoDePar {
       if (!par || fluxo.resumo) return nada;
       const vencedora = fluxo.rascunho.vencedora === acao.vencedora ? null : acao.vencedora;
       if (vencedora === null) {
-        // Tocar de novo na mesma escolha desfaz: o par volta a ficar sem escolha no banco.
+        const r = fluxo.rascunho;
+        const escreveu =
+          r.comentario.trim() !== "" || Object.keys(r.frases.A).length > 0 || Object.keys(r.frases.B).length > 0;
+        // Tocar de novo na mesma escolha desfaz SÓ a vencedora. Com frases marcadas ou comentário, o que
+        // já está no banco fica como está (antes ia `null` e apagava as frases e o comentário do store);
+        // a tela volta a pedir a escolha, e escolher de novo regrava tudo.
+        if (escreveu) return { fluxo: { ...fluxo, rascunho: { ...r, vencedora: null } }, gravar: [] };
+        // Sem nada escrito: o par volta a ficar sem escolha no banco.
         const { [par.chave]: _fora, ...salvas } = fluxo.salvas;
         return {
-          fluxo: { ...fluxo, salvas, rascunho: { ...fluxo.rascunho, vencedora: null } },
+          fluxo: { ...fluxo, salvas, rascunho: { ...r, vencedora: null } },
           gravar: fluxo.salvas[par.chave] ? [{ a: par.a, b: par.b, escolha: null }] : [],
         };
       }

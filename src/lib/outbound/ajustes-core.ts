@@ -57,6 +57,9 @@ export const TETO_MAXIMO_DA_CAIXA = 80;
 
 /* ─── Valores gravados (todos opcionais: ausente = padrão) ─────────────────── */
 
+/** 12:00 em minutos: janela que começa antes é "da manhã". */
+export const MEIO_DIA = 12 * 60;
+
 const minutos = z.number().int().min(HORARIO_MIN).max(HORARIO_MAX);
 const janela = z
   .object({ ligada: z.boolean(), inicio: minutos, fim: minutos })
@@ -93,8 +96,12 @@ export const ajustesSchema = z.object({
   mork: z
     .object({
       teto: z.number().int().min(5).max(TETO_MAXIMO_DA_CAIXA).optional(),
-      manha: janela.optional(),
-      tarde: janela.optional(),
+      // Manhã termina até 12:00 e tarde começa a partir de 12:00 (logo, manhã.fim <= tarde.início): a regra
+      // "sexta só de manhã" e a divisão da cota do dia dependem de saber qual janela é qual.
+      manha: janela.refine((j) => j.fim <= MEIO_DIA, { message: "a janela da manhã termina até 12:00" }).optional(),
+      tarde: janela
+        .refine((j) => j.inicio >= MEIO_DIA, { message: "a janela da tarde começa a partir de 12:00" })
+        .optional(),
       /** Dias da semana com envio (1 = segunda ... 5 = sexta). */
       dias: z.array(z.number().int().min(1).max(5)).min(1).optional(),
     })
@@ -127,6 +134,13 @@ const MAX_HISTORICO = 40;
 
 /* ─── Regras efetivas ─────────────────────────────────────────────────────── */
 
+/** Uma janela como o console a grava (minutos do dia), com o interruptor. */
+export interface JanelaAjustada {
+  ligada: boolean;
+  inicio: number;
+  fim: number;
+}
+
 export interface JanelaEfetiva {
   startMin: number;
   endMin: number;
@@ -147,8 +161,13 @@ export interface RegrasEfetivas {
   envio: {
     /** Teto do console; o efetivo é o menor entre ele, o do .env.local e a rampa. */
     teto?: number;
-    /** Janelas do console; ausente = as do .env.local (ou as padrão). */
-    janelas?: JanelaEfetiva[];
+    /**
+     * A janela da manhã e a da tarde gravadas no console (com `ligada`). Ausente = aquela janela vem do
+     * .env.local (ou do padrão): ver `janelasComAjustes`. Antes, gravar UMA das duas trocava também a
+     * outra por um horário fixo, sem mostrar em lugar nenhum.
+     */
+    manha?: JanelaAjustada;
+    tarde?: JanelaAjustada;
     /** Dias com envio (1 = segunda ... 5 = sexta). */
     dias: readonly number[];
   };
@@ -204,15 +223,6 @@ export function regrasEfetivas(ajustes?: Pick<AjustesDoTime, "valores"> | null):
   const t1Aviso = Math.min(avisoValido ?? palavras.t1.aviso ?? t1Max, t1Max);
   palavras.t1 = { ...palavras.t1, max: t1Max, aviso: t1Aviso };
 
-  let janelas: JanelaEfetiva[] | undefined;
-  if (v.mork?.manha || v.mork?.tarde) {
-    const manha = v.mork.manha ?? { ligada: true, inicio: 9 * 60, fim: 11 * 60 + 30 };
-    const tarde = v.mork.tarde ?? { ligada: true, inicio: 14 * 60, fim: 16 * 60 + 30 };
-    janelas = [manha, tarde].filter((j) => j.ligada).map((j) => ({ startMin: j.inicio, endMin: j.fim }));
-    // As duas desligadas não desligam o envio por aqui (isso é na CLI): vale o padrão.
-    if (janelas.length === 0) janelas = undefined;
-  }
-
   const pesos = { ...REGRAS_PADRAO.pesosRubrica, ...(v.mira?.pesos ?? {}) } as Record<ItemDaRubrica, number>;
   return {
     palavras,
@@ -226,11 +236,30 @@ export function regrasEfetivas(ajustes?: Pick<AjustesDoTime, "valores"> | null):
     lembreteClassificar: v.trato?.lembrete ?? false,
     envio: {
       ...(v.mork?.teto !== undefined ? { teto: v.mork.teto } : {}),
-      ...(janelas ? { janelas } : {}),
+      ...(v.mork?.manha ? { manha: v.mork.manha } : {}),
+      ...(v.mork?.tarde ? { tarde: v.mork.tarde } : {}),
       dias: v.mork?.dias ? [...new Set(v.mork.dias)].sort() : [1, 2, 3, 4, 5],
     },
     ajustado: Object.values(v).some((bloco) => bloco && Object.keys(bloco).length > 0),
   };
+}
+
+/**
+ * As janelas que valem: as do ambiente (`base`) com SÓ a janela gravada no console por cima. Gravar a
+ * manhã troca (ou desliga) as janelas do ambiente que começam antes de 12:00 e deixa as da tarde como
+ * estão, e vice-versa. Se nada sobrar (as duas desligadas, ou a única que existia), valem as do ambiente:
+ * desligar o envio não é por aqui, é na CLI.
+ */
+export function janelasComAjustes(
+  base: ReadonlyArray<JanelaEfetiva>,
+  envio: Pick<RegrasEfetivas["envio"], "manha" | "tarde">,
+): JanelaEfetiva[] {
+  if (!envio.manha && !envio.tarde) return [...base];
+  const doConsole = (j: JanelaAjustada): JanelaEfetiva[] => (j.ligada ? [{ startMin: j.inicio, endMin: j.fim }] : []);
+  const manha = envio.manha ? doConsole(envio.manha) : base.filter((j) => j.startMin < MEIO_DIA);
+  const tarde = envio.tarde ? doConsole(envio.tarde) : base.filter((j) => j.startMin >= MEIO_DIA);
+  const juntas = [...manha, ...tarde];
+  return juntas.length === 0 ? [...base] : juntas;
 }
 
 /** Teto do dia que o plano usa: o menor entre o do .env.local e o do console (a rampa vem depois). */

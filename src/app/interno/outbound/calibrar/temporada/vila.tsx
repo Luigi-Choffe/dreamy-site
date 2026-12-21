@@ -65,7 +65,7 @@ function Lupa({ className }: { className?: string }) {
 
 const ICONE_DA_PISTA: Record<string, string> = {
   objeto: "M5 7l5-3 5 3v6l-5 3-5-3zM5 7l5 3 5-3M10 10v6",
-  testemunho: "M4 5h12v8H9l-3 3v-3H4z",
+  relato: "M4 5h12v8H9l-3 3v-3H4z",
   documento: "M6 3h6l3 3v11H6zM12 3v3h3M8 10h5M8 13h5",
   foto: "M3 6h14v10H3zM7 6l1-2h4l1 2M10 9a2.5 2.5 0 100 5 2.5 2.5 0 000-5z",
   pegada:

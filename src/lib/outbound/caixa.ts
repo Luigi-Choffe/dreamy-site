@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { logger } from "../observability/logger";
 import {
+  citaIdProprioDesconhecido,
   classificar,
   enderecoDe,
   destinatariosComFalha,
@@ -12,6 +13,8 @@ import {
   planoDeLeitura,
   resumoCaixa,
   triar,
+  vinculoPelosCabecalhos,
+  TEXTO_DE_MENSAGEM_ILEGIVEL,
   type Classificacao,
   type IndiceDaCaixa,
   type Pasta,
@@ -20,12 +23,21 @@ import {
   type TipoDeClassificacao,
 } from "./caixa-core";
 import { lembretesDeClassificacao, regrasEfetivas } from "./ajustes-core";
-import { ErroDaCaixaImap, parsearMensagem, type ClienteDaCaixa } from "./caixa-imap";
+import { ErroDaCaixaImap, ErroDaMensagemImap, parsearMensagem, type ClienteDaCaixa } from "./caixa-imap";
 import { sendDateKey } from "./config";
 import { isTerminalSendStatus } from "./sync-core";
 import { newId, normalizeEmail, type OutboundStore } from "./store";
 import type { LeituraDoStore } from "./store-leitura";
-import type { AgentActivity, CaixaCursor, CaixaEstado, Contact, InboxItem, SendRecord, StopReason } from "./types";
+import type {
+  AgentActivity,
+  CaixaCursor,
+  CaixaEstado,
+  Contact,
+  InboxItem,
+  SendRecord,
+  StopReason,
+  Suppression,
+} from "./types";
 
 /**
  * Vigia da caixa (PRD-PROSPECT §6.6, ADR-029): efeitos e a passada de leitura.
@@ -62,6 +74,8 @@ export interface Achado {
   classificacao: ClassificacaoNossa;
   /** `Message-ID` normalizado da mensagem recebida (ou a chave de reserva quando ela não tem). */
   messageId: string;
+  /** O id como veio no cabeçalho, só quando difere do normalizado (ver `InboxItem.messageIdOriginal`). */
+  messageIdOriginal?: string;
   assunto: string;
   recebidaEm: string;
   /**
@@ -191,6 +205,9 @@ export async function registrarNaCaixa(
       // Citação e assinatura que ficam (resposta intercalada, ausência) trazem endereço e telefone: nunca vão para o documento.
       texto: c.tipo === "bounce" ? "" : cortar(mascararContato(c.texto), MAX_TEXTO_GRAVADO),
       messageId: achado.messageId,
+      ...(achado.messageIdOriginal && achado.messageIdOriginal !== achado.messageId
+        ? { messageIdOriginal: achado.messageIdOriginal }
+        : {}),
       tipo: c.tipo,
       revisar: c.revisar,
       registradaEm: agora.toISOString(),
@@ -282,6 +299,11 @@ export interface SessaoDaCaixa {
   caixa?: CaixaEstado;
   indice?: IndiceDaCaixa;
   sends?: SendRecord[];
+  /** Contatos e supressões da última carga: a leitura direta dos envios (`lerEnviosDireto`) reusa os dois. */
+  contatos?: Contact[];
+  supressoes?: Suppression[];
+  /** Última leitura dos envios feita direto no store, por fora da memória (no máximo uma a cada `LEITURA_DIRETA_MS`). */
+  leituraDiretaEm?: number;
   baseEm?: number;
   /** Última vez em que cursor e última leitura foram para o store. */
   gravadoEm?: number;
@@ -294,13 +316,15 @@ export interface DepsDaPassada {
    * prévia dos lembretes. Sem ela, tudo lê do `store`. O que grava continua lendo
    * do `store`, dentro do lock.
    */
-  leitura?: LeituraDoStore;
+  leitura?: LeituraDoStore & { forcar?: () => void };
   /** Lock do store. A CLI passa `(fn) => runExclusive("caixa", fn)`. */
   exclusivo: <T>(fn: () => Promise<T>) => Promise<T>;
   agora: () => Date;
   /** Endereço da própria caixa (`OUTBOUND_SMTP_USER`). */
   enderecoProprio: string;
   utcOffset?: string;
+  /** Pausa entre tentativas de ler UMA mensagem recusada pelo servidor. Os testes passam uma que não espera. */
+  pausa?: (ms: number) => Promise<void>;
 }
 
 export interface OpcoesDaPassada {
@@ -318,18 +342,53 @@ export interface ResultadoDaPassada {
   gravadas: number;
   duplicadas: number;
   falhas: number;
+  /**
+   * Mensagens em que o cursor PAROU nesta passada: citam um Message-ID do nosso domínio que a base ainda
+   * não conhece. A próxima passada as relê com os envios lidos direto do store.
+   */
+  seguradas: number;
   avisos: AvisoDeResposta[];
   /** Pastas em que a leitura recomeçou (primeira vez ou UIDVALIDITY novo). */
   recomecos: Array<{ pasta: Pasta; motivo: "primeira-leitura" | "uidvalidity-mudou" }>;
 }
 
-async function carregarBase(deps: DepsDaPassada, sessao: SessaoDaCaixa): Promise<void> {
+async function carregarBase(deps: DepsDaPassada, sessao: SessaoDaCaixa, desconfiado = false): Promise<void> {
   // Com a leitura com memória, recarregar a base não custa nada ao banco quando nada mudou.
+  // Recarga pedida por uma mensagem suspeita (`pedeRecarga`): a memória é conferida no banco de qualquer
+  // jeito (uma consulta pequena) antes de servir. Triar com a base velha fazia o cursor passar por cima
+  // da resposta de quem acabou de receber a carta.
+  if (desconfiado) deps.leitura?.forcar?.();
   const fonte = deps.leitura ?? deps.store;
   const [sends, contatos, supressoes] = await Promise.all([fonte.sends(), fonte.contacts(), fonte.suppressions()]);
   sessao.sends = sends;
+  sessao.contatos = contatos;
+  sessao.supressoes = supressoes;
   sessao.indice = indexarEstado({ sends, contatos, supressoes, enderecoProprio: deps.enderecoProprio });
   sessao.baseEm = deps.agora().getTime();
+}
+
+/** A mensagem cita um id nosso desconhecido há menos tempo que isto: vale conferir os envios direto no store. */
+export const ID_DESCONHECIDO_RECENTE_MS = 30 * 60_000;
+/** No máximo uma leitura direta dos envios a cada tanto: o banco tem cota, e a regra é não gastar à toa. */
+export const LEITURA_DIRETA_MS = 5 * 60_000;
+/** Tentativas de ler UMA mensagem que o servidor recusou, antes de registrar a falha e seguir. */
+export const TENTATIVAS_POR_MENSAGEM = 3;
+
+/**
+ * Reforço da recarga: os ENVIOS lidos direto do store, por fora da leitura com memória (uma coleção só;
+ * contatos e supressões vêm da última carga). É para a mensagem que cita um Message-ID do nosso domínio
+ * que a base, mesmo recarregada, não conhece: se a memória estiver errada, é aqui que aparece.
+ */
+async function lerEnviosDireto(deps: DepsDaPassada, sessao: SessaoDaCaixa): Promise<void> {
+  const sends = await deps.store.sends();
+  sessao.sends = sends;
+  sessao.indice = indexarEstado({
+    sends,
+    contatos: sessao.contatos ?? [],
+    supressoes: sessao.supressoes ?? [],
+    enderecoProprio: deps.enderecoProprio,
+  });
+  sessao.leituraDiretaEm = deps.agora().getTime();
 }
 
 /** Falha ao recarregar o estado no meio da passada: não é defeito da mensagem, a passada inteira pára sem avançar o cursor. */
@@ -370,6 +429,7 @@ export async function passada(
     gravadas: 0,
     duplicadas: 0,
     falhas: 0,
+    seguradas: 0,
     avisos: [],
     recomecos: [],
   };
@@ -379,13 +439,30 @@ export async function passada(
   const achados: Achado[] = [];
   const falhas: NonNullable<CaixaEstado["falhas"]> = [];
   const cursores: Partial<Record<Pasta, CaixaCursor>> = {};
-  let baseRecarregada = false;
   let erroDeConexao: ErroDaCaixaImap | null = null;
+  let segurou = false;
+  // Envios lidos direto do store nesta passada: daí em diante a base é a mais nova que existe.
+  let enviosLidosDireto = false;
+  const pausa = deps.pausa ?? ((ms: number) => new Promise<void>((ok) => setTimeout(ok, ms)));
+  /** Recusa do servidor a UMA mensagem: tenta de novo antes de desistir dela (a conexão segue de pé). */
+  const insistir = async <T>(fn: () => Promise<T>): Promise<T> => {
+    for (let tentativa = 1; ; tentativa += 1) {
+      try {
+        return await fn();
+      } catch (err) {
+        if (!(err instanceof ErroDaMensagemImap) || tentativa >= TENTATIVAS_POR_MENSAGEM) throw err;
+        await pausa(400 * tentativa);
+      }
+    }
+  };
 
   try {
     for (const pasta of pastas) {
       const info = await cliente.abrir(pasta);
       if (!info) continue;
+      // Uma recarga por PASTA: a segunda pasta é lida depois, e um envio pode ter sido feito nesse intervalo.
+      // Com uma recarga só para a passada inteira, a entrada era triada com a base carregada para o spam.
+      let baseRecarregada = false;
       const plano = planoDeLeitura(sessao.caixa[pasta], info);
       let depois: number;
       if (plano.modo === "continuar") depois = plano.depoisDoUid;
@@ -407,7 +484,7 @@ export async function passada(
             const triagem = triar(lido.cabecalhos, indice, pasta, quando);
             if (triagem.acao !== "sondar") return triagem.acao;
             if (!sondado) {
-              const partes = await cliente.sondarRelatorio(lido.uid);
+              const partes = await insistir(() => cliente.sondarRelatorio(lido.uid));
               sondado = { relatorio: partes ? lerRelatorio(partes) : undefined };
             }
             if (!sondado.relatorio) return "ignorar";
@@ -437,7 +514,7 @@ export async function passada(
             // Antes de o cursor passar por cima: o estado pode não conhecer um envio feito depois da última carga.
             // Uma carga basta para a passada inteira: toda mensagem listada chegou antes dela.
             try {
-              await carregarBase(deps, sessao);
+              await carregarBase(deps, sessao, true);
             } catch (err) {
               throw new FalhaAoRecarregar(err);
             }
@@ -445,10 +522,38 @@ export async function passada(
             indice = sessao.indice as IndiceDaCaixa;
             decisao = await decidir(indice);
           }
+          // Reforço: mesmo com a base recarregada, a mensagem cita um Message-ID do NOSSO domínio que a base
+          // não conhece. Se a base veio da memória, os envios são lidos direto do store antes de o cursor
+          // passar; sem poder ler agora (uma leitura direta a cada `LEITURA_DIRETA_MS`), o cursor PÁRA aqui e a
+          // próxima passada tenta de novo. Resposta a e-mail que o dono mandou à mão cai aqui também: por
+          // isso a leitura direta é uma coleção só e tem intervalo mínimo.
+          const recente = Number.isNaN(chegada) || deps.agora().getTime() - chegada < ID_DESCONHECIDO_RECENTE_MS;
+          if (
+            decisao === "ignorar" &&
+            deps.leitura &&
+            !enviosLidosDireto &&
+            recente &&
+            pasta !== "spam" &&
+            citaIdProprioDesconhecido(lido.cabecalhos, indice)
+          ) {
+            if (deps.agora().getTime() - (sessao.leituraDiretaEm ?? 0) < LEITURA_DIRETA_MS) {
+              resultado.seguradas += 1;
+              segurou = true;
+              break;
+            }
+            try {
+              await lerEnviosDireto(deps, sessao);
+            } catch (err) {
+              throw new FalhaAoRecarregar(err);
+            }
+            enviosLidosDireto = true;
+            indice = sessao.indice as IndiceDaCaixa;
+            decisao = await decidir(indice);
+          }
 
           let classificacao: Classificacao = { tipo: "ignorar" };
           if (decisao === "ler") {
-            const fonte = await cliente.baixar(lido.uid);
+            const fonte = await insistir(() => cliente.baixar(lido.uid));
             if (fonte) {
               const lida = await parsearMensagem(fonte, lido.recebidaEm);
               classificacao = classificar(lida.mensagem, indice, { pasta, utcOffset: deps.utcOffset });
@@ -456,6 +561,7 @@ export async function passada(
                 achados.push({
                   classificacao,
                   messageId: lida.messageId || chaveDeReserva(pasta, info.uidValidity, lido.uid),
+                  ...(lida.messageIdOriginal ? { messageIdOriginal: lida.messageIdOriginal } : {}),
                   assunto: lida.mensagem.assunto ?? "",
                   recebidaEm: lido.recebidaEm,
                   enderecos:
@@ -482,6 +588,25 @@ export async function passada(
             uid: lido.uid,
             erro: err instanceof Error ? err.name : "erro",
           });
+          // A mensagem não foi lida, mas os cabeçalhos provam de quem é: o contato fica SEGURO (nenhum toque
+          // novo) até alguém conferir, e o caso aparece na caixa do console. Antes o cursor passava, a falha
+          // ficava só num contador e o próximo toque saía para quem talvez tivesse respondido.
+          const vinculo = vinculoPelosCabecalhos(
+            lido.cabecalhos,
+            sessao.indice as IndiceDaCaixa,
+            pasta,
+            new Date(lido.recebidaEm),
+          );
+          if (vinculo) {
+            achados.push({
+              classificacao: { tipo: "resposta", ...vinculo, texto: TEXTO_DE_MENSAGEM_ILEGIVEL, revisar: true },
+              messageId: chaveDeReserva(pasta, info.uidValidity, lido.uid),
+              assunto: "",
+              recebidaEm: lido.recebidaEm,
+              enderecos: [],
+            });
+            resultado.contagem.resposta += 1;
+          }
         }
         (cursores[pasta] as CaixaCursor).ultimoUid = Math.max((cursores[pasta] as CaixaCursor).ultimoUid, lido.uid);
       }
@@ -499,7 +624,8 @@ export async function passada(
   }
 
   const agora = deps.agora();
-  const leuTudo = erroDeConexao === null;
+  // Passada com mensagem segurada não conta como leitura completa: ainda há o que ler.
+  const leuTudo = erroDeConexao === null && !segurou;
   const emMemoria: CaixaEstado = {
     ...sessao.caixa,
     ...(cursores.entrada ? { entrada: cursores.entrada } : {}),

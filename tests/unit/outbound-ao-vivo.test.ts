@@ -116,7 +116,7 @@ describe("derivarEventos", () => {
       }),
     );
     expect(eventos.filter((e) => e.tipo === "resposta_nova")).toHaveLength(2);
-    expect(eventos.find((e) => e.tipo === "resposta_nova")?.href).toBe("/interno/outbound/respostas");
+    expect(eventos.find((e) => e.tipo === "resposta_nova")?.href).toBe("/interno/outbound/central#respostas");
     expect(eventos.find((e) => e.tipo === "resposta_classificada")?.texto).toBe(
       "TAY classificou uma resposta: interessado",
     );

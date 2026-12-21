@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { chaveDeEmail } from "./store-common";
 import type { Company, Contact } from "./types";
 
 /**
@@ -345,7 +346,10 @@ export function prepareImport(input: PrepareImportInput): PrepareImportResult {
     },
   };
 
+  // Duplicata e supressão comparam pela `chaveDeEmail` (a mesma caixa escrita de outro jeito bate).
   const seenInBatch = new Set<string>();
+  const jaExistem = new Set([...existingEmails].map(chaveDeEmail));
+  const suprimidos = new Set([...suppressedEmails].map(chaveDeEmail));
   const createdAt = now.toISOString();
 
   for (const row of mapRows(headers, rows, mapping)) {
@@ -359,13 +363,14 @@ export function prepareImport(input: PrepareImportInput): PrepareImportResult {
       continue;
     }
 
-    if (seenInBatch.has(email)) {
+    const chave = chaveDeEmail(email);
+    if (seenInBatch.has(chave)) {
       result.duplicatesInBatch.push({ rowNumber: row.rowNumber, email, detail: "e-mail repetido no lote" });
       continue;
     }
-    seenInBatch.add(email);
+    seenInBatch.add(chave);
 
-    if (existingEmails.has(email)) {
+    if (jaExistem.has(chave)) {
       result.duplicatesExisting.push({ rowNumber: row.rowNumber, email, detail: "contato já existe no store" });
       continue;
     }
@@ -374,7 +379,7 @@ export function prepareImport(input: PrepareImportInput): PrepareImportResult {
     let status: Contact["status"] = "active";
     let excludedReason: string | undefined;
 
-    if (suppressedEmails.has(email)) {
+    if (suprimidos.has(chave)) {
       status = "suppressed"; // PRD §11.7 — supressão é sagrada, nunca reentra como active
     } else if (isPersonalEmail(email)) {
       status = "excluded";

@@ -3,7 +3,14 @@ import Link from "next/link";
 import { requireSession } from "@/lib/outbound/auth";
 import type { AgentActivity } from "@/lib/outbound/types";
 import { Aquario } from "../aquario";
-import { consoleHref, demoRequested, loadDashboardData, type SearchParams } from "../data";
+import {
+  consoleHref,
+  demoRequested,
+  hrefDaCampanha,
+  loadDashboardData,
+  rotuloDoSlug,
+  type SearchParams,
+} from "../data";
 import { MorkCrt } from "../mork-crt";
 import { FluxoDoAgente } from "./fluxo";
 import { BiDaOperacao, GestaoDoTime } from "./gestao";
@@ -20,13 +27,20 @@ export const metadata: Metadata = {
 
 const TIMELINE_LIMIT = 150;
 
-function refLinks(activity: AgentActivity, isDemo: boolean): Array<{ href: string; label: string }> {
+function refLinks(
+  activity: AgentActivity,
+  isDemo: boolean,
+  slugsDoRegistro: ReadonlySet<string>,
+): Array<{ href: string; label: string }> {
   const refs = activity.refs;
   if (!refs) return [];
   const links: Array<{ href: string; label: string }> = [];
   if (refs.demandId) links.push({ href: consoleHref("/interno/outbound/demandas", isDemo), label: "demanda" });
   if (refs.campaignSlug)
-    links.push({ href: consoleHref(`/interno/outbound/${refs.campaignSlug}`, isDemo), label: refs.campaignSlug });
+    links.push({
+      href: hrefDaCampanha(refs.campaignSlug, slugsDoRegistro, isDemo),
+      label: slugsDoRegistro.has(refs.campaignSlug) ? refs.campaignSlug : rotuloDoSlug(refs.campaignSlug),
+    });
   if (refs.contactId)
     links.push({ href: consoleHref(`/interno/outbound/contatos/${refs.contactId}`, isDemo), label: "conta" });
   return links;
@@ -40,6 +54,7 @@ export default async function MorkPage({ searchParams }: { searchParams: Promise
   const isDemo = demoRequested(sp);
   const data = await loadDashboardData(isDemo);
   const now = new Date().getTime();
+  const slugsDoRegistro = new Set(data.defs.map((d) => d.slug));
 
   const enviados = data.sends.filter((s) => s.status === "sent" || s.status === "delivered").length;
   const reunioes = data.deals.filter((d) => d.stage === "reuniao_marcada").length;
@@ -65,8 +80,14 @@ export default async function MorkPage({ searchParams }: { searchParams: Promise
         <MorkCrt
           tamanho="sm"
           px={56}
-          estado={data.state.armed ? "ok" : "dormindo"}
-          rotulo={data.state.armed ? "MORK, automação armada" : "MORK, automação desarmada"}
+          estado={data.state.armed || isDemo ? "ok" : "dormindo"}
+          rotulo={
+            isDemo
+              ? "MORK, automação simulada"
+              : data.state.armed
+                ? "MORK, automação armada"
+                : "MORK, automação desarmada"
+          }
         />
       }
     >
@@ -156,7 +177,7 @@ export default async function MorkPage({ searchParams }: { searchParams: Promise
                           {AGENT_ACTIVITY_LABELS[activity.kind]}
                         </span>
                         <span className="min-w-0 flex-1 text-small text-foreground">{activity.summary}</span>
-                        {refLinks(activity, isDemo).map((link) => (
+                        {refLinks(activity, isDemo, slugsDoRegistro).map((link) => (
                           <Link
                             key={link.href + link.label}
                             href={link.href}

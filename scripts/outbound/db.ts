@@ -13,7 +13,7 @@ import { parseArgs } from "node:util";
 import { logger } from "../../src/lib/observability/logger";
 import { ensureSchema } from "../../src/lib/outbound/sql";
 import { createPgStore } from "../../src/lib/outbound/store-pg";
-import { databaseUrl, getSqlClient, openFileStore, outboundDir } from "../../src/lib/outbound/store";
+import { databaseUrl, getSqlClient, openFileStore, outboundDir, runExclusive } from "../../src/lib/outbound/store";
 import type { OutboundStore } from "../../src/lib/outbound/store";
 
 async function copyStore(from: OutboundStore, to: OutboundStore): Promise<Record<string, number>> {
@@ -137,30 +137,38 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "status") {
-    const counts = {
-      contacts: (await pg.contacts()).length,
-      companies: (await pg.companies()).length,
-      campaigns: (await pg.campaignRuntimes()).length,
-      enrollments: (await pg.enrollments()).length,
-      sends: (await pg.sends()).length,
-      suppressions: (await pg.suppressions()).length,
-      replies: (await pg.replies()).length,
-      imports: (await pg.imports()).length,
-      deals: (await pg.deals()).length,
-      notes: (await pg.notes()).length,
-      tasks: (await pg.tasks()).length,
-      demands: (await pg.demands()).length,
-      agentActivities: (await pg.agentActivities()).length,
-      briefings: (await pg.briefings()).length,
-      settings: (await pg.workspaceSettings()).length,
-      letters: (await pg.letters()).length,
-      inbox: (await pg.inbox()).length,
-      caixa: (await pg.caixaEstado()).length,
-      pesquisas: (await pg.pesquisas()).length,
-      ensinamentos: (await pg.ensinamentos()).length,
-      temporadas: (await pg.temporadas()).length,
-      events: (await pg.events()).length,
-    };
+    // Só as CONTAGENS (uma consulta pequena): antes o status baixava as 21 coleções inteiras para contar.
+    const linhas = await client.query<{ chave: string; n: string }>(
+      `SELECT collection AS chave, count(*)::text AS n FROM outbound_documents GROUP BY collection
+       UNION ALL SELECT '#events', count(*)::text FROM outbound_events`,
+    );
+    const por = new Map(linhas.map((l) => [l.chave, Number(l.n)]));
+    const counts = Object.fromEntries(
+      [
+        "contacts",
+        "companies",
+        "campaigns",
+        "enrollments",
+        "sends",
+        "suppressions",
+        "replies",
+        "imports",
+        "deals",
+        "notes",
+        "tasks",
+        "demands",
+        "agentActivities",
+        "briefings",
+        "settings",
+        "letters",
+        "inbox",
+        "caixa",
+        "pesquisas",
+        "ensinamentos",
+        "temporadas",
+      ].map((c) => [c, por.get(c) ?? 0]),
+    );
+    counts.events = por.get("#events") ?? 0;
     printCounts("Banco (Postgres):", counts);
     console.log(`  armada: ${(await pg.state()).armed ? "SIM" : "não"}`);
     return;
@@ -168,7 +176,10 @@ async function main(): Promise<void> {
 
   if (cmd === "push") {
     const local = openFileStore(outboundDir());
-    const existing = (await pg.contacts()).length + (await pg.sends()).length;
+    const existentes = await client.query<{ n: string }>(
+      "SELECT count(*)::text AS n FROM outbound_documents WHERE collection IN ('contacts', 'sends')",
+    );
+    const existing = Number(existentes[0]?.n ?? 0);
     if (existing > 0 && !values.confirm) {
       console.error(
         `✖ O banco já tem dados (${existing} registros). push SUBSTITUI as coleções pelo store local — repita com --confirm se for isso mesmo.`,
@@ -177,7 +188,9 @@ async function main(): Promise<void> {
       return;
     }
     await ensureSchema(client);
-    const counts = await copyStore(local, pg);
+    // Sob o lock do banco: o push SUBSTITUI coleções inteiras; sem lock, um envio ou uma action no meio
+    // gravava por cima (ou era apagado) sem ninguém saber.
+    const counts = await runExclusive("db push", () => copyStore(local, pg));
     printCounts(`✓ Store local (${outboundDir()}) copiado para o banco:`, counts);
     console.log("Daqui em diante, com OUTBOUND_DATABASE_URL no .env.local, os CLIs usam o banco.");
     logger.info("outbound.db.push", counts);

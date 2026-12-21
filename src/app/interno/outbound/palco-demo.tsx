@@ -1,8 +1,9 @@
 "use client";
 
 import { AnimatePresence, domAnimation, LazyMotion, m } from "motion/react";
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "react";
 import {
+  anunciarReuniao,
   avancar,
   estadoInicial,
   trabalhando,
@@ -73,11 +74,47 @@ export function lerDiretor(): { estado: EstadoDoDiretor; t: number } {
   return { estado, t: estado.t + Math.min(PASSO_MS * 1.5, Math.max(0, performance.now() - ultimoPasso)) };
 }
 
-/** Número do servidor que acompanha a encenação: nunca fica atrás do palco nem anda para trás. */
+/** O maior valor já mostrado de cada número, enquanto a página vive: voltar à aba não faz o contador recuar. */
+const maioresVistos = new Map<keyof Contagem, number>();
+
+/**
+ * O número do painel no demo: o do SERVIDOR (o store do demo, que o simulador move), sem nada somado
+ * pelo palco. Antes a encenação somava por conta própria (+105 enviados e +13 reuniões em dez minutos,
+ * contra +44 e 0 do simulador) e o painel desmentia o Pipeline. Só não anda para trás.
+ */
 export function useSomaDoDemo(chave: keyof Contagem, valor: number, ligado: boolean): number {
-  const [base] = useState(() => ({ valor, inicio: estado.contagem[chave] }));
-  const agora = useDiretor((e) => e.contagem[chave], ligado);
-  return ligado ? Math.max(valor, base.valor + agora - base.inicio) : valor;
+  const maior = Math.max(valor, maioresVistos.get(chave) ?? valor);
+  useEffect(() => {
+    if (ligado) maioresVistos.set(chave, maior);
+  }, [chave, maior, ligado]);
+  return ligado ? maior : valor;
+}
+
+/** Reuniões do store do demo já vistas nesta página (null = primeira leitura: nada é comemorado de saída). */
+let reunioesVistas: Set<string> | null = null;
+
+/**
+ * Liga o palco ao store do demo: cada reunião NOVA que o simulador marca entra na fila do diretor, que a
+ * encena (resposta, classificação, "reunião marcada" e festa) com a empresa que está no Pipeline. Não
+ * desenha nada.
+ */
+export function ReunioesDoDemo({
+  reunioes,
+}: {
+  reunioes: ReadonlyArray<{ id: string; empresa: string; quando: string }>;
+}) {
+  useEffect(() => {
+    if (reunioesVistas === null) {
+      reunioesVistas = new Set(reunioes.map((r) => r.id));
+      return;
+    }
+    for (const r of reunioes) {
+      if (reunioesVistas.has(r.id)) continue;
+      reunioesVistas.add(r.id);
+      estado = anunciarReuniao(estado, { empresa: r.empresa, quando: r.quando });
+    }
+  }, [reunioes]);
+  return null;
 }
 
 /* ─── CSS ────────────────────────────────────────────────────────────────── */

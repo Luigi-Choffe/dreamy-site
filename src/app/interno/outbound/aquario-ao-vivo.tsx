@@ -71,7 +71,9 @@ type Estado = "iniciando" | "ao vivo" | "pausado" | "reconectando";
 
 function comDemo(href: string, isDemo: boolean): string {
   if (!isDemo) return href;
-  return `${href}${href.includes("?") ? "&" : "?"}demo=1`;
+  // A âncora (#respostas) vem depois da consulta: "?demo=1" colado no fim dela não chegava ao servidor.
+  const [caminho = "", ancora] = href.split("#");
+  return `${caminho}${caminho.includes("?") ? "&" : "?"}demo=1${ancora ? `#${ancora}` : ""}`;
 }
 
 const hora = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
@@ -617,7 +619,7 @@ export function PalcoAoVivo({
                     {aviso.texto}
                   </span>
                   <Link
-                    href={comDemo(aviso.href ?? "/interno/outbound/respostas", isDemo)}
+                    href={comDemo(aviso.href ?? "/interno/outbound/central#respostas", isDemo)}
                     className="shrink-0 rounded-full bg-foreground px-2.5 py-1 text-[0.62rem] font-semibold text-background hover:bg-foreground/85 focus-visible:ring-2 focus-visible:ring-[#46eb7e]/60 focus-visible:outline-none"
                   >
                     Abrir

@@ -29,7 +29,7 @@ import {
 } from "./resposta-core";
 import { normalizeEmail } from "./store-common";
 import type { OutboundStore } from "./store";
-import type { AgentActivity, InboxItem, ReplyClass } from "./types";
+import type { OutboundState, AgentActivity, InboxItem, ReplyClass } from "./types";
 
 /**
  * Resposta vira reunião (PRD-PROSPECT §6.6): os efeitos. Mesmo contrato do resto
@@ -205,6 +205,12 @@ export interface DepsDoEnvioDaResposta extends DepsDaResposta {
   remetente: Remetente;
   /** `OUTBOUND_CARTAS_ATIVO` relido a cada envio, dentro do lock (`travaDoEnvLocal` em produção). */
   travaAtiva: () => boolean;
+  /**
+   * Store do DEMO, com canal falso: nada sai. As travas da operação real que dependem de processos de
+   * verdade (automação armada, breaker, vigia em dia) não entram; supressão, descadastro e resposta já
+   * enviada continuam valendo. Só a action do console em modo demo passa isto.
+   */
+  demo?: boolean;
 }
 
 export type ResultadoDoEnvioDaResposta =
@@ -222,6 +228,16 @@ export interface PreviaDaResposta {
 }
 
 /**
+ * O estado como o DEMO o mostra: automação "ligada" e sem breaker nem canal parado. No demo nada sai (o
+ * canal é falso), então mostrar "automação desarmada, rode pnpm outbound:arm" a quem assiste a uma
+ * demonstração era um aviso interno fora de lugar, com o botão de responder travado.
+ */
+export function estadoDoDemo(state: OutboundState): OutboundState {
+  const { breakerTrippedAt: _b, breakerReason: _r, caixaPausadaAte: _c, caixaPausadaMotivo: _m, ...resto } = state;
+  return { ...resto, armed: true };
+}
+
+/**
  * Monta (sem gravar e sem enviar) a mensagem que sairia: a CLI usa no dry-run.
  * Lança com o motivo se a resposta não pode sair.
  */
@@ -235,6 +251,8 @@ export async function previaDaResposta(
     agora: Date;
     /** Falso só no dry-run da CLI: mostra a mensagem e devolve o bloqueio em vez de lançar. */
     exigirLiberada?: boolean;
+    /** Ver `DepsDoEnvioDaResposta.demo`. */
+    demo?: boolean;
   },
 ): Promise<PreviaDaResposta> {
   const [inbox, sends, contacts, suppressions, letters, state, caixa] = await Promise.all([
@@ -248,19 +266,16 @@ export async function previaDaResposta(
   ]);
   const item = acharItem(inbox, input.inboxId);
   const contato = contacts.find((c) => c.id === item.contactId);
-  const vigia = bloqueioDoVigia(
-    caixa[0],
-    sends,
-    input.agora,
-    contato ? contatosDaMesmaEmpresa(contato, contacts) : undefined,
-  );
+  const vigia = input.demo
+    ? undefined
+    : bloqueioDoVigia(caixa[0], sends, input.agora, contato ? contatosDaMesmaEmpresa(contato, contacts) : undefined);
   const bloqueio =
     bloqueioDaResposta(item, {
       sends,
       contato,
       suprimidos: new Set(suppressions.map((s) => normalizeEmail(s.email))),
       inbox,
-      state,
+      state: input.demo ? estadoDoDemo(state) : state,
       travaAtiva: input.travaAtiva,
       agora: input.agora,
     }) ??
@@ -319,6 +334,7 @@ export async function enviarResposta(
       remetente: deps.remetente,
       travaAtiva: deps.travaAtiva(),
       agora: deps.agora(),
+      ...(deps.demo ? { demo: true } : {}),
     });
     const sends = await store.sends();
     const registro = registroDaResposta({

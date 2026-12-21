@@ -6,14 +6,22 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BATIMENTO_NO_STORE_MS,
+  LEITURA_DIRETA_MS,
+  TENTATIVAS_POR_MENSAGEM,
   passada,
   registrarNaCaixa,
   statusDaCaixa,
   type DepsDaPassada,
   type SessaoDaCaixa,
 } from "../../src/lib/outbound/caixa";
-import { sequenciaParada } from "../../src/lib/outbound/caixa-core";
-import { ErroDaCaixaImap } from "../../src/lib/outbound/caixa-imap";
+import {
+  contatoParado,
+  indexarEstado,
+  sequenciaParada,
+  TEXTO_DE_MENSAGEM_ILEGIVEL,
+  vinculoPelosCabecalhos,
+} from "../../src/lib/outbound/caixa-core";
+import { ErroDaCaixaImap, ErroDaMensagemImap } from "../../src/lib/outbound/caixa-imap";
 import { createPgliteSqlClient, ensureSchema } from "../../src/lib/outbound/sql";
 import { createPgStore } from "../../src/lib/outbound/store-pg";
 import { openStore, type OutboundStore } from "../../src/lib/outbound/store";
@@ -142,7 +150,8 @@ describe("store: coleções inbox e caixa", () => {
     } finally {
       await db.close();
     }
-  });
+    // Subir o PGlite leva segundos com a máquina carregada: o limite padrão de 5 s estourava na suíte inteira.
+  }, 30_000);
 });
 
 describe("passada: cada tipo, do .eml ao store", () => {
@@ -167,6 +176,9 @@ describe("passada: cada tipo, do .eml ao store", () => {
       messageId: "<cafixture0001anaprado@mail.gmail.example.com>",
       recebidaEm: "2026-12-08T11:00:00Z",
     });
+    // O id como veio (com maiúsculas) fica num campo à parte, para os cabeçalhos da resposta ao lead.
+    expect(doc.messageIdOriginal).toMatch(/^<CAFixture0001/);
+    expect(doc.messageIdOriginal?.toLowerCase()).toBe(doc.messageId);
     expect(doc.texto).toContain("Consegue me mostrar como funciona na quinta de manhã?");
     expect(doc.texto).not.toContain("escreveu:");
     // o vigia nunca decide interesse nem rascunha
@@ -308,26 +320,28 @@ describe("passada: cada tipo, do .eml ao store", () => {
     expect((await c.store.events()).map((e) => e.type)).toEqual(["delivery_delayed"]);
   });
 
-  it("DSN na pasta de spam: bounce sem vínculo no cabeçalho é sondado e só então baixado; resposta em spam não é lida", async () => {
+  it("DSN na pasta de spam: bounce sem vínculo no cabeçalho é sondado e só então baixado; resposta em spam que cita e-mail nosso é lida", async () => {
     const c = await cena();
     const caixa = new CaixaFalsa({
       entrada: { uidValidity: "100", mensagens: [] },
       spam: { uidValidity: "200", mensagens: [msg(7, "bounce-postfix-sem-vinculo"), msg(8, "resposta-citacao-gmail")] },
     });
     const r = await passada(caixa, c.deps, {}, { gravarSempre: true });
-    expect(r.contagem).toMatchObject({ bounce: 1, ignorar: 1, resposta: 0 });
+    expect(r.contagem).toMatchObject({ bounce: 1, ignorar: 0, resposta: 1 });
     expect(caixa.chamadas).toEqual([
       "abrir:spam",
       "desde:spam",
       "cabecalhos:spam>6",
       "sondar:spam:7",
       "baixar:spam:7",
+      "baixar:spam:8",
       "abrir:entrada",
       "desde:entrada",
       "cabecalhos:entrada>0",
     ]);
     expect((await c.store.suppressions()).map((s) => s.email)).toEqual(["joana@transportadora-sul.example.com"]);
-    expect((await c.store.inbox()).map((i) => i.contactId)).toEqual(["joana"]);
+    // O bounce da Joana e a resposta da Ana, que o filtro do provedor jogou no spam.
+    expect((await c.store.inbox()).map((i) => i.contactId)).toEqual(["joana", "ana"]);
     expect((await c.store.caixaEstado())[0]).toMatchObject({
       spam: { uidValidity: "200", ultimoUid: 8 },
       entrada: { uidValidity: "100", ultimoUid: 0 },
@@ -565,14 +579,112 @@ describe("falhas", () => {
       return baixar(uid);
     };
     const r = await passada(caixa, c.deps, {}, { gravarSempre: true });
-    expect(r).toMatchObject({ falhas: 1, gravadas: 1 });
-    expect((await c.store.inbox()).map((i) => i.contactId)).toEqual(["bruno"]);
+    // A mensagem com defeito vem de um contato conhecido (os cabeçalhos citam um e-mail nosso): além da
+    // falha, ele fica SEGURO até alguém conferir, com um item "a revisar" na caixa e sem o texto dela.
+    expect(r).toMatchObject({ falhas: 1, gravadas: 2 });
+    const inbox = await c.store.inbox();
+    expect(inbox.map((i) => i.contactId).sort()).toEqual(["ana", "bruno"]);
+    const ilegivel = inbox.find((i) => i.contactId === "ana");
+    expect(ilegivel).toMatchObject({ tipo: "resposta", revisar: true, texto: TEXTO_DE_MENSAGEM_ILEGIVEL });
+    expect(contatoParado("ana", { inbox })).toBe(true);
     expect((await c.store.caixaEstado())[0]).toMatchObject({
       entrada: { ultimoUid: 2 },
       falhas: [{ pasta: "entrada", uid: 1, em: AGORA.toISOString() }],
     });
     expect(avisos.join("\n")).toContain("outbound.caixa.mensagem_falhou");
     expect(avisos.join("\n")).not.toMatch(/@|secreto/);
+  });
+
+  it("sem vínculo nos cabeçalhos, a mensagem com defeito não segura ninguém", () => {
+    const indice = indexarEstado({ sends: ENVIOS, contatos: CONTATOS, supressoes: [], enderecoProprio: PROPRIO });
+    const quando = new Date("2026-12-08T11:00:00Z");
+    const estranho = { from: "Alguém <alguem@outra-empresa.example.com>" };
+    expect(vinculoPelosCabecalhos(estranho, indice, "entrada", quando)).toBeUndefined();
+    expect(vinculoPelosCabecalhos({ from: PROPRIO }, indice, "entrada", quando)).toBeUndefined();
+    const citando = { from: "Alguém <alguem@outra-empresa.example.com>", "in-reply-to": idNosso(1, 1) };
+    expect(vinculoPelosCabecalhos(citando, indice, "spam", quando)).toMatchObject({ contactId: "ana" });
+  });
+
+  it("cita um Message-ID do nosso domínio que a base em memória não conhece: lê os envios direto do store antes de passar", async () => {
+    const c = await cena();
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const semBruno = ENVIOS.filter((s) => s.contactId !== "bruno");
+    // Leitura com memória ERRADA: continua servindo a base velha mesmo depois de `forcar`.
+    let diretas = 0;
+    const sendsDoStore = c.store.sends.bind(c.store);
+    c.store.sends = async () => {
+      diretas += 1;
+      return sendsDoStore();
+    };
+    const leitura = {
+      ...c.store,
+      sends: async () => structuredClone(semBruno),
+      contacts: () => c.store.contacts(),
+      suppressions: () => c.store.suppressions(),
+      forcar: () => {},
+    } as unknown as NonNullable<DepsDaPassada["leitura"]>;
+    const deps = { ...c.deps, leitura };
+    const caixa = new CaixaFalsa({ entrada: { uidValidity: "100", mensagens: [] } });
+    const sessao: SessaoDaCaixa = {};
+    await passada(caixa, deps, sessao);
+    caixa.pastas.entrada.mensagens.push({ ...msg(1, "resposta-outlook"), recebidaEm: AGORA.toISOString() });
+    diretas = 0;
+    const r = await passada(caixa, deps, sessao);
+    expect(r).toMatchObject({ seguradas: 0, gravadas: 1 });
+    expect(r.contagem.resposta).toBe(1);
+    expect((await c.store.inbox())[0]?.sendId).toBe("s-bruno-1");
+    expect(diretas).toBeGreaterThanOrEqual(1); // os envios foram lidos direto do store
+
+    // Outra mensagem do mesmo tipo logo depois, e nenhuma leitura direta permitida ainda: o cursor PÁRA nela.
+    await c.store.saveSends(semBruno);
+    await c.store.saveInbox([]);
+    sessao.indice = undefined;
+    caixa.pastas.entrada.mensagens.push({ ...msg(2, "resposta-outlook"), recebidaEm: AGORA.toISOString() });
+    diretas = 0;
+    const segurada = await passada(caixa, deps, sessao, { gravarSempre: true });
+    expect(segurada).toMatchObject({ seguradas: 1, gravadas: 0 });
+    expect(diretas).toBe(0); // dentro do intervalo, nenhuma leitura direta a mais (o banco tem cota)
+    expect((await c.store.caixaEstado())[0]?.entrada?.ultimoUid).toBe(1);
+    // Passou o intervalo: lê direto de novo; continua desconhecido (não é envio nosso), e aí o cursor passa.
+    c.relogio.agora = new Date(AGORA.getTime() + LEITURA_DIRETA_MS + 1000);
+    const depois = await passada(caixa, deps, sessao, { gravarSempre: true });
+    expect(depois).toMatchObject({ seguradas: 0, gravadas: 0 });
+    expect((await c.store.caixaEstado())[0]?.entrada?.ultimoUid).toBe(2);
+  });
+
+  it("o servidor recusa UMA mensagem: tenta de novo, registra a falha e segue; a passada não repete para sempre", async () => {
+    const c = await cena();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const caixa = new CaixaFalsa({
+      entrada: { uidValidity: "100", mensagens: [msg(1, "resposta-citacao-gmail"), msg(2, "resposta-outlook")] },
+    });
+    const baixar = caixa.baixar.bind(caixa);
+    let tentativas = 0;
+    caixa.baixar = async (uid) => {
+      if (uid !== 1) return baixar(uid);
+      tentativas += 1;
+      throw new ErroDaMensagemImap("NO");
+    };
+    const r = await passada(caixa, { ...c.deps, pausa: async () => {} }, {}, { gravarSempre: true });
+    expect(tentativas).toBe(TENTATIVAS_POR_MENSAGEM);
+    expect(r).toMatchObject({ falhas: 1 });
+    expect((await c.store.caixaEstado())[0]).toMatchObject({
+      entrada: { ultimoUid: 2 },
+      ultimaLeituraEm: AGORA.toISOString(),
+    });
+    // recusa passageira: a segunda tentativa lê, e não há falha
+    const outra = new CaixaFalsa({ entrada: { uidValidity: "200", mensagens: [msg(1, "resposta-outlook")] } });
+    const baixarOutra = outra.baixar.bind(outra);
+    let vez = 0;
+    outra.baixar = async (uid) => {
+      vez += 1;
+      if (vez === 1) throw new ErroDaMensagemImap("NO");
+      return baixarOutra(uid);
+    };
+    const d = await cena();
+    const r2 = await passada(outra, { ...d.deps, pausa: async () => {} }, {}, { gravarSempre: true });
+    expect(r2).toMatchObject({ falhas: 0, gravadas: 1 });
   });
 
   it("queda de conexão no meio: grava o que já leu, o cursor pára antes da mensagem interrompida e o erro sobe", async () => {

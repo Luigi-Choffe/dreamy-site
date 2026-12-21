@@ -23,6 +23,7 @@ import {
   type ItemDaVila,
 } from "../../src/lib/outbound/temporada";
 import {
+  avisosDo3d,
   avisosDePrazo,
   carregarTemaDaTela,
   chavesIgnoradas,
@@ -228,6 +229,35 @@ describe("tema local: sem tema não é tema inválido", () => {
     expect(avisos).toMatch(/chaves que o motor não conhece \(foram ignoradas\): apelido, mundo\.moradores\.0\.quanto/);
     expect(avisos).toMatch(/personagem "ana": o `ate` \(carta 3\) acontece antes do `quando` \(carta 5\)/);
     expect(avisosDePrazo(v.carregado.tema)).toHaveLength(1);
+  });
+});
+
+describe("validador: o que não aparece na cena", () => {
+  it("avisa de modelo sem tamanho e de elenco que começa invisível e nunca entra", () => {
+    const tema = temaSchema.parse({
+      ...BASE,
+      modelos: {
+        vazio: { pecas: [{ forma: "caixa", tamanho: [0, 0, 0], pos: [0, 0, 0], cor: "#888888" }] },
+        boneco: { pecas: [{ forma: "caixa", tamanho: [1, 1, 1], pos: [0, 0.5, 0], cor: "#2f4a6b" }] },
+      },
+      cinema: {
+        cenas: [
+          {
+            ...cena("com-elenco", { cartas: 2 }),
+            elenco: [
+              { id: "preso", modelo: "boneco", visivel: false },
+              { id: "entra", modelo: "boneco", visivel: false },
+              { id: "sempre", modelo: "vazio" },
+            ],
+            acoes: [{ quem: "entra", de: 0.1, ate: 0.4, tipo: "surgir" }],
+          },
+        ],
+      },
+    });
+    const avisos = avisosDo3d(tema).join("\n");
+    expect(avisos).toMatch(/modelo "vazio": sem tamanho/);
+    expect(avisos).toMatch(/cutscene "com-elenco": elenco que começa invisível e não tem ação de entrada.*: preso\./);
+    expect(avisos).not.toMatch(/não tem ação de entrada.*entra/);
   });
 });
 

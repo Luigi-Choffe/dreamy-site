@@ -11,13 +11,13 @@ import {
   type MailMessage,
   type Remetente,
 } from "./mailbox";
-import { regrasEfetivas, tetoEfetivo } from "./ajustes-core";
+import { janelasComAjustes, MEIO_DIA, regrasEfetivas, tetoEfetivo } from "./ajustes-core";
 import { contatoParado, VIGIA_ATRASADO_MIN } from "./caixa-core";
 import { separarContatosEmDescanso } from "./descanso";
 import { normalizeEmpresa } from "./ops-core";
 import { lintEmail, lintErrors } from "./render";
 import { reacaoARecusa } from "./resposta-core";
-import { normalizeEmail } from "./store-common";
+import { chaveDeEmail, normalizeEmail } from "./store-common";
 import type { OutboundStore } from "./store";
 import {
   cartaEnviavel,
@@ -211,6 +211,27 @@ const CAIXA_PESSOAL = new Set([
   "ig.com.br",
 ]);
 
+/** Terminações que não dizem de quem é o domínio (genéricas e de segundo nível, como em `.com.br`). */
+const TERMINACAO_DE_DOMINIO = new Set(
+  "com net org edu gov mil ind co io app dev biz info tech adv eng srv agr art emp eco far imb inf tur".split(" "),
+);
+
+/**
+ * O nome que identifica a empresa dentro do domínio: `empresa.com`, `empresa.com.br` e
+ * `mail.empresa.com.br` dão todos `empresa`. Antes a chave era o domínio cru, e dois colegas (um em cada
+ * domínio da mesma empresa, ou num subdomínio) recebiam no mesmo dia. Errar para o lado de juntar duas
+ * empresas de mesmo nome só atrasa um envio em um dia.
+ */
+export function nomeNoDominio(dominio: string): string {
+  const partes = dominio.trim().toLowerCase().split(".").filter(Boolean);
+  if (partes.length <= 1) return partes[0] ?? "";
+  // A última parte é sempre a terminação (.com, .br, .io...). Se era de país e antes dela vem uma
+  // terminação de segundo nível (.com.br, .ind.br, .co.uk), essa sai também. O que sobra por último é o nome.
+  const terminacao = partes.pop() as string;
+  if (terminacao.length === 2 && partes.length > 1 && TERMINACAO_DE_DOMINIO.has(partes.at(-1) as string)) partes.pop();
+  return partes.at(-1) as string;
+}
+
 /**
  * Chave de "mesma empresa" para o limite por dia: o domínio do e-mail; se for de
  * caixa pessoal, o domínio cadastrado do contato; sem nenhum dos dois, o nome da
@@ -218,12 +239,12 @@ const CAIXA_PESSOAL = new Set([
  */
 export function chaveDaEmpresa(contact: Contact): string {
   const doEmail = dominioDoEndereco(contact.email);
-  if (doEmail !== "" && !CAIXA_PESSOAL.has(doEmail)) return `dominio:${doEmail}`;
+  if (doEmail !== "" && !CAIXA_PESSOAL.has(doEmail)) return `dominio:${nomeNoDominio(doEmail)}`;
   const doContato = (contact.dominio ?? "")
     .trim()
     .toLowerCase()
     .replace(/^www\./, "");
-  if (doContato !== "" && !CAIXA_PESSOAL.has(doContato)) return `dominio:${doContato}`;
+  if (doContato !== "" && !CAIXA_PESSOAL.has(doContato)) return `dominio:${nomeNoDominio(doContato)}`;
   const nome = normalizeEmpresa(contact.empresa);
   return nome !== "" ? `empresa:${nome}` : `contato:${contact.id}`;
 }
@@ -348,11 +369,19 @@ export function pesoDoDia(dateKey: string): number {
   return 1;
 }
 
-/** As janelas que valem no dia: nenhuma fora de dia útil; na sexta, só a primeira (manhã). */
+/**
+ * Sexta só de manhã: a primeira janela que COMEÇA antes de 12:00. Antes valia "a primeira da lista": com
+ * a janela da manhã desligada no console, a primeira era a da tarde, e a sexta enviava à tarde.
+ */
+export function janelasDeSexta(janelas: readonly JanelaDeCartas[]): JanelaDeCartas[] {
+  return janelas.filter((j) => j.startMin < MEIO_DIA).slice(0, 1);
+}
+
+/** As janelas que valem no dia: nenhuma fora de dia útil; na sexta, só a da manhã (`janelasDeSexta`). */
 export function janelasDoDia(dateKey: string, janelas: readonly JanelaDeCartas[]): JanelaDeCartas[] {
   if (!ehDiaUtil(dateKey)) return [];
   const dia = new Date(`${dateKey}T12:00:00Z`).getUTCDay();
-  return dia === 5 ? janelas.slice(0, 1) : [...janelas];
+  return dia === 5 ? janelasDeSexta(janelas) : [...janelas];
 }
 
 /** Cota do dia: o teto da rampa vezes o peso do dia, arredondado para baixo. */
@@ -475,7 +504,7 @@ export function gatilhosDaSemana(
   const gatilhos: GatilhoDoAgendamento[] = [];
   for (let weekday = 1; weekday <= 5; weekday += 1) {
     if (!dias.includes(weekday)) continue;
-    const doDia = weekday === 5 ? janelas.slice(0, 1) : janelas;
+    const doDia = weekday === 5 ? janelasDeSexta(janelas) : janelas;
     for (const j of doDia) {
       const fatia = Math.floor((j.endMin - j.startMin) / porJanela);
       for (let k = 0; k < porJanela; k += 1) {
@@ -666,6 +695,45 @@ export function bloqueioDoVigia(
   return undefined;
 }
 
+/** Idade máxima do batimento LOCAL do vigia para um toque seguinte sair (o vigia bate a cada 5 minutos). */
+export const BATIMENTO_LOCAL_MAX_MS = 7 * 60_000;
+
+/**
+ * O vigia está VIVO e CONECTADO agora, nesta máquina? A leitura gravada no store (`bloqueioDoVigia`) só é
+ * renovada a cada 30 minutos e vale por 45: com o vigia caído, um toque seguinte podia sair até 45 minutos
+ * depois da última leitura, para alguém que já tinha respondido. O batimento local (`caixa-vigia.json`, na
+ * mesma máquina, sem custo de banco) fecha essa janela: sem ele recente e com `conectado: true`, nenhum
+ * toque seguinte (t2 a t4) sai. Puro.
+ */
+export function bloqueioDoBatimento(
+  batimento: { conectado: boolean; batimentoEm: string } | null | undefined,
+  now: Date,
+): BloqueioDoVigia | undefined {
+  if (!batimento) {
+    return {
+      tipo: "atrasado",
+      motivo:
+        "o vigia da caixa não está rodando nesta máquina (sem batimento local): nenhum toque seguinte sai sem ele lendo as respostas (pnpm outbound:caixa status)",
+    };
+  }
+  const idade = now.getTime() - Date.parse(batimento.batimentoEm);
+  if (Number.isNaN(idade) || idade > BATIMENTO_LOCAL_MAX_MS || idade < -BATIMENTO_LOCAL_MAX_MS) {
+    const minutos = Number.isNaN(idade) ? "?" : String(Math.floor(Math.abs(idade) / 60_000));
+    return {
+      tipo: "atrasado",
+      motivo: `o último batimento local do vigia tem ${minutos} minutos (limite ${BATIMENTO_LOCAL_MAX_MS / 60_000}): nenhum toque seguinte sai antes de ele voltar a ler a caixa (pnpm outbound:caixa status)`,
+    };
+  }
+  if (!batimento.conectado) {
+    return {
+      tipo: "atrasado",
+      motivo:
+        "o vigia da caixa está sem conexão agora (tentando reconectar): nenhum toque seguinte sai até ele voltar a ler a caixa (pnpm outbound:caixa status)",
+    };
+  }
+  return undefined;
+}
+
 /** Códigos de recusa de LOGIN (não dizem nada do toque): não contam para `MAX_RECUSAS_POR_TOQUE`. */
 const RESPOSTAS_DE_LOGIN = /^SMTP (?:454|530|534|535)\b/;
 
@@ -690,7 +758,7 @@ export function ritmoDoEnvio(input: Pick<EntradaDoPlano, "state" | "tetoConfigur
   const regras = regrasEfetivas(input.state.ajustes);
   return {
     teto: tetoEfetivo(input.tetoConfigurado, regras),
-    janelas: regras.envio.janelas ?? input.janelas ?? JANELAS_PADRAO,
+    janelas: janelasComAjustes(input.janelas ?? JANELAS_PADRAO, regras.envio),
     dias: regras.envio.dias,
   };
 }
@@ -767,7 +835,8 @@ export function planejarEnvioDeCartas(input: EntradaDoPlano): PlanoDeCartas {
   const aguardando: CartaAguardando[] = [];
 
   const contatos = new Map(input.contacts.map((c) => [c.id, c]));
-  const suprimidos = new Set(input.suppressions.map((s) => normalizeEmail(s.email)));
+  // Supressão compara pela `chaveDeEmail` (gmail com ponto ou +algo é a mesma caixa); o envio usa o endereço como está.
+  const suprimidos = new Set(input.suppressions.map((s) => chaveDeEmail(s.email)));
   // "ooo" (ausência automática) não é resposta de verdade: a sequência continua (PRD-EMAIL-OUTBOUND §14).
   const responderam = new Set(input.replies.filter((r) => r.classification !== "ooo").map((r) => r.contactId));
   // Resposta lida da caixa (vigia) vale como resposta registrada, mesmo antes de alguém classificar.
@@ -884,7 +953,7 @@ export function planejarEnvioDeCartas(input: EntradaDoPlano): PlanoDeCartas {
       );
       continue;
     }
-    if (suprimidos.has(normalizeEmail(contact.email))) {
+    if (suprimidos.has(chaveDeEmail(contact.email))) {
       pular("e-mail na lista de supressão", toque.id);
       continue;
     }
@@ -1078,6 +1147,11 @@ export interface DepsDoEnvio {
   exclusivo: <T>(fn: () => Promise<T>) => Promise<T>;
   /** `OUTBOUND_CARTAS_ATIVO`, relido DENTRO do lock a cada e-mail (`travaDoEnvLocal` em produção). */
   travaAtiva: () => boolean;
+  /**
+   * Batimento LOCAL do vigia (`lerBatimento` na CLI), relido a cada e-mail: exigido para todo toque
+   * seguinte (`bloqueioDoBatimento`). Ausente só em teste, onde não há vigia; a CLI sempre passa.
+   */
+  batimentoDoVigia?: () => Promise<{ conectado: boolean; batimentoEm: string } | null>;
   novoId?: () => string;
   /** Aviso de progresso para a CLI (sem PII). */
   aoAvancar?: (linha: string) => void;
@@ -1285,6 +1359,11 @@ async function enviarProximo(deps: DepsDoEnvio): Promise<Passo> {
       motivo: vigia.tipo === "atrasado" ? "vigia-atrasado" : "aguardando-vigia",
       detalhe: vigia.motivo,
     };
+  }
+  // Toque seguinte: além da leitura gravada no store, o vigia tem de estar vivo e conectado AGORA.
+  if (item.toqueIndex > 0 && deps.batimentoDoVigia) {
+    const parado = bloqueioDoBatimento(await deps.batimentoDoVigia(), now);
+    if (parado) return { tipo: "parar", motivo: "vigia-atrasado", detalhe: parado.motivo };
   }
 
   // Ritmo entre PROCESSOS: se outra execução enviou há menos de 90 s, esta espera a vez.

@@ -1,17 +1,18 @@
 import type { Ensinamento } from "./ensinar-core";
 import type { TemporadaDoc } from "./temporada";
 import fs from "node:fs/promises";
-import { unlinkSync } from "node:fs";
+import { readFileSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { setDefaultResultOrder } from "node:dns";
 import { logger } from "../observability/logger";
-import { comSinalDeMudanca, tocarSinal } from "./sinal-de-mudanca";
+import { comSinalDeMudanca, ehGravacao, tocarSinal } from "./sinal-de-mudanca";
 import { createNeonSqlClient, type SqlClient } from "./sql";
 import { comMedidor, registrarUso } from "./uso-do-banco";
 import { DEFAULT_STATE, LOCK_STALE_MS, LOCK_WAIT_MS, normalizeEmail } from "./store-common";
-import { acquireDbLock, createPgStore, releaseDbLock } from "./store-pg";
+import { acquireDbLock, createPgStore, releaseDbLock, renewDbLock } from "./store-pg";
 import type {
   AgentActivity,
   AiBriefing,
@@ -155,6 +156,8 @@ export interface OutboundStore {
   saveDemands(rows: Demand[]): Promise<void>;
   agentActivities(): Promise<AgentActivity[]>;
   saveAgentActivities(rows: AgentActivity[]): Promise<void>;
+  /** Acrescenta UMA atividade ao fim do diário, sem reler nem regravar a coleção. */
+  appendAgentActivity(row: AgentActivity): Promise<void>;
   briefings(): Promise<AiBriefing[]>;
   saveBriefings(rows: AiBriefing[]): Promise<void>;
   /** Singleton: lista com 0 ou 1 documento (id "workspace"). */
@@ -273,6 +276,10 @@ export function openFileStore(dir = outboundDir()): OutboundStore {
     saveDemands: (rows) => saveCollection("demands", rows),
     agentActivities: () => collection<AgentActivity>("agentActivities"),
     saveAgentActivities: (rows) => saveCollection("agentActivities", rows),
+    async appendAgentActivity(row) {
+      // Em arquivo não há linha solta: lê e regrava (ler arquivo não custa).
+      await saveCollection("agentActivities", [...(await collection<AgentActivity>("agentActivities")), row]);
+    },
     briefings: () => collection<AiBriefing>("briefings"),
     saveBriefings: (rows) => saveCollection("briefings", rows),
     workspaceSettings: () => collection<WorkspaceSettings>("settings"),
@@ -330,7 +337,8 @@ export function getSqlClient(): SqlClient {
     const dir = outboundDir();
     // E toda leitura entra no medidor do mês (uso-do-banco.ts): a cota do plano gratuito não estoura no escuro.
     const medido = comMedidor(createNeonSqlClient(url), (bytes) => registrarUso(dir, bytes));
-    sharedSqlClient = comSinalDeMudanca(medido, () => tocarSinal(dir));
+    // Quem perdeu o lock no meio do trabalho (prazo vencido, outro comando assumiu) não grava mais nada.
+    sharedSqlClient = comGuardaDoLock(comSinalDeMudanca(medido, () => tocarSinal(dir)));
     sharedSqlUrl = url;
   }
   return sharedSqlClient;
@@ -437,6 +445,91 @@ export async function stealDeadLocalDbLock(
   return true;
 }
 
+/** De quanto em quanto tempo o dono renova o prazo do lock enquanto trabalha. */
+export const LOCK_RENEW_MS = 2 * 60_000;
+
+/** O lock que protege o trabalho em curso NESTA cadeia assíncrona (quem está dentro de `runExclusive`). */
+interface LockEmUso {
+  holder: string;
+  /** O prazo venceu e outro comando assumiu (ou não deu para renovar até o prazo acabar). */
+  perdido: boolean;
+}
+const lockEmUso = new AsyncLocalStorage<LockEmUso>();
+
+/** Erro de quem tentou gravar depois de perder o lock: a foto que ele tem em memória pode estar velha. */
+export class LockPerdido extends Error {
+  constructor() {
+    super(
+      'o lock "outbound" venceu durante o trabalho e outro comando pode ter gravado: nada mais foi gravado por este. Rode o comando de novo.',
+    );
+    this.name = "LockPerdido";
+  }
+}
+
+/**
+ * O mesmo cliente SQL, recusando GRAVAÇÃO de quem está dentro de `runExclusive` e perdeu o lock. Sem
+ * isto, um comando lento (rede dentro do lock) voltava depois de 10 min e regravava a coleção inteira com
+ * a foto de antes, por cima do que o comando seguinte tinha gravado.
+ */
+export function comGuardaDoLock(client: SqlClient): SqlClient {
+  const conferir = (ehEscrita: boolean) => {
+    if (ehEscrita && lockEmUso.getStore()?.perdido) throw new LockPerdido();
+  };
+  return {
+    async query<T>(text: string, params?: unknown[]): Promise<T[]> {
+      conferir(ehGravacao(text));
+      return client.query<T>(text, params);
+    },
+    async transaction(statements) {
+      conferir(statements.some((s) => ehGravacao(s.text)));
+      return client.transaction(statements);
+    },
+  };
+}
+
+/**
+ * Roda `fn` com o lock já pego, renovando o prazo a cada `renovarMs`. Se a renovação descobre que o lock
+ * não é mais deste dono, ou se não consegue renovar até o prazo acabar, o lock fica marcado como perdido e
+ * as gravações seguintes de `fn` são recusadas (`comGuardaDoLock`).
+ */
+export async function comLockRenovado<T>(
+  client: SqlClient,
+  name: string,
+  holder: string,
+  fn: () => Promise<T>,
+  opts: { ttlMs?: number; renovarMs?: number; agora?: () => number } = {},
+): Promise<T> {
+  const ttlMs = opts.ttlMs ?? LOCK_STALE_MS;
+  const agora = opts.agora ?? Date.now;
+  const estado: LockEmUso = { holder, perdido: false };
+  let renovadoEm = agora();
+  let renovando = false;
+  const relogio = setInterval(() => {
+    if (renovando || estado.perdido) return;
+    renovando = true;
+    renewDbLock(client, name, holder, ttlMs)
+      .then((meu) => {
+        if (meu) renovadoEm = agora();
+        else estado.perdido = true;
+      })
+      .catch(() => {
+        // Rede fora: tenta de novo na próxima volta. Passado o prazo sem renovar, o lock já pode ser de outro.
+        if (agora() - renovadoEm >= ttlMs) estado.perdido = true;
+      })
+      .finally(() => {
+        renovando = false;
+        if (estado.perdido) logger.warn("outbound.lock.perdido", { lock: name, holder });
+      });
+  }, opts.renovarMs ?? LOCK_RENEW_MS);
+  // O relógio não segura o processo aberto (CLI que termina sai normalmente).
+  relogio.unref?.();
+  try {
+    return await lockEmUso.run(estado, fn);
+  } finally {
+    clearInterval(relogio);
+  }
+}
+
 async function runExclusiveDb<T>(label: string, fn: () => Promise<T>): Promise<T> {
   const client = getSqlClient();
   const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
@@ -452,20 +545,60 @@ async function runExclusiveDb<T>(label: string, fn: () => Promise<T>): Promise<T
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   try {
-    return await fn();
+    return await comLockRenovado(client, "outbound", holder, fn);
   } finally {
     await releaseDbLockReliably(client, "outbound", holder);
   }
+}
+
+/** O token gravado no arquivo de lock, ou null se o arquivo sumiu ou não é legível. */
+function tokenDoLockSync(lockPath: string): string | null {
+  try {
+    const lido = JSON.parse(readFileSync(lockPath, "utf8")) as { token?: unknown };
+    return typeof lido.token === "string" ? lido.token : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tira do caminho um lock VENCIDO. O roubo é por `rename`, que é atômico: de dois processos que viram o
+ * mesmo lock vencido, só um consegue levá-lo (antes os dois apagavam "o lock vencido" e o segundo apagava
+ * o lock NOVO do primeiro). Quem levou confere a idade do que tem na mão: se era um lock novo (criado
+ * entre a conferência e o roubo), devolve.
+ */
+async function roubarLockVencido(lockPath: string, token: string): Promise<void> {
+  const roubado = `${lockPath}.${token}.vencido`;
+  try {
+    await fs.rename(lockPath, roubado);
+  } catch {
+    return; // outro processo levou primeiro (ou o dono liberou)
+  }
+  try {
+    const stat = await fs.stat(roubado);
+    if (Date.now() - stat.mtimeMs <= LOCK_STALE_MS) {
+      // `link` falha se já existe outro lock no lugar: aí não há o que devolver.
+      await fs.link(roubado, lockPath).catch(() => {});
+    }
+  } catch {
+    // sumiu da nossa mão: nada a fazer
+  }
+  await fs.unlink(roubado).catch(() => {});
 }
 
 async function runExclusiveFile<T>(label: string, fn: () => Promise<T>, dir: string): Promise<T> {
   const lockPath = path.join(dir, ".lock");
   await fs.mkdir(dir, { recursive: true });
   const started = Date.now();
+  // O token diz de quem é o lock: a liberação e a renovação só mexem no arquivo que tem o NOSSO token.
+  const token = randomUUID();
   for (;;) {
     try {
       const handle = await fs.open(lockPath, "wx");
-      await handle.writeFile(JSON.stringify({ pid: process.pid, label, at: new Date().toISOString() }) + "\n", "utf8");
+      await handle.writeFile(
+        JSON.stringify({ pid: process.pid, label, at: new Date().toISOString(), token }) + "\n",
+        "utf8",
+      );
       await handle.close();
       break;
     } catch (err) {
@@ -473,7 +606,7 @@ async function runExclusiveFile<T>(label: string, fn: () => Promise<T>, dir: str
       try {
         const stat = await fs.stat(lockPath);
         if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
-          await fs.unlink(lockPath).catch(() => {});
+          await roubarLockVencido(lockPath, token);
           continue;
         }
       } catch {
@@ -491,16 +624,28 @@ async function runExclusiveFile<T>(label: string, fn: () => Promise<T>, dir: str
   // limpeza do lock também fica registrada no evento "exit" (síncrono).
   const releaseOnExit = () => {
     try {
-      unlinkSync(lockPath);
+      // Só o NOSSO lock: se ele venceu e outro processo assumiu, o arquivo é dele.
+      if (tokenDoLockSync(lockPath) === token) unlinkSync(lockPath);
     } catch {
       // já liberado
     }
   };
   process.once("exit", releaseOnExit);
+  // O lock de arquivo vence pela idade (10 min): quem ainda trabalha renova a data a cada 2 min.
+  const relogio = setInterval(() => {
+    if (tokenDoLockSync(lockPath) !== token) {
+      logger.warn("outbound.lock.perdido", { lock: "arquivo", label });
+      return;
+    }
+    const agora = new Date();
+    void fs.utimes(lockPath, agora, agora).catch(() => {});
+  }, LOCK_RENEW_MS);
+  relogio.unref?.();
   try {
     return await fn();
   } finally {
+    clearInterval(relogio);
     process.removeListener("exit", releaseOnExit);
-    await fs.unlink(lockPath).catch(() => {});
+    releaseOnExit();
   }
 }

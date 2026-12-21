@@ -21,6 +21,7 @@ import type { DashboardData } from "./data";
 import {
   BalaoDoDemo,
   EstiloDoDemo,
+  ReunioesDoDemo,
   FeedDoDemo,
   FestaDoDemo,
   LegendaDasPecas,
@@ -324,6 +325,28 @@ function NoDaRede({
   );
 }
 
+const quandoDaReuniao = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  weekday: "long",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** As reuniões marcadas no store do demo, do jeito que o palco mostra (empresa e "quinta-feira, 14:00"). */
+function reunioesParaOPalco(data: DashboardData): Array<{ id: string; empresa: string; quando: string }> {
+  const empresaDe = new Map(data.contacts.map((c) => [c.id, c.empresa ?? ""]));
+  return data.deals
+    .filter((d) => d.stage === "reuniao_marcada")
+    .map((d) => {
+      const em = d.reuniaoEm ? new Date(d.reuniaoEm) : null;
+      return {
+        id: d.id,
+        empresa: d.empresa || empresaDe.get(d.contactId) || "Conta do demo",
+        quando: em && !Number.isNaN(em.getTime()) ? quandoDaReuniao.format(em) : "data a combinar",
+      };
+    });
+}
+
 export function Aquario({
   data,
   variante = "coluna",
@@ -380,6 +403,8 @@ export function Aquario({
     >
       <style>{GLASS_CSS + FICHA_CSS}</style>
       {demo ? <EstiloDoDemo /> : null}
+      {/* O palco só comemora reunião que o simulador marcou no store do demo (a empresa está no Pipeline). */}
+      {demo ? <ReunioesDoDemo reunioes={reunioesParaOPalco(data)} /> : null}
 
       {/* Luz ambiente (decorativa): a projeção se assenta num brilho da marca. */}
       <div

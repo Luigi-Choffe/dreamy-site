@@ -132,6 +132,19 @@ export function aprovarLote(
   };
 }
 
+/**
+ * Comando que LIGA ou RETOMA envio (armar, religar o breaker, retomar campanha ou cartas, resolver
+ * pendentes) é do dono, no terminal dele: sem terminal interativo (agente, script, cron) recusa. O
+ * `--confirm` sozinho não basta: quem roda os comandos no dia a dia é um agente.
+ */
+export function exigirTerminalDoDono(tty: boolean, acao: string): void {
+  if (!tty) {
+    throw new AprovacaoRecusada(
+      `${acao} é do dono, no terminal dele: este comando exige terminal interativo. Nada mudou.`,
+    );
+  }
+}
+
 /** Primeira metade de `exigirConfirmacaoDoLuigi`: a CLI chama antes de ler o banco, para recusar sem barulho. */
 export function exigirTerminal(tty: boolean): void {
   if (!tty) {

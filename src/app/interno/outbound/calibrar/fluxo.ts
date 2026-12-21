@@ -27,6 +27,11 @@ export interface Rascunho {
   toques: LetterVereditosDosToques;
   /** "Eu escreveria assim" do t2 ao t4 (só o corpo), também depois do veredito do t1. */
   versoesDosToques: LetterVersoesDosToques;
+  /**
+   * Os motivos que ela tinha marcado no OUTRO veredito, antes de trocar de lado: se ela voltar, eles
+   * voltam. Só memória da tela (não faz parte da nota).
+   */
+  motivosDoOutroLado?: { veredito: LetterVeredito; motivos: string[] };
 }
 
 export const RASCUNHO_VAZIO: Rascunho = {
@@ -105,6 +110,19 @@ function rascunhoDaNota(nota: AvaliacaoEntrada | undefined): Rascunho {
   };
 }
 
+/** O rascunho tem algo que ELA escreveu (comentário ou reescrita de qualquer toque)? */
+export function temEscrita(r: Pick<Rascunho, "comentario" | "versao" | "versoesDosToques">): boolean {
+  return r.comentario.trim() !== "" || r.versao !== null || Object.keys(r.versoesDosToques).length > 0;
+}
+
+/**
+ * Há comentário ou reescrita na tela e ainda nenhum veredito? A nota só vai para o store com o veredito:
+ * enquanto isso, sair da carta (pular, voltar, rever outra) jogaria o texto fora, e o fluxo recusa.
+ */
+export function escritaSemVeredito(r: Rascunho): boolean {
+  return r.veredito === null && temEscrita(r);
+}
+
 export function fluxoInicial(
   cartas: ReadonlyArray<{ id: string; avaliacao?: AvaliacaoEntrada }>,
   abrirNoResumo = false,
@@ -137,8 +155,17 @@ export function passo(fluxo: Fluxo, acao: Acao): Passo {
     case "veredito": {
       if (!atual || fluxo.editando) return nada;
       if (fluxo.rascunho.veredito === acao.veredito) return nada;
-      // Trocar de lado zera os motivos: os de "não enviaria" não valem para "enviaria".
-      return comRascunho({ ...fluxo.rascunho, veredito: acao.veredito, motivos: [] });
+      // Trocar de lado troca os motivos (os de "não enviaria" não valem para "enviaria"), mas não joga fora
+      // os que ela já tinha marcado: se voltar ao veredito anterior (um toque sem querer na seta), eles voltam.
+      const { motivosDoOutroLado: guardados, ...resto } = fluxo.rascunho;
+      const deixados =
+        resto.veredito && resto.motivos.length > 0 ? { veredito: resto.veredito, motivos: resto.motivos } : undefined;
+      return comRascunho({
+        ...resto,
+        veredito: acao.veredito,
+        motivos: guardados?.veredito === acao.veredito ? [...guardados.motivos] : [],
+        ...(deixados ? { motivosDoOutroLado: deixados } : {}),
+      });
     }
     case "motivo": {
       const veredito = fluxo.rascunho.veredito;
@@ -172,12 +199,10 @@ export function passo(fluxo: Fluxo, acao: Acao): Passo {
       return { fluxo: { ...fluxo, editando: false, editandoToque: undefined }, gravar: [] };
     case "salvarVersao": {
       if (!atual) return nada;
-      // Reescrever é dizer que do jeito que veio não saía: sem veredito ainda, vira "não enviaria" (ele pode trocar).
-      const veredito = fluxo.rascunho.veredito ?? "nao_enviaria";
-      return comRascunho(
-        { ...fluxo.rascunho, veredito, versao: acao.versao },
-        { editando: false, editandoToque: undefined },
-      );
+      // Sem veredito ainda, a versão fica no rascunho e a tela volta para o veredito: quem decide é ela.
+      // Antes, reescrever marcava "não enviaria" sozinho, e esse veredito inferido entrava na calibragem
+      // como se fosse escolha dela. A nota só vai para o store com o veredito dado.
+      return comRascunho({ ...fluxo.rascunho, versao: acao.versao }, { editando: false, editandoToque: undefined });
     }
     case "removerVersao":
       return comRascunho({ ...fluxo.rascunho, versao: null }, { editando: false, editandoToque: undefined });
@@ -185,15 +210,9 @@ export function passo(fluxo: Fluxo, acao: Acao): Passo {
       if (!atual || !fluxo.rascunho.veredito || !TOQUES_SEGUINTES.includes(acao.toque)) return nada;
       const corpo = acao.corpo.trim();
       if (corpo === "") return nada;
-      // Mesma leitura do t1: reescrever o toque é dizer que do jeito que veio ele não saía.
-      const toques = { ...fluxo.rascunho.toques };
-      toques[acao.toque] ??= "nao_enviaria";
+      // Como no t1: reescrever não marca o veredito do toque por ela. O veredito rápido continua opcional.
       return comRascunho(
-        {
-          ...fluxo.rascunho,
-          toques,
-          versoesDosToques: { ...fluxo.rascunho.versoesDosToques, [acao.toque]: { corpo } },
-        },
+        { ...fluxo.rascunho, versoesDosToques: { ...fluxo.rascunho.versoesDosToques, [acao.toque]: { corpo } } },
         { editando: false, editandoToque: undefined },
       );
     }
@@ -212,7 +231,9 @@ export function passo(fluxo: Fluxo, acao: Acao): Passo {
           avaliacoes: { ...fluxo.avaliacoes, [atual]: nota },
           fila,
           feitas: [...fluxo.feitas.filter((id) => id !== atual), atual],
-          rascunho: RASCUNHO_VAZIO,
+          // A próxima carta quase sempre chega em branco; se ela já tem nota no store (veredito desmarcado
+          // com comentário ou reescrita, e pulada), a nota volta com ela.
+          rascunho: rascunhoDaNota(fila[0] ? fluxo.avaliacoes[fila[0]] : undefined),
           resumo: fila.length === 0,
         },
         gravar: [{ letterId: atual, avaliacao: nota }],
@@ -221,44 +242,60 @@ export function passo(fluxo: Fluxo, acao: Acao): Passo {
     case "pular": {
       // Só pula carta sem veredito: com veredito a nota já foi gravada, e sair dela é "Próxima" ou "Desfazer".
       if (!atual || fluxo.rascunho.veredito || fluxo.editando || fluxo.fila.length < 2) return nada;
-      return { fluxo: { ...fluxo, fila: [...fluxo.fila.slice(1), atual], rascunho: RASCUNHO_VAZIO }, gravar: [] };
+      // Com comentário ou reescrita ainda sem veredito, sair da carta jogaria fora o que ela escreveu
+      // (a nota só vai para o store com o veredito): a tela pede o veredito antes.
+      if (escritaSemVeredito(fluxo.rascunho)) return nada;
+      const fila = [...fluxo.fila.slice(1), atual];
+      return {
+        fluxo: { ...fluxo, fila, rascunho: rascunhoDaNota(fila[0] ? fluxo.avaliacoes[fila[0]] : undefined) },
+        gravar: [],
+      };
     }
     case "desfazer": {
       if (fluxo.editando) return nada;
       if (atual && fluxo.rascunho.veredito) {
-        // Desfaz o veredito da carta que está na tela. Comentário e versão ficam no rascunho: nada digitado se perde.
-        const { [atual]: _fora, ...avaliacoes } = fluxo.avaliacoes;
+        // Desfaz o veredito da carta que está na tela.
+        if (!temEscrita(fluxo.rascunho)) {
+          // Nota só com veredito e motivos: sai do store inteira.
+          const { [atual]: _fora, ...avaliacoes } = fluxo.avaliacoes;
+          return {
+            fluxo: { ...fluxo, avaliacoes, rascunho: { ...fluxo.rascunho, veredito: null, motivos: [] } },
+            gravar: [{ letterId: atual, avaliacao: null }],
+          };
+        }
+        // Há comentário ou reescrita: a nota FICA no store como está (com o que ela escreveu). Antes ia
+        // `null` e o texto ficava só no rascunho da tela: um segundo Desfazer, um Pular ou recarregar
+        // apagava tudo, com a lateral ainda dizendo "sua versão está salva". A tela volta a pedir o veredito.
+        const nota = entradaDoRascunho(fluxo.rascunho) as AvaliacaoEntrada;
         return {
-          fluxo: { ...fluxo, avaliacoes, rascunho: { ...fluxo.rascunho, veredito: null, motivos: [] } },
-          gravar: [{ letterId: atual, avaliacao: null }],
+          fluxo: {
+            ...fluxo,
+            avaliacoes: { ...fluxo.avaliacoes, [atual]: nota },
+            rascunho: { ...fluxo.rascunho, veredito: null, motivos: [] },
+          },
+          gravar: [{ letterId: atual, avaliacao: nota }],
         };
       }
+      // Sem veredito na tela: VOLTA para a carta anterior, com a nota no lugar (como o "rever"). Nada sai
+      // do store: para mudar a nota dela, é só mexer; para tirar o veredito, Desfazer de novo.
       const ultima = fluxo.feitas.at(-1);
-      if (!ultima) return nada;
-      const anterior = fluxo.avaliacoes[ultima];
-      const { [ultima]: _fora, ...avaliacoes } = fluxo.avaliacoes;
+      if (!ultima || !fluxo.avaliacoes[ultima]) return nada;
+      if (escritaSemVeredito(fluxo.rascunho)) return nada;
       return {
         fluxo: {
           ...fluxo,
-          avaliacoes,
           fila: [ultima, ...fluxo.fila.filter((id) => id !== ultima)],
           feitas: fluxo.feitas.slice(0, -1),
-          rascunho: {
-            veredito: null,
-            motivos: [],
-            comentario: anterior?.comentario ?? "",
-            versao: anterior?.versaoLuigi ?? null,
-            toques: { ...(anterior?.toques ?? {}) },
-            versoesDosToques: { ...(anterior?.versoesDosToques ?? {}) },
-          },
+          rascunho: rascunhoDaNota(fluxo.avaliacoes[ultima]),
           resumo: false,
         },
-        gravar: [{ letterId: ultima, avaliacao: null }],
+        gravar: [],
       };
     }
     case "rever": {
       // Reabre uma carta já avaliada com a nota no lugar: nada muda no store até ele mexer.
       if (!fluxo.avaliacoes[acao.id] || fluxo.editando) return nada;
+      if (atual && atual !== acao.id && !fluxo.resumo && escritaSemVeredito(fluxo.rascunho)) return nada;
       // A carta da tela tem veredito e ainda não foi fechada: fecha antes (como o resumo faz). Sem isso o
       // rascunho dela (comentário, motivos, reescrita) era descartado e a nota voltava em branco.
       if (atual && atual !== acao.id && fluxo.rascunho.veredito && !fluxo.resumo) {
@@ -400,4 +437,13 @@ export function ensinadoNoLote(
 export function faixaDoToque(toque: LetterToqueSeguinte): { min?: number; max: number } {
   const p = palavrasDoToque(toque);
   return toque === "t4" ? { min: p.min, max: p.max } : { max: p.max };
+}
+
+/**
+ * A escolha rápida de agora com UM campo de volta ao que era antes do toque que falhou. Antes a tela
+ * inteira voltava ao retrato de antes do toque: falhar o assunto apagava a ideia já gravada. Puro.
+ */
+export function voltarCampo<T extends object, K extends keyof T>(agora: T, anterior: T, campo: K): T {
+  const { [campo]: _falhou, ...resto } = agora;
+  return (anterior[campo] === undefined ? resto : { ...resto, [campo]: anterior[campo] }) as T;
 }

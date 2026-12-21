@@ -70,6 +70,7 @@ import { chaveDoLote, memoriaLocal, type VersaoGuardada } from "./memoria-local"
 import {
   ensinadoNoLote,
   faixaDoToque,
+  escritaSemVeredito,
   fluxoInicial,
   passo,
   pendenciasDaCarta,
@@ -124,6 +125,11 @@ export interface RespostasDoOutro {
   nome: string;
   rotulo: string;
   respostas: Record<string, { veredito?: LetterVeredito; assunto?: EscolhaNaTela["assunto"] }>;
+  /**
+   * O servidor ainda NÃO mandou as respostas do outro: este avaliador não tinha terminado o lote quando a
+   * página carregou. A comparação só existe com o lote inteiro avaliado (ver antes enviesaria).
+   */
+  aguardando?: boolean;
 }
 
 interface LoteNoSeletor {
@@ -209,11 +215,30 @@ interface Sincronia {
 }
 
 /**
+ * O que ainda não chegou ao store, de QUALQUER Calibrador desta aba (uma marca por pendência). Mora fora
+ * do componente de propósito: trocar de lote ou de avaliador desmonta o Calibrador, e o aviso de fechar
+ * a aba sumia junto, com a nota ainda a caminho (ou esperando para tentar de novo).
+ */
+const pendenciasDaAba = new Set<object>();
+let avisoDeSaidaLigado = false;
+function marcarPendencia(marca: object, pendente: boolean): void {
+  if (pendente) pendenciasDaAba.add(marca);
+  else pendenciasDaAba.delete(marca);
+  if (avisoDeSaidaLigado || typeof window === "undefined") return;
+  avisoDeSaidaLigado = true;
+  window.addEventListener("beforeunload", (e) => {
+    if (pendenciasDaAba.size > 0) e.preventDefault();
+  });
+}
+
+/**
  * Grava em segundo plano, uma leva por vez. Nota nova da MESMA carta substitui a
  * que ainda está na fila (o veredito e, logo depois, os motivos viram uma gravação).
  */
 function useCaixaDeSaida(isDemo: boolean, avaliador: string) {
   const fila = useRef(new Map<string, OperacaoDeAvaliacao>());
+  const marcaDaFila = useRef({});
+  const marcaDoTexto = useRef({});
   const emVoo = useRef(false);
   const tentativas = useRef(0);
   const relogio = useRef<number | null>(null);
@@ -269,6 +294,7 @@ function useCaixaDeSaida(isDemo: boolean, avaliador: string) {
       }
     }
     emVoo.current = false;
+    marcarPendencia(marcaDaFila.current, false);
     setSincronia((s) => ({ ...s, fase: "ocioso", pendentes: 0 }));
   }, [isDemo, avaliador]);
 
@@ -280,6 +306,7 @@ function useCaixaDeSaida(isDemo: boolean, avaliador: string) {
     (operacoes: readonly OperacaoDeAvaliacao[]) => {
       if (operacoes.length === 0) return;
       for (const op of operacoes) fila.current.set(op.letterId, op);
+      marcarPendencia(marcaDaFila.current, true);
       setSincronia((s) => (s.fase === "ocioso" ? { ...s, fase: "salvando", pendentes: fila.current.size } : s));
       void drenar();
     },
@@ -291,16 +318,11 @@ function useCaixaDeSaida(isDemo: boolean, avaliador: string) {
     void drenar();
   }, [drenar]);
 
-  // Fechar a aba com nota a caminho: o navegador pergunta antes.
-  const ocupado = sincronia.fase !== "ocioso";
-  useEffect(() => {
-    if (!ocupado) return;
-    const avisar = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", avisar);
-    return () => window.removeEventListener("beforeunload", avisar);
-  }, [ocupado]);
+  // Fechar a aba com nota a caminho: o navegador pergunta antes (`pendenciasDaAba`, que sobrevive ao
+  // componente). Texto digitado que ainda não entrou na fila também conta.
+  const digitando = useCallback((pendente: boolean) => marcarPendencia(marcaDoTexto.current, pendente), []);
 
-  return { sincronia, enfileirar, tentarAgora };
+  return { sincronia, enfileirar, tentarAgora, digitando };
 }
 
 function EstadoDaGravacao({ sincronia, aoTentar }: { sincronia: Sincronia; aoTentar: () => void }) {
@@ -532,9 +554,16 @@ function Editor({
   faixa,
   aoSalvar,
   aoCancelar,
+  aoRemover,
   aoGuardarRascunho,
   extra,
 }: {
+  /**
+   * Tira a versão SALVA (volta a valer o original). Com o texto igual ao original e uma versão salva, o
+   * botão de salvar vira "Remover minha versão": antes, "voltar ao original" deixava o salvar desligado e
+   * a versão antiga continuava valendo sem ninguém perceber.
+   */
+  aoRemover?: () => void;
   /** O texto que veio (o t1 ou um toque seguinte). */
   original: { assunto: string; corpo: string };
   /** Ausente: o editor do t1 (assunto e corpo). Com ele: só o corpo do toque seguinte (o assunto é o Re: do t1). */
@@ -579,6 +608,10 @@ function Editor({
   const diferenca = depois - antes;
   const igual = assunto.trim() === original.assunto.trim() && corpo.trim() === original.corpo.trim();
   const semMudanca = assunto.trim() === base.assunto.trim() && corpo.trim() === base.corpo.trim();
+  // Há uma versão salva (a base não é o original) e o texto voltou a ser o original: salvar não faz
+  // sentido, remover faz.
+  const temVersaoSalva = base.assunto.trim() !== original.assunto.trim() || base.corpo.trim() !== original.corpo.trim();
+  const podeRemover = igual && temVersaoSalva && aoRemover !== undefined;
   const vazio = assunto.trim() === "" || corpo.trim() === "";
   const foraDaFaixa = faixa ? depois < (faixa.min ?? 0) || depois > faixa.max : false;
   const avisos = avisosDaReescrita(`${comAssunto ? assunto : ""}\n${corpo}`);
@@ -738,16 +771,30 @@ function Editor({
             >
               {semMudanca ? "Fechar" : "Fechar sem salvar"} <Tecla className="ml-1">Esc</Tecla>
             </button>
-            <button
-              type="submit"
-              disabled={vazio || igual}
-              className={cn(
-                "min-h-11 rounded-full bg-foreground px-5 text-small font-semibold text-background hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45",
-                FOCO,
-              )}
-            >
-              Salvar minha versão <Tecla className="ml-1">⌘ Enter</Tecla>
-            </button>
+            {podeRemover ? (
+              <button
+                type="button"
+                data-remover-versao=""
+                onClick={aoRemover}
+                className={cn(
+                  "min-h-11 rounded-full bg-foreground px-5 text-small font-semibold text-background hover:opacity-90",
+                  FOCO,
+                )}
+              >
+                Remover minha versão
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={vazio || igual}
+                className={cn(
+                  "min-h-11 rounded-full bg-foreground px-5 text-small font-semibold text-background hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45",
+                  FOCO,
+                )}
+              >
+                Salvar minha versão <Tecla className="ml-1">⌘ Enter</Tecla>
+              </button>
+            )}
           </div>
         </div>
         {!semMudanca ? (
@@ -769,6 +816,7 @@ function Resumo({
   escolhas,
   outro,
   rotuloDoAvaliador,
+  modoLocal = false,
   temporada,
   aoRever,
   aoVoltar,
@@ -779,6 +827,7 @@ function Resumo({
   escolhas: Record<string, EscolhaNaTela>;
   outro?: RespostasDoOutro;
   rotuloDoAvaliador: string;
+  modoLocal?: boolean;
   /** Temporada (camada de experiência): o fechamento entra no topo da tela final. */
   temporada?: { api: Temporada; avaliadas: number; kg: number; reescritas: number; lote?: LoteDaTemporada };
   aoRever: (id: string) => void;
@@ -911,7 +960,9 @@ function Resumo({
           Próximo passo
         </h2>
         <p className="mt-2 text-small text-foreground-muted">
-          As notas já estão no banco. Para os redatores usarem no próximo lote, o MORK roda:
+          {modoLocal
+            ? "As notas estão salvas neste Mac (Calibrador local) e sobem para o banco com `pnpm outbound:calibrador-local subir --confirm`. O comando abaixo já lê daqui; para os redatores usarem no próximo lote, o MORK roda:"
+            : "As notas já estão no banco. Para os redatores usarem no próximo lote, o MORK roda:"}
         </p>
         <p className="mt-2">
           <code className="rounded-xs bg-background-secondary px-1.5 py-0.5 font-mono text-xs break-all text-foreground">
@@ -1018,6 +1069,30 @@ function VoceEOutro({
   rotuloDoAvaliador: string;
 }) {
   if (!outro) return null;
+  // Só com o lote inteiro avaliado: com carta por avaliar, a comparação diria o veredito do outro carta a carta.
+  if (fluxo.fila.length > 0) return null;
+  if (outro.aguardando) {
+    return (
+      <section
+        aria-labelledby="voce-e-outro"
+        className="rounded-2xl border border-border bg-surface px-5 py-4 shadow-sm"
+      >
+        <h2 id="voce-e-outro" className="font-display text-h4 font-bold">
+          {rotuloDoAvaliador} e {outro.rotulo}
+        </h2>
+        <p className="mt-2 text-small text-foreground-muted">
+          Você terminou o lote. A comparação com {outro.rotulo} só é buscada depois disso (ver antes enviesaria).
+        </p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="mt-2 inline-flex min-h-10 items-center rounded-full border border-border-strong px-4 text-small font-semibold text-foreground hover:bg-surface-hover"
+        >
+          Ver a comparação
+        </button>
+      </section>
+    );
+  }
   const c = concordanciaDaRodada(
     cartas.map((carta) => ({
       id: carta.id,
@@ -1311,6 +1386,7 @@ export function Calibrador({
   lotes,
   cartas,
   isDemo,
+  modoLocal = false,
   assinatura,
   abrirNoResumo,
   centralHref,
@@ -1323,6 +1399,8 @@ export function Calibrador({
   lotes: LoteNoSeletor[];
   cartas: CartaNaTela[];
   isDemo: boolean;
+  /** A rodada roda em arquivos deste Mac (Calibrador local): as notas só vão para o banco no `subir`. */
+  modoLocal?: boolean;
   assinatura: string;
   abrirNoResumo: boolean;
   /** Link para a Central (ausente: a tela não oferece o atalho). */
@@ -1349,7 +1427,7 @@ export function Calibrador({
   const [escolhas, setEscolhas] = useState<Record<string, EscolhaNaTela>>(() =>
     Object.fromEntries(cartas.filter((c) => c.escolha).map((c) => [c.id, c.escolha as EscolhaNaTela])),
   );
-  const { sincronia, enfileirar, tentarAgora } = useCaixaDeSaida(isDemo, avaliador);
+  const { sincronia, enfileirar, tentarAgora, digitando } = useCaixaDeSaida(isDemo, avaliador);
   // Temporada (docs/TEMPORADAS.md): só camada de experiência. Sem `temporada`, nada disto aparece.
   const temporadaAtiva = temporadaInicial !== undefined;
   const {
@@ -1376,6 +1454,10 @@ export function Calibrador({
     temCarta: !fluxo.resumo && Boolean(atual),
   });
   const posicao = total - fluxo.fila.length + 1;
+  // O NÚMERO da carta (o lugar dela na ordem deste avaliador) e não a posição na fila: ao rever uma carta
+  // ou depois de pular, "Carta x de N" apontava para outra carta.
+  const numeroDe = useMemo(() => new Map(cartas.map((c, i) => [c.id, i + 1])), [cartas]);
+  const numeroDaCarta = (atual ? numeroDe.get(atual.id) : undefined) ?? Math.min(posicao, total);
   const jaAvaliadas = Object.values(fluxo.avaliacoes).filter(Boolean).length;
   // A doação honesta: as notas dela (gravadas) e o rascunho da carta da tela, que também já foi gravado.
   const doacao = dadosDaDoacao(
@@ -1390,6 +1472,8 @@ export function Calibrador({
       : null,
   );
   const kg = kgDoados(doacao, temporada.carregado.tema);
+  // A barra e o seletor de lote contam também a carta da tela com veredito: ele já foi gravado.
+  const avaliadasNaTela = fluxo.resumo ? jaAvaliadas : Math.max(jaAvaliadas, doacao.avaliadas);
   // Fase 2 da temporada: o lote para o mapa e o quadro (só leitura do que já está na tela).
   const loteDaTemporada: LoteDaTemporada | undefined = temporadaAtiva
     ? {
@@ -1468,10 +1552,31 @@ export function Calibrador({
 
   // Comentário: grava sozinho um instante depois de parar de digitar (antes, só ao sair do campo).
   const comentarioDaTela = rascunho.comentario;
+  const idDoComentario = atual?.id ?? null;
+  const comentarioVisto = useRef<{ id: string | null; texto: string | undefined }>({ id: null, texto: undefined });
+  const comentarioPorGravar = useRef(false);
   useEffect(() => {
-    const t = window.setTimeout(() => enfileirar(passo(fluxoRef.current, { tipo: "guardar" }).gravar), 900);
+    // Só o que foi DIGITADO nesta carta fica devendo: trocar de carta já grava a nota inteira.
+    const digitou = comentarioVisto.current.id === idDoComentario && comentarioVisto.current.texto !== comentarioDaTela;
+    comentarioVisto.current = { id: idDoComentario, texto: comentarioDaTela };
+    comentarioPorGravar.current = digitou;
+    digitando(digitou);
+    const t = window.setTimeout(() => {
+      enfileirar(passo(fluxoRef.current, { tipo: "guardar" }).gravar);
+      comentarioPorGravar.current = false;
+      digitando(false);
+    }, 900);
     return () => window.clearTimeout(t);
-  }, [comentarioDaTela, enfileirar]);
+  }, [comentarioDaTela, idDoComentario, enfileirar, digitando]);
+  // Saiu da tela (outro lote, outro avaliador) com comentário recém-digitado: ele entra na fila agora.
+  // Antes o relógio de 900 ms era cancelado na desmontagem e o texto se perdia sem aviso.
+  const gravarODigitado = useCallback(() => {
+    if (!comentarioPorGravar.current) return;
+    comentarioPorGravar.current = false;
+    enfileirar(passo(fluxoRef.current, { tipo: "guardar" }).gravar);
+    digitando(false);
+  }, [enfileirar, digitando]);
+  useEffect(() => gravarODigitado, [gravarODigitado]);
 
   // Rascunho da reescrita guardado no navegador (só da carta na tela).
   const [rascunhoDaReescrita, setRascunhoDaReescrita] = useState<{ id: string; versao: VersaoGuardada } | null>(null);
@@ -1489,6 +1594,26 @@ export function Calibrador({
     },
     [chave, idNaTela],
   );
+
+  // Versão salva numa carta ainda sem veredito: a nota só vai para o store com o veredito, então a versão
+  // mora no navegador até lá. Ao reabrir a carta (recarregou, fechou a aba) ela volta para a tela.
+  const semVersaoNemVeredito = !rascunho.versao && !rascunho.veredito && !fluxo.editando && !fluxo.resumo;
+  useEffect(() => {
+    if (!idNaTela || !semVersaoNemVeredito) return;
+    const pronta = memoriaLocal.versaoPronta(chave, idNaTela);
+    if (!pronta) return;
+    const recuperado = passo(fluxoRef.current, { tipo: "salvarVersao", versao: pronta });
+    if (recuperado.fluxo === fluxoRef.current) return;
+    // localStorage só existe depois da hidratação: por isso num efeito, e não no estado inicial.
+    setFluxo(recuperado.fluxo);
+    setAviso("Recuperamos a sua versão desta carta. Escolha o veredito para salvar.");
+  }, [chave, idNaTela, semVersaoNemVeredito]);
+  // Com o veredito dado e a caixa de saída vazia, a nota (com a versão) está no store: a cópia do navegador sai.
+  const versaoNoStore =
+    Boolean(rascunho.versao && rascunho.veredito) && sincronia.fase === "ocioso" && sincronia.pendentes === 0;
+  useEffect(() => {
+    if (idNaTela && versaoNoStore) memoriaLocal.guardarVersaoPronta(chave, idNaTela, null);
+  }, [chave, idNaTela, versaoNoStore]);
 
   // Rascunho da reescrita de cada toque seguinte, também no navegador (um por toque).
   const toqueEditando = fluxo.editando ? fluxo.editandoToque : undefined;
@@ -1578,7 +1703,10 @@ export function Calibrador({
     const depois = passo(fluxo, { tipo: "proxima" }).fluxo;
     if (!despachar({ tipo: "proxima" })) return;
     if (temporadaAtiva) temporada.reagir({ tipo: "avancou" }, ancora, avaliadasDepois(depois));
-    setAviso(fluxo.fila.length > 1 ? `Carta ${posicao + 1} de ${total}.` : "Lote avaliado. Veja o que você ensinou.");
+    const numeroDaProxima = numeroDe.get(depois.fila[0] ?? "") ?? posicao + 1;
+    setAviso(
+      fluxo.fila.length > 1 ? `Carta ${numeroDaProxima} de ${total}.` : "Lote avaliado. Veja o que você ensinou.",
+    );
   };
   /**
    * "Rever esta carta" (mapa, resumo) e "Ver resumo" fecham a carta da tela quando ela já tem veredito:
@@ -1593,7 +1721,11 @@ export function Calibrador({
   };
   const rever = (cartaId: string) => {
     const fechou = fechaACartaDaTela(cartaId);
-    if (despachar({ tipo: "rever", id: cartaId }) && fechou) avisarQueFechou();
+    if (!despachar({ tipo: "rever", id: cartaId })) {
+      if (escritaSemVeredito(rascunho)) setAviso(PEDE_VEREDITO);
+      return;
+    }
+    if (fechou) avisarQueFechou();
   };
   const verResumo = () => {
     const fechou = fechaACartaDaTela();
@@ -1601,10 +1733,22 @@ export function Calibrador({
   };
   const pular = () => {
     if (despachar({ tipo: "pular" })) setAviso("Carta pulada. Ela volta no fim da fila.");
+    else if (escritaSemVeredito(rascunho)) setAviso(PEDE_VEREDITO);
   };
   const seguraOFim = useEsperaCurta(temporadaAtiva && !atual && temporada.cinema !== null);
+  const PEDE_VEREDITO = "Antes, escolha o veredito desta carta: é ele que salva o que você escreveu.";
   const desfazer = () => {
-    if (despachar({ tipo: "desfazer" })) setAviso("Nota desfeita. A carta está de volta.");
+    const depois = passo(fluxo, { tipo: "desfazer" });
+    if (depois.fluxo === fluxo) {
+      if (escritaSemVeredito(rascunho)) setAviso(PEDE_VEREDITO);
+      return;
+    }
+    if (!despachar({ tipo: "desfazer" })) return;
+    // Três casos, três avisos: a nota saiu do banco; o veredito saiu e o texto ficou; ou só voltou uma carta.
+    if (depois.gravar.some((g) => g.avaliacao === null)) setAviso("Nota desfeita. A carta voltou a ficar sem nota.");
+    else if (depois.gravar.length > 0) {
+      setAviso("Veredito desmarcado. O seu comentário e a sua versão continuam salvos: escolha o veredito de novo.");
+    } else setAviso("Voltou para a carta anterior, com a nota como estava.");
   };
 
   // Carta nova na tela: volta ao topo e leva o foco para o assunto (leitor de tela anuncia a carta).
@@ -1683,6 +1827,11 @@ export function Calibrador({
       alvo?.isContentEditable === true;
     if (digitando) return;
     const tecla = e.key.toLowerCase();
+    // Com o foco dentro de um grupo de botões que não é o do veredito (a escolha de assunto, os toques
+    // seguintes, um bloco que abre e fecha), as teclas são daquele grupo: setas e letras não dão veredito
+    // por engano. O Enter tem a regra dele, mais abaixo.
+    const grupo = alvo?.closest?.('[role="radiogroup"], [role="group"], details');
+    if (grupo && !grupo.hasAttribute("data-veredito-principal") && tecla !== "enter") return;
     if ((e.metaKey || e.ctrlKey) && tecla === "z") {
       e.preventDefault();
       desfazer();
@@ -1737,13 +1886,16 @@ export function Calibrador({
     const params = new URLSearchParams({ lote: novo });
     if (avaliador !== "luigi") params.set("avaliador", avaliador);
     if (isDemo) params.set("demo", "1");
+    gravarODigitado();
     iniciarTroca(() => router.push(`/interno/outbound/calibrar?${params.toString()}`));
   };
 
   const podeDesfazer = Boolean(rascunho.veredito) || fluxo.feitas.length > 0;
   const motivos = rascunho.veredito ? MOTIVOS_AVALIACAO[rascunho.veredito] : [];
   const versaoPalavras = rascunho.versao ? contarPalavras(rascunho.versao.corpo) : 0;
-  const ideiaDaCarta = atual?.ideias?.find((x) => x.escolhida)?.oQue;
+  // Com mais de uma ideia para escolher, a ficha só diz qual virou a carta DEPOIS da escolha dela.
+  const podeVerAIdeia = (atual?.ideias?.length ?? 0) <= 1 || escolhas[atual?.id ?? ""]?.ideia !== undefined;
+  const ideiaDaCarta = podeVerAIdeia ? atual?.ideias?.find((x) => x.escolhida)?.oQue : undefined;
   const toqueOriginal = toqueEditando ? atual?.demaisToques.find((t) => t.id === toqueEditando) : undefined;
   const BOTAO_MIUDO = cn(
     "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3 text-xs font-semibold text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45",
@@ -1817,7 +1969,7 @@ export function Calibrador({
             >
               {lotes.map((l) => (
                 <option key={l.lote} value={l.lote}>
-                  {l.lote} ({l.lote === lote ? jaAvaliadas : l.avaliadas} de {l.total})
+                  {l.lote} ({l.lote === lote ? avaliadasNaTela : l.avaliadas} de {l.total})
                 </option>
               ))}
             </select>
@@ -1851,19 +2003,19 @@ export function Calibrador({
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex min-w-[12rem] flex-1 items-center gap-3">
           <p className="shrink-0 text-small font-semibold text-foreground tabular-nums">
-            {fluxo.resumo ? `${jaAvaliadas} de ${total} avaliadas` : `Carta ${posicao} de ${total}`}
+            {fluxo.resumo ? `${jaAvaliadas} de ${total} avaliadas` : `Carta ${numeroDaCarta} de ${total}`}
           </p>
           <div
             role="progressbar"
             aria-label="Cartas avaliadas no lote"
             aria-valuemin={0}
             aria-valuemax={total}
-            aria-valuenow={jaAvaliadas}
+            aria-valuenow={avaliadasNaTela}
             className="h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-background-secondary"
           >
             <div
               className="h-full rounded-full bg-brand-strong transition-[width] duration-(--duration-base) ease-(--ease-out) motion-reduce:transition-none"
-              style={{ width: `${total === 0 ? 0 : (jaAvaliadas / total) * 100}%` }}
+              style={{ width: `${total === 0 ? 0 : (avaliadasNaTela / total) * 100}%` }}
             />
           </div>
         </div>
@@ -1908,6 +2060,7 @@ export function Calibrador({
         <div {...(seguraOFim ? { inert: true, "aria-hidden": true, style: { visibility: "hidden" as const } } : {})}>
           <Resumo
             lote={lote}
+            modoLocal={modoLocal}
             cartas={cartas}
             fluxo={fluxo}
             escolhas={escolhas}
@@ -1936,6 +2089,12 @@ export function Calibrador({
                 key={`${atual.id}-${toqueEditando}`}
                 original={{ assunto: toqueOriginal.assunto, corpo: toqueOriginal.corpo }}
                 toque={toqueEditando}
+                aoRemover={() => {
+                  const toque = toqueEditando;
+                  despachar({ tipo: "removerVersaoDoToque", toque });
+                  memoriaLocal.guardarReescritaDoToque(chave, atual.id, toque, null);
+                  setAviso(`Sua versão do ${toque.toUpperCase()} foi removida: vale o texto original.`);
+                }}
                 inicial={{
                   assunto: toqueOriginal.assunto,
                   corpo:
@@ -1980,12 +2139,24 @@ export function Calibrador({
                 recuperado={Boolean(reescritaGuardada)}
                 {...(atual.assuntosAlternativos?.length === 3 ? { faixa: FAIXA_T1_V4 } : {})}
                 aoGuardarRascunho={guardarReescrita}
+                aoRemover={() => {
+                  despachar({ tipo: "removerVersao" });
+                  guardarReescrita(null);
+                  memoriaLocal.guardarVersaoPronta(chave, atual.id, null);
+                  setAviso("Sua versão foi removida: vale o texto original.");
+                }}
                 aoSalvar={(versao) => {
                   const ancora = temporadaAtiva ? document.activeElement : null;
                   const depois = passo(fluxo, { tipo: "salvarVersao", versao }).fluxo;
                   despachar({ tipo: "salvarVersao", versao });
                   guardarReescrita(null);
-                  setAviso("Sua versão foi salva.");
+                  // Sem veredito a nota ainda não vai para o store: a versão fica guardada no navegador até lá.
+                  if (!rascunho.veredito) memoriaLocal.guardarVersaoPronta(chave, atual.id, versao);
+                  setAviso(
+                    rascunho.veredito
+                      ? "Sua versão foi salva."
+                      : "Sua versão está pronta. Escolha o veredito desta carta para salvar.",
+                  );
                   if (temporadaAtiva) {
                     // Fase 3: as palavras que ela cortou do original (só contagem da temporada).
                     temporada.reagir(
@@ -2225,7 +2396,12 @@ export function Calibrador({
                 ) : (
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center gap-2">
-                      <div role="group" aria-label="Veredito" className="grid min-w-0 flex-1 grid-cols-2 gap-2">
+                      <div
+                        role="group"
+                        aria-label="Veredito"
+                        data-veredito-principal=""
+                        className="grid min-w-0 flex-1 grid-cols-2 gap-2"
+                      >
                         {(["nao_enviaria", "enviaria"] as const).map((v) => {
                           const ativo = rascunho.veredito === v;
                           return (
@@ -2315,7 +2491,15 @@ export function Calibrador({
               </div>
             ) : rascunho.versao ? (
               <div data-tour="reescrever" className="rounded-xl border border-foreground/25 bg-surface px-4 py-3">
-                <p className="text-small font-semibold text-foreground">Sua versão está salva</p>
+                {/* Só diz "salva" quando está no store: sem veredito, a nota (e a versão com ela) ainda não foi gravada. */}
+                <p className="text-small font-semibold text-foreground">
+                  {rascunho.veredito ? "Sua versão está salva" : "Sua versão está pronta"}
+                </p>
+                {rascunho.veredito ? null : (
+                  <p role="status" className="mt-0.5 text-xs font-semibold text-foreground">
+                    Escolha o veredito desta carta para salvar.
+                  </p>
+                )}
                 <p className="mt-0.5 text-xs text-foreground-muted tabular-nums">
                   {versaoPalavras} palavras, contra {contarPalavras(atual.corpo)} do original.
                 </p>
@@ -2325,7 +2509,16 @@ export function Calibrador({
                     {reescritaGuardada ? "Continuar editando" : "Editar"}
                     <Tecla>E</Tecla>
                   </button>
-                  <button type="button" onClick={() => despachar({ tipo: "removerVersao" })} className={BOTAO_QUIETO}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      despachar({ tipo: "removerVersao" });
+                      // "Remover" tira a versão de todo lugar: do rascunho e da cópia guardada no navegador.
+                      memoriaLocal.guardarVersaoPronta(chave, atual.id, null);
+                      guardarReescrita(null);
+                    }}
+                    className={BOTAO_QUIETO}
+                  >
                     Remover
                   </button>
                 </div>

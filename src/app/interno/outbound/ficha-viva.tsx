@@ -105,7 +105,9 @@ export function AbrirFicha({
 
 function href(caminho: string, isDemo: boolean): string {
   if (!isDemo) return caminho;
-  return `${caminho}${caminho.includes("?") ? "&" : "?"}demo=1`;
+  // A âncora vem depois da consulta: "?demo=1" depois de "#respostas" não chegava ao servidor.
+  const [base = "", ancora] = caminho.split("#");
+  return `${base}${base.includes("?") ? "&" : "?"}demo=1${ancora ? `#${ancora}` : ""}`;
 }
 
 const dataHora = new Intl.DateTimeFormat("pt-BR", {

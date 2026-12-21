@@ -5,7 +5,10 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { AprovacaoRecusada, aprovarLote } from "../../src/lib/outbound/cartas-aprovacao";
 import {
+  BATIMENTO_LOCAL_MAX_MS,
+  bloqueioDoBatimento,
   chaveDaEmpresa,
+  nomeNoDominio,
   chaveDoToque,
   cotaDoDia,
   cotasDasJanelas,
@@ -36,6 +39,7 @@ import { cadenciaPadrao } from "../../src/lib/outbound/regras-carta";
 import { openStore, type OutboundStore } from "../../src/lib/outbound/store";
 import { isPollable } from "../../src/lib/outbound/sync-core";
 import { cartaEnviavel } from "../../src/lib/outbound/types";
+import { chaveDeEmail } from "../../src/lib/outbound/store-common";
 import type {
   InboxItem,
   Contact,
@@ -166,7 +170,7 @@ describe("elegibilidade", () => {
         toqueId: "t1",
         toqueIndex: 0,
         idempotencyKey: "carta/L1/t1",
-        empresa: "dominio:c1-exemplo.com.br",
+        empresa: "dominio:c1-exemplo",
       },
     ]);
   });
@@ -277,10 +281,45 @@ describe("elegibilidade", () => {
     expect(plano.itens.map((i) => i.contactId)).toEqual(["c4"]);
   });
 
+  it("empresa.com, empresa.com.br e subdomínio são a MESMA empresa para o limite de um contato por dia", () => {
+    const chave = (email: string) => chaveDaEmpresa(contato("c1", { email }));
+    expect(chave("a@aurora-exemplo.com")).toBe(chave("b@aurora-exemplo.com.br"));
+    expect(chave("a@mail.aurora-exemplo.com.br")).toBe(chave("b@aurora-exemplo.com.br"));
+    expect(chave("a@aurora-exemplo.ind.br")).toBe(chave("b@aurora-exemplo.io"));
+    expect(chave("a@aurora-exemplo.com.br")).not.toBe(chave("b@outra-exemplo.com.br"));
+    expect(nomeNoDominio("empresa.xyz")).toBe("empresa");
+    expect(nomeNoDominio("tech.br")).toBe("tech");
+    const plano = planejarEnvioDeCartas(
+      entrada({
+        letters: [carta("L1", "c1"), carta("L2", "c2")],
+        contacts: [
+          contato("c1", { email: "ana@aurora-exemplo.com.br" }),
+          contato("c2", { email: "bia@aurora-exemplo.com" }),
+        ],
+      }),
+    );
+    expect(plano.itens).toHaveLength(1);
+  });
+
+  it("supressão compara a caixa, não a grafia: gmail com ponto, +algo e googlemail são o mesmo endereço", () => {
+    expect(chaveDeEmail("Ana.Silva+lista@GoogleMail.com")).toBe("anasilva@gmail.com");
+    expect(chaveDeEmail("ana.silva+lista@empresa-exemplo.com.br")).toBe("ana.silva@empresa-exemplo.com.br");
+    const plano = planejarEnvioDeCartas(
+      entrada({
+        letters: [carta("L1", "c1")],
+        contacts: [contato("c1", { email: "ana.silva+novo@aurora-exemplo.com.br" })],
+        suppressions: [
+          { email: "ana.silva@aurora-exemplo.com.br", reason: "unsubscribe", createdAt: "2026-12-01T00:00:00Z" },
+        ] as Suppression[],
+      }),
+    );
+    expect(plano.itens).toEqual([]);
+  });
+
   it("caixa pessoal não é empresa: cai no domínio cadastrado ou no nome", () => {
-    expect(chaveDaEmpresa(contato("c1", { email: "a@aurora-exemplo.com.br" }))).toBe("dominio:aurora-exemplo.com.br");
+    expect(chaveDaEmpresa(contato("c1", { email: "a@aurora-exemplo.com.br" }))).toBe("dominio:aurora-exemplo");
     expect(chaveDaEmpresa(contato("c1", { email: "a@gmail.com", dominio: "www.Aurora-Exemplo.com.br" }))).toBe(
-      "dominio:aurora-exemplo.com.br",
+      "dominio:aurora-exemplo",
     );
     expect(chaveDaEmpresa(contato("c1", { email: "a@gmail.com", empresa: "Transportes Aurora Ltda." }))).toBe(
       "empresa:transportes aurora",
@@ -744,6 +783,44 @@ describe("follow-up na mesma conversa (execução)", () => {
     const msg = c.enviadas[0] as MailMessage;
     expect(msg.inReplyTo).toBe(t1.messageId);
     expect(msg.references).toEqual([t1.messageId, t2.messageId]);
+  });
+});
+
+describe("toque seguinte exige o vigia vivo nesta máquina (batimento local)", () => {
+  const agora = TERCA_10H;
+  const ha = (min: number) => new Date(agora.getTime() - min * 60_000).toISOString();
+
+  it("a regra: sem batimento, batimento velho ou sem conexão bloqueiam; recente e conectado libera", () => {
+    expect(bloqueioDoBatimento(null, agora)?.tipo).toBe("atrasado");
+    expect(bloqueioDoBatimento({ conectado: true, batimentoEm: ha(8) }, agora)?.motivo).toContain("8 minutos");
+    expect(bloqueioDoBatimento({ conectado: false, batimentoEm: ha(1) }, agora)?.motivo).toContain("sem conexão");
+    expect(bloqueioDoBatimento({ conectado: true, batimentoEm: "data torta" }, agora)?.tipo).toBe("atrasado");
+    expect(bloqueioDoBatimento({ conectado: true, batimentoEm: ha(6) }, agora)).toBeUndefined();
+    expect(BATIMENTO_LOCAL_MAX_MS).toBe(7 * 60_000);
+  });
+
+  it("o t2 não sai com o vigia caído, mesmo com a leitura do store ainda dentro dos 45 minutos", async () => {
+    const letter = carta("L1", "c1", { status: "enviada" });
+    const t1 = envio(letter, "t1", "2026-12-08T14:00:00Z");
+    // A leitura gravada no store tem 44 minutos: a regra antiga deixava o toque sair.
+    const c = await cenario({ letters: [letter], contacts: [contato("c1")], sends: [t1], vigia: ha(44) });
+    const caido = await executarEnvioDeCartas({ ...c.deps, batimentoDoVigia: async () => null });
+    expect(caido.enviados).toEqual([]);
+    expect(caido.parada.motivo).toBe("vigia-atrasado");
+    expect(c.enviadas).toEqual([]);
+    expect((await c.store.sends()).map((s) => s.stepId)).toEqual(["t1"]);
+
+    const vivo = await executarEnvioDeCartas({
+      ...c.deps,
+      batimentoDoVigia: async () => ({ conectado: true, batimentoEm: ha(2) }),
+    });
+    expect(vivo.enviados.map((e) => e.toqueId)).toEqual(["t2"]);
+  });
+
+  it("o primeiro toque não depende do batimento local (só da leitura gravada)", async () => {
+    const c = await cenario({ letters: [carta("L1", "c1")], contacts: [contato("c1")], max: 1 });
+    const r = await executarEnvioDeCartas({ ...c.deps, batimentoDoVigia: async () => null });
+    expect(r.enviados.map((e) => e.toqueId)).toEqual(["t1"]);
   });
 });
 

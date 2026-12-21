@@ -187,7 +187,7 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
     if (e) escolhasDoOutro[par.chave] = e.vencedora;
   }
 
-  const cartas: CartaNaTela[] = (porPares ? [] : ordemDeCalibragem(doLote)).map((letter) => {
+  const cartas: CartaNaTela[] = (porPares ? [] : ordemDeCalibragem(doLote, avaliador)).map((letter) => {
     const contact = porId.get(letter.contactId);
     const dossie = dossieDe(letter.contactId);
     const [t1, ...demais] = letter.toques;
@@ -256,9 +256,13 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
     temporada = { estado: lerEstado(doc?.estado), carregado };
   }
 
-  // Carta única: o que a outra pessoa respondeu, só para a tela final (antes disso, enviesaria).
+  // Carta única: o que a outra pessoa respondeu, só para a tela final (antes disso, enviesaria). E "só para
+  // a tela final" vale AQUI, no servidor: enquanto este avaliador não tiver nota em TODAS as cartas do lote,
+  // as respostas do outro não vão para o navegador. Antes iam sempre, e bastava avaliar uma carta e abrir o
+  // resumo para ler "concordaram em 1 de 1", carta a carta.
   const respostasDoOutro: RespostasDoOutro["respostas"] = {};
-  if (!porPares) {
+  const terminouOLote = doLote.length > 0 && doLote.every((letter) => avaliacaoDe(letter, avaliador));
+  if (!porPares && terminouOLote) {
     for (const letter of doLote) {
       const v = avaliacaoDe(letter, nomeDoOutro)?.veredito;
       const a = letter.escolhasRapidas?.[nomeDoOutro]?.assunto;
@@ -418,12 +422,19 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
               lotes={lotes.map((l) => ({ lote: l.lote, total: l.total, avaliadas: l.avaliadas }))}
               cartas={cartas}
               isDemo={isDemo}
+              modoLocal={Boolean(local)}
               assinatura={SIGNATURE_TEXT}
               abrirNoResumo={firstString(sp.ver) === "resumo"}
               centralHref={consoleHref("/interno/outbound/central", isDemo)}
               avaliador={avaliador}
               rotuloDoAvaliador={rotuloAvaliador(avaliador)}
-              outro={{ nome: nomeDoOutro, rotulo: rotuloAvaliador(nomeDoOutro), respostas: respostasDoOutro }}
+              outro={{
+                nome: nomeDoOutro,
+                rotulo: rotuloAvaliador(nomeDoOutro),
+                respostas: respostasDoOutro,
+                // Lote ainda aberto nesta carga: a comparação chega quando ela terminar e a página reler.
+                ...(terminouOLote ? {} : { aguardando: true }),
+              }}
               {...(temporada ? { temporada } : {})}
             />
           )}

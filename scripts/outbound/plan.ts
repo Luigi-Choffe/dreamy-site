@@ -10,6 +10,7 @@ import { logger } from "../../src/lib/observability/logger";
 import { campaigns } from "../../src/content/outbound";
 import { getOutboundEnv, sendDateKey } from "../../src/lib/outbound/config";
 import { computePlan, type PlanResult } from "../../src/lib/outbound/engine";
+import { semEmail } from "../../src/lib/outbound/render";
 import { openStore } from "../../src/lib/outbound/store";
 import type { Contact } from "../../src/lib/outbound/types";
 
@@ -122,7 +123,9 @@ async function main() {
 
   if (plan.skipped.length > 0) {
     const porMotivo = new Map<string, number>();
-    for (const s of plan.skipped) porMotivo.set(s.reason, (porMotivo.get(s.reason) ?? 0) + 1);
+    // O motivo pode trazer o id do contato no fim ("(contato <id>)"): agrupa sem ele, e nunca com e-mail.
+    const semContato = (motivo: string) => semEmail(motivo).replace(/\s*\(contato [^)]+\)$/, "");
+    for (const s of plan.skipped) porMotivo.set(semContato(s.reason), (porMotivo.get(semContato(s.reason)) ?? 0) + 1);
     console.log(`  Pulados (${plan.skipped.length}):`);
     for (const [reason, count] of [...porMotivo.entries()].sort((a, b) => b[1] - a[1])) {
       console.log(`    ${String(count).padStart(4)}×  ${reason}`);

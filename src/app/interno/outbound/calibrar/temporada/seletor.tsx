@@ -61,10 +61,11 @@ export function SeletorDaCasa({
     return () => window.clearTimeout(t);
   }, [fase, fala, falas.length, reduzido]);
 
-  // A cada etapa, o foco vai para o texto novo (o leitor de tela acompanha o ritual).
+  // A cada etapa, e a cada FALA do "pensando", o foco vai para o texto novo (o leitor de tela acompanha o
+  // ritual). A fala troca de elemento (`key`): sem ela nas dependências, o foco caía no <body> por até 2,3 s.
   useEffect(() => {
     tituloRef.current?.focus({ preventScroll: true });
-  }, [fase, votos.length]);
+  }, [fase, votos.length, fala]);
 
   const responder = (casa: string) => {
     const novos = [...votos, casa];

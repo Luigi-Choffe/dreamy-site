@@ -795,7 +795,7 @@ Quatro peças opcionais e NEUTRAS que fazem da vila um jogo: tudo o que existe n
   ],
   "pistas": [ // 3 a 24, na ordem do caderno
     { "id": "...", "titulo": "até 50", "texto": "até 320",
-      "tipo": "objeto|testemunho|documento|foto|pegada", // só o ícone (padrão objeto)
+      "tipo": "objeto|relato|documento|foto|pegada", // só o ícone (padrão objeto)
       "quando": { "cartas": 3 }, // opcional: sem ele, liberada desde o começo
       "onde": "<alvo da vila>", // sem `onde`, entra direto no caderno quando libera
       "modelo": "<id>", // opcional: o objeto que aparece ao lado do `onde` até ela pegar
