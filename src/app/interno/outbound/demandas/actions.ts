@@ -70,6 +70,10 @@ export async function createDemandAction(formData: FormData): Promise<void> {
   const priority = formData.get("priority") === "alta" ? ("alta" as const) : ("normal" as const);
   const campaignSlug = optionalString(formData, "campaignSlug");
   const contactId = optionalString(formData, "contactId");
+  // Cadeira explícita (pedido feito na ficha ou na gestão de UM agente): sem ela a fila sai do `kind`, e o
+  // pedido para a MIRA (que não tem `kind` próprio) nascia como "copy" e caía na fila do NIX.
+  const cadeiraPedida = optionalString(formData, "cadeira");
+  const cadeira = cadeiraPedida && TEAM.some((s) => s.slug === cadeiraPedida && s.hired) ? cadeiraPedida : undefined;
   await withDemandContext(formData, "demand-create", async ({ store, isDemo, email }) => {
     if (contactId) {
       const contacts = await store.contacts();
@@ -85,6 +89,7 @@ export async function createDemandAction(formData: FormData): Promise<void> {
       createdBy: email,
       campaignSlug,
       contactId,
+      ...(cadeira ? { cadeira } : {}),
     });
     const demands = await store.demands();
     demands.push(demand);

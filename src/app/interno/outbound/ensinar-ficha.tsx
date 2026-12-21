@@ -7,6 +7,7 @@ import type { AgenteEnsinavel, OrigemDoEnsinamento, TipoDeEnsinamento } from "@/
 import { desativarEnsinamentoComEstado, ensinarComEstado } from "./ensinar-actions";
 import type { FichaDoAgente } from "./ficha-dados";
 import { criarDemandaDaConversaComEstado } from "./stateful-actions";
+import { semDerrubar } from "./acao-segura";
 
 /**
  * ENSINAR (docs/AQUARIO-INTERATIVO.md, etapa 5): frases boas, ruins e regras
@@ -118,7 +119,7 @@ export function EnsinarRapido({
     if (origem.tipo === "resposta") fd.set("inboxId", origem.inboxId);
     if (isDemo) fd.set("demo", "1");
     iniciar(async () => {
-      const r = await ensinarComEstado(fd);
+      const r = await semDerrubar(() => ensinarComEstado(fd));
       if (r.error) {
         toast({ variant: "error", title: "Não foi ensinado", description: r.error });
         return;
@@ -263,7 +264,7 @@ function Desativar({ id, isDemo }: { id: string; isDemo: boolean }) {
         fd.set("id", id);
         if (isDemo) fd.set("demo", "1");
         iniciar(async () => {
-          const r = await desativarEnsinamentoComEstado(fd);
+          const r = await semDerrubar(() => desativarEnsinamentoComEstado(fd));
           toast(r.error ? { variant: "error", title: r.error } : { variant: "success", title: r.ok ?? "Desativado." });
         });
       }}
@@ -386,7 +387,7 @@ export function DiscordanciaDaMira({ ficha, isDemo }: { ficha: FichaDoAgente; is
                 fd.set("ref", `lote:${d.loteSugerido}`);
                 if (isDemo) fd.set("demo", "1");
                 iniciar(async () => {
-                  const r = await criarDemandaDaConversaComEstado(fd);
+                  const r = await semDerrubar(() => criarDemandaDaConversaComEstado(fd));
                   if (r.error) toast({ variant: "error", title: "A demanda não foi criada", description: r.error });
                   else {
                     setCriada(true);

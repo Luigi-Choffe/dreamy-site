@@ -129,7 +129,10 @@ export function itensDaBandeja(input: {
       ref: `resposta:${i.id}`,
       tipo: "resposta",
       alvo: quem(contatos.get(i.contactId)),
-      detalhe: `recebida em ${fmtData.format(new Date(i.recebidaEm))}`,
+      // Carimbo inválido não pode lançar RangeError no formatador.
+      detalhe: Number.isNaN(Date.parse(i.recebidaEm))
+        ? "recebida em data desconhecida"
+        : `recebida em ${fmtData.format(new Date(i.recebidaEm))}`,
       contactId: i.contactId,
     }));
 

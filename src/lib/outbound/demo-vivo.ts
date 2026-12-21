@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { EventoAoVivo } from "./ao-vivo-core";
+import { sendDateKey } from "./config";
 import { empresaDoDemo } from "./demo-nomes";
 import { cadenciaPadrao } from "./regras-carta";
 import type { SeatSlug } from "./team";
@@ -360,7 +361,16 @@ function toques(n: number, empresa: string): Letter["toques"] {
  * Um passo do simulador: 1 ou 2 acontecimentos (a classificação pendente do TAY
  * entra primeiro quando há), aplicados sobre CÓPIAS das coleções. Puro.
  */
-export function simularTick(mundoAntes: MundoDoDemo, estadoAntes: EstadoDoVivo, agora: Date): ResultadoDoTick {
+export function simularTick(
+  mundoAntes: MundoDoDemo,
+  estadoAntes: EstadoDoVivo,
+  agora: Date,
+  /**
+   * O limite diário que a pílula "envios hoje" do console mostra (e o fuso da conta). Com ele o simulador
+   * pára de enviar ao chegar no limite: antes a pílula do demo estourava (147/80, em tom de alerta).
+   */
+  opts: { limiteDeEnviosHoje?: number; utcOffset?: string } = {},
+): ResultadoDoTick {
   const r = new Sorteio(estadoAntes.rng);
   const estado: EstadoDoVivo = { ...estadoAntes, conversas: [...estadoAntes.conversas] };
   const mundo: MundoDoDemo = { ...mundoAntes };
@@ -412,14 +422,43 @@ export function simularTick(mundoAntes: MundoDoDemo, estadoAntes: EstadoDoVivo, 
       .map((s) => [s.letterId as string, s] as const),
   );
   const comResposta = new Set(mundo.inbox.filter((i) => ehGerado(i.id)).map((i) => i.letterId));
+  // Quem respondeu, pediu para sair ou voltou (bounce) não recebe o segundo toque: por carta e por contato,
+  // contando também o que veio semeado. Antes o simulador mandava follow-up para quem já tinha respondido.
+  // Lido na hora de usar (e não no começo do tick): a resposta que entrou NESTE tick também conta.
+  const quemRespondeu = () => ({
+    contatos: new Set([
+      ...mundo.inbox.filter((i) => i.tipo !== "ausencia").map((i) => i.contactId),
+      ...mundo.replies.filter((x) => x.classification !== "ooo").map((x) => x.contactId),
+      ...mundo.contacts.filter((c) => c.status === "suppressed").map((c) => c.id),
+    ]),
+    cartas: new Set(mundo.inbox.filter((i) => i.tipo !== "ausencia").map((i) => i.letterId)),
+  });
+  const cartasParaFollowUp = (letters: readonly Letter[]): Letter[] => {
+    const respondeu = quemRespondeu();
+    return letters.filter(
+      (l) =>
+        t1Em.has(l.id) &&
+        !t2Enviado.has(l.id) &&
+        !respondeu.cartas.has(l.id) &&
+        !respondeu.contatos.has(l.contactId) &&
+        agoraMs - Date.parse(t1Em.get(l.id)!.sentAt!) > FOLLOWUP_APOS_MS,
+    );
+  };
+  // A mesma conta da pílula do console (`usedTodayCount`): o que foi enviado ou agendado hoje, no fuso da conta.
+  const hoje = sendDateKey(agora, opts.utcOffset ?? "-03:00");
+  const enviadosHoje = mundo.sends.filter((s) => {
+    if (s.status === "canceled" || s.status === "failed") return false;
+    const ref = s.scheduledAt ?? s.sentAt;
+    return ref !== undefined && sendDateKey(new Date(ref), opts.utcOffset ?? "-03:00") === hoje;
+  }).length;
+  const vagasHoje =
+    opts.limiteDeEnviosHoje === undefined ? Infinity : Math.max(0, opts.limiteDeEnviosHoje - enviadosHoje);
 
   const viavel = {
     enviar: () =>
-      cartasGeradas().some((l) => l.status === "aprovada" && !t1Enviado.has(l.id)) ||
-      cartasGeradas().some(
-        (l) =>
-          t1Em.has(l.id) && !t2Enviado.has(l.id) && agoraMs - Date.parse(t1Em.get(l.id)!.sentAt!) > FOLLOWUP_APOS_MS,
-      ),
+      vagasHoje > 0 &&
+      (cartasGeradas().some((l) => l.status === "aprovada" && !t1Enviado.has(l.id)) ||
+        cartasParaFollowUp(cartasGeradas()).length > 0),
     linkedin: () => mundo.tasks.some((t) => ehGerado(t.id) && t.status === "aberta"),
     // O NIX só escreve mais quando a fila andou: sem isso o lote novo empurra o enviado para a reciclagem.
     importar: () =>
@@ -630,11 +669,9 @@ export function simularTick(mundoAntes: MundoDoDemo, estadoAntes: EstadoDoVivo, 
       const sends = escrever("sends");
       const tasks = escrever("tasks");
       const aprovadas = letters.filter((l) => loteGerado(l.lote) && l.status === "aprovada" && !t1Enviado.has(l.id));
-      const followups = letters.filter(
-        (l) =>
-          t1Em.has(l.id) && !t2Enviado.has(l.id) && agoraMs - Date.parse(t1Em.get(l.id)!.sentAt!) > FOLLOWUP_APOS_MS,
-      );
-      const lista = aprovadas.length > 0 ? aprovadas.slice(0, r.inteiro(1, 3)) : followups.slice(0, r.inteiro(1, 2));
+      const followups = cartasParaFollowUp(letters);
+      const quantos = Math.min(vagasHoje, aprovadas.length > 0 ? r.inteiro(1, 3) : r.inteiro(1, 2));
+      const lista = (aprovadas.length > 0 ? aprovadas : followups).slice(0, quantos);
       const toque = aprovadas.length > 0 ? "t1" : "t2";
       for (const l of lista) {
         const id = novoId("envio");
@@ -915,9 +952,11 @@ function numeroNoLote(letters: Letter[], l: Letter): number {
 }
 
 /**
- * Passou de TETO_CARTAS cartas geradas: o lote gerado mais antigo sai inteiro,
- * com tudo o que pende dele (contatos, empresas, pesquisas, envios, respostas,
- * tarefas, negócios). Dados semeados por `pnpm outbound:demo` nunca saem.
+ * Passou de TETO_CARTAS cartas geradas: o lote gerado mais antigo é ENXUGADO. Saem as cartas (o texto, que
+ * é o que pesa), as pesquisas e as tarefas dele. Ficam o que alimenta os totais do console: contatos,
+ * empresas, envios, respostas e negócios. Antes o lote saía inteiro, e "e-mails enviados", "contatos" e
+ * "respostas" andavam para trás diante de quem assistia. Com o limite diário de envios, o que fica cresce
+ * devagar (no máximo o limite por dia). Dados semeados por `pnpm outbound:demo` nunca saem.
  */
 export function reciclar(mundo: MundoDoDemo, mudou: Set<ColecaoDoDemo>): void {
   for (;;) {
@@ -941,14 +980,9 @@ export function reciclar(mundo: MundoDoDemo, mudou: Set<ColecaoDoDemo>): void {
       }
     };
     filtrar("letters", (l) => !cartas.has(l.id));
-    filtrar("contacts", (c) => !(contatos.has(c.id) && ehGerado(c.id)));
-    filtrar("companies", (c) => !(ehGerado(c.id) && dominios.has(c.dominio)));
     filtrar("pesquisas", (p) => !dominios.has(p.dominio));
-    filtrar("sends", (s) => !(ehGerado(s.id) && s.letterId && cartas.has(s.letterId)));
-    filtrar("inbox", (i) => !(ehGerado(i.id) && i.letterId && cartas.has(i.letterId)));
-    filtrar("replies", (rr) => !(ehGerado(rr.id) && contatos.has(rr.contactId)));
+    // Só as tarefas já resolvidas: tarefa aberta de carta que saiu não teria o que mostrar.
     filtrar("tasks", (t) => !(ehGerado(t.id) && t.letterId && cartas.has(t.letterId)));
-    filtrar("deals", (d) => !(ehGerado(d.id) && contatos.has(d.contactId)));
   }
 }
 

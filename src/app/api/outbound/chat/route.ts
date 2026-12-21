@@ -4,7 +4,7 @@ import { logger } from "@/lib/observability/logger";
 import { aiAvailable, aiModelLabel, responderComoAgente } from "@/lib/outbound/ai";
 import { getSession } from "@/lib/outbound/auth";
 import { pedidoDaMesmaOrigem } from "@/lib/security/request";
-import { janelasConfiguradas, tetoConfigurado } from "@/lib/outbound/cartas-envio";
+import { janelasDoAmbienteOuPadrao, tetoDoAmbienteOuPadrao } from "@/lib/outbound/cartas-envio";
 import {
   buildAgentChatPrompt,
   contextoDoAgente,
@@ -114,8 +114,8 @@ async function dadosDoChat(store: LeituraDoStore, now: Date): Promise<DadosDoCha
     now,
     utcOffset: env.utcOffset,
     window: env.window,
-    tetoDoEnv: tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP),
-    janelasDoEnv: janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS),
+    tetoDoEnv: tetoDoAmbienteOuPadrao(process.env.OUTBOUND_MAILBOX_DAILY_CAP),
+    janelasDoEnv: janelasDoAmbienteOuPadrao(process.env.OUTBOUND_CARTAS_JANELAS),
   };
 }
 

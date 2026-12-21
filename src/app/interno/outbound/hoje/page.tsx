@@ -73,7 +73,7 @@ function TaskRow({
         </form>
         <MenuLinha rotulo="Adiar a tarefa" gatilho="adiar">
           {reagendas.map((r) => (
-            <form key={r.date} action={rescheduleTaskAction}>
+            <form key={r.label} action={rescheduleTaskAction}>
               <input type="hidden" name="taskId" value={task.id} />
               <input type="hidden" name="dueDate" value={r.date} />
               {isDemo ? <input type="hidden" name="demo" value="1" /> : null}
@@ -125,7 +125,8 @@ export default async function OutboundTodayPage({ searchParams }: { searchParams
     { label: "+1 dia útil", date: d1 },
     { label: "+3 dias", date: d3 },
     { label: "próxima semana", date: semana },
-  ];
+    // Na sexta, "+1 dia útil" e "+3 dias" caem na mesma segunda: uma opção só (e sem chave repetida).
+  ].filter((r, i, todas) => todas.findIndex((x) => x.date === r.date) === i);
 
   return (
     <ConsoleShell

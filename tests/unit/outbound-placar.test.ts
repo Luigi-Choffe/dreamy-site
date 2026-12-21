@@ -248,7 +248,8 @@ describe("tendência", () => {
     expect(t7.pontos.at(-2)).toMatchObject({ inicio: "2026-12-08", enviados: 2 });
     const t30 = tendencia(d, "cartas", "30d", AGORA, FUSO);
     expect(t30.granularidade).toBe("semana");
-    expect(t30.pontos[0]?.inicio).toBe(segundaDaSemana("2026-11-10"));
+    // O primeiro ponto começa no primeiro dia do período (30 dias atrás), e não na segunda anterior a ele.
+    expect(t30.pontos[0]?.inicio).toBe("2026-11-10");
     expect(t30.pontos.reduce((n, p) => n + p.enviados, 0)).toBe(3);
   });
 
@@ -432,5 +433,62 @@ describe("parâmetros da URL", () => {
     expect(lerEscopo("x")).toBe("cartas");
     expect(lerPeriodo("7d")).toBe("7d");
     expect(lerPeriodo(undefined)).toBe("30d");
+  });
+});
+
+describe("números que mentiam (revisão do console)", () => {
+  const dados = (d: Partial<PlacarData>): PlacarData =>
+    ({ sends: [], replies: [], inbox: [], deals: [], ...d }) as PlacarData;
+  const resposta = (contactId: string, quando: string, mais: Partial<InboxItem> = {}): InboxItem =>
+    ({ id: `i-${contactId}`, contactId, sendId: "s", tipo: "resposta", recebidaEm: quando, ...mais }) as InboxItem;
+
+  it("a resposta que o time manda ao lead pela Central não é e-mail nem lead do molde", () => {
+    const daCarta = carta("c1", diasAtras(3));
+    const aoLead = envio("c1", diasAtras(1), { canal: "mailbox", stepId: "resposta", status: "sent" });
+    const d = dados({ sends: [daCarta, aoLead], inbox: [resposta("c1", diasAtras(2))] });
+    expect(totaisDoEscopo(d, "molde")).toMatchObject({ enviados: 0, leads: 0 });
+    expect(totaisDoEscopo(d, "cartas")).toMatchObject({ enviados: 1, leads: 1 });
+    expect(tendencia(d, "molde", "7d", AGORA, FUSO).pontos.reduce((n, p) => n + p.enviados, 0)).toBe(0);
+  });
+
+  it('"fora do escritório" na caixa não conta como resposta de gente', () => {
+    const d = dados({
+      sends: [carta("c1", diasAtras(3)), carta("c2", diasAtras(3))],
+      inbox: [resposta("c1", diasAtras(2), { classificacao: "ooo" }), resposta("c2", diasAtras(2))],
+    });
+    expect(totaisDoEscopo(d, "cartas").respostas).toBe(1);
+  });
+
+  it("molde: vale o horário agendado do e-mail, e a resposta rápida não some", () => {
+    const e1 = envio("c9", "2026-12-03T12:05:10.000Z", { scheduledAt: "2026-12-02T16:00:00-03:00" });
+    const rapida = {
+      id: "r",
+      contactId: "c9",
+      campaignSlug: "molde",
+      classification: "interested",
+      receivedAt: "2026-12-02T23:00:00.000Z",
+    } as Reply;
+    expect(totaisDoEscopo(dados({ sends: [e1], replies: [rapida] }), "molde").respostas).toBe(1);
+  });
+
+  it("nenhuma etapa do funil passa de 100% da anterior, mesmo com bounce num toque seguinte de quem respondeu", () => {
+    const d = dados({
+      sends: [
+        carta("c1", diasAtras(6)),
+        carta("c1", diasAtras(3), { stepId: "t2", status: "bounced" }),
+        carta("c2", diasAtras(6)),
+      ],
+      inbox: [resposta("c1", diasAtras(5)), resposta("c2", diasAtras(5))],
+    });
+    const f = funil(d, "cartas", "tudo", AGORA, FUSO);
+    for (const e of f.etapas) if (e.daAnterior !== null) expect(e.daAnterior, e.id).toBeLessThanOrEqual(1);
+    expect(f.etapas.find((e) => e.id === "entregues")?.n).toBe(2);
+  });
+
+  it("tendência de 30 dias não soma o que aconteceu antes dos 30 dias", () => {
+    // 09/12 menos 29 dias = 10/11 (terça). O envio de 09/11 (segunda da mesma semana) fica de fora.
+    const d = dados({ sends: [carta("a", "2026-11-09T15:00:00.000Z"), carta("b", "2026-11-11T15:00:00.000Z")] });
+    const t = tendencia(d, "cartas", "30d", AGORA, FUSO);
+    expect(t.pontos.reduce((n, p) => n + p.enviados, 0)).toBe(1);
   });
 });

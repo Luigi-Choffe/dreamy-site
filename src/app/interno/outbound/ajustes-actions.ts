@@ -14,7 +14,7 @@ import {
 import { previaDoAjuste } from "@/lib/outbound/ajustes-previa";
 import { requireSession } from "@/lib/outbound/auth";
 import { nomeDaSessao } from "@/lib/outbound/bandeja-core";
-import { janelasConfiguradas, tetoConfigurado } from "@/lib/outbound/cartas-envio";
+import { janelasDoAmbienteOuPadrao, tetoDoAmbienteOuPadrao } from "@/lib/outbound/cartas-envio";
 import { getOutboundEnv } from "@/lib/outbound/config";
 import { openStore, runExclusive } from "@/lib/outbound/store";
 import { storeDeLeitura } from "@/lib/outbound/store-leitura";
@@ -78,8 +78,8 @@ export async function previaAjusteAction(formData: FormData): Promise<{ texto?: 
         state,
         now: new Date(),
         utcOffset: env.utcOffset,
-        tetoDoEnv: tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP),
-        janelasDoEnv: janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS),
+        tetoDoEnv: tetoDoAmbienteOuPadrao(process.env.OUTBOUND_MAILBOX_DAILY_CAP),
+        janelasDoEnv: janelasDoAmbienteOuPadrao(process.env.OUTBOUND_CARTAS_JANELAS),
       },
       mudanca,
     );

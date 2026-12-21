@@ -1,12 +1,9 @@
 import {
   COMANDO_RETOMAR,
-  JANELAS_PADRAO,
-  janelasConfiguradas,
-  MAILBOX_CAP_PADRAO,
+  janelasDoAmbienteOuPadrao,
   pausaDasCartas,
   planejarEnvioDeCartas,
-  tetoConfigurado,
-  type JanelaDeCartas,
+  tetoDoAmbienteOuPadrao,
 } from "@/lib/outbound/cartas-envio";
 import {
   CAMPOS,
@@ -97,30 +94,23 @@ export interface FichaDoAgente {
   };
 }
 
-/** As janelas de `OUTBOUND_CARTAS_JANELAS`; com valor inválido, as padrão (o erro aparece na Central e na CLI). */
-function janelasDoAmbiente(): JanelaDeCartas[] {
-  try {
-    return janelasConfiguradas(process.env.OUTBOUND_CARTAS_JANELAS);
-  } catch {
-    return JANELAS_PADRAO.map((j) => ({ ...j }));
-  }
-}
-
-/** O teto de `OUTBOUND_MAILBOX_DAILY_CAP`; com valor inválido, o padrão. */
-function tetoDoAmbiente(): number {
-  try {
-    return tetoConfigurado(process.env.OUTBOUND_MAILBOX_DAILY_CAP);
-  } catch {
-    return MAILBOX_CAP_PADRAO;
-  }
-}
+const janelasDoAmbiente = () => janelasDoAmbienteOuPadrao(process.env.OUTBOUND_CARTAS_JANELAS);
+const tetoDoAmbiente = () => tetoDoAmbienteOuPadrao(process.env.OUTBOUND_MAILBOX_DAILY_CAP);
 
 export function montarFichas(data: DashboardData, now: Date = new Date()): Record<SeatSlug, FichaDoAgente> {
   const env = getOutboundEnv();
   const statusInput = { demands: data.demands, activities: data.agentActivities, now };
   const nix = numerosDoNix(data.letters);
-  const thao = numerosDoThao({ contacts: data.contacts, companies: data.companies, pesquisas: data.pesquisas, now });
-  const mira = numerosDaMira({ letters: data.letters, contacts: data.contacts });
+  // Os números de cada ficha seguem os ajustes salvos nela (meses de notícia do THAO, corte da MIRA).
+  const regras = regrasEfetivas(data.state.ajustes);
+  const thao = numerosDoThao({
+    contacts: data.contacts,
+    companies: data.companies,
+    pesquisas: data.pesquisas,
+    now,
+    mesesNoticia: regras.mesesNoticia,
+  });
+  const mira = numerosDaMira({ letters: data.letters, contacts: data.contacts, corte: regras.corteCritica });
 
   // MORK: a mesma conta do `cartas enviar --dry-run` (plano puro, sem enviar nada).
   // Ambiente com valor inválido não pode derrubar a casca inteira (esta função roda em TODA página, demo

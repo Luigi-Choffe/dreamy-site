@@ -1,3 +1,4 @@
+import { sendDateKey } from "./config";
 import type { AgentActivity, Demand, DemandKind } from "./types";
 import { TEAM, type SeatSlug } from "./team";
 
@@ -99,18 +100,27 @@ export function cargaPorCadeira(demands: Demand[], now: Date = new Date()): Carg
 }
 
 export interface DiaDeRitmo {
-  /** YYYY-MM-DD em UTC do carimbo (agrupamento estável e testável). */
+  /** YYYY-MM-DD no fuso da operação (São Paulo), como o resto do console. */
   dateKey: string;
   total: number;
 }
 
 /** Atividades registradas por dia nos últimos `dias` (zeros preenchidos, mais antigo primeiro). */
-export function ritmoDoTime(activities: AgentActivity[], now: Date = new Date(), dias = JANELA_DIAS): DiaDeRitmo[] {
-  const chave = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+export function ritmoDoTime(
+  activities: AgentActivity[],
+  now: Date = new Date(),
+  dias = JANELA_DIAS,
+  utcOffset = "-03:00",
+): DiaDeRitmo[] {
+  // Dia no fuso de São Paulo: em UTC, "hoje" virava às 21h e o trabalho da noite caía no dia seguinte.
+  const chave = (ms: number) => sendDateKey(new Date(ms), utcOffset);
   const porDia = new Map<string, number>();
   for (let i = dias - 1; i >= 0; i -= 1) porDia.set(chave(now.getTime() - i * DIA_MS), 0);
   for (const activity of activities) {
-    const key = chave(Date.parse(activity.at));
+    const ms = Date.parse(activity.at);
+    // Carimbo inválido não entra (e não derruba a página: `toISOString` de data inválida lança RangeError).
+    if (Number.isNaN(ms)) continue;
+    const key = chave(ms);
     if (porDia.has(key)) porDia.set(key, (porDia.get(key) ?? 0) + 1);
   }
   return [...porDia.entries()].map(([dateKey, total]) => ({ dateKey, total }));

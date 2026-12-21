@@ -312,13 +312,23 @@ export function toquesAbertos(
 }
 
 /** Progresso do dia para a barra do Hoje: feitos hoje vs. ainda abertos. */
-export function progressoToques(tasks: CrmTask[], hojeKey: string): { feitos: number; abertos: number } {
+export function progressoToques(
+  tasks: CrmTask[],
+  hojeKey: string,
+  utcOffset = "-03:00",
+): { feitos: number; abertos: number } {
   let feitos = 0;
   let abertos = 0;
   for (const t of tasks) {
     if (t.kind !== TOQUE_PREVIO_KIND) continue;
     if (t.status === "aberta" && t.dueDate <= hojeKey) abertos += 1;
-    else if (t.status === "concluida" && t.dueDate === hojeKey) feitos += 1;
+    else if (t.status === "concluida") {
+      // Feito HOJE é pelo dia em que foi concluído (no fuso local), e não pelo vencimento: o toque vencido
+      // ontem e feito hoje sumia da barra. Sem `doneAt` (registro antigo), vale o vencimento.
+      const feitoEm =
+        t.doneAt && !Number.isNaN(Date.parse(t.doneAt)) ? sendDateKey(new Date(t.doneAt), utcOffset) : t.dueDate;
+      if (feitoEm === hojeKey) feitos += 1;
+    }
   }
   return { feitos, abertos };
 }

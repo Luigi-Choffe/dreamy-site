@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { forecastCadence } from "@/lib/outbound/agenda-core";
 import { requireSession } from "@/lib/outbound/auth";
-import { getOutboundEnv, rampCap, sendDateKey } from "@/lib/outbound/config";
+import { addDaysToDateKey, getOutboundEnv, rampCap, sendDateKey } from "@/lib/outbound/config";
 import { dailyCap, usedTodayCount } from "@/lib/outbound/engine";
 import { evaluateGuardRails } from "@/lib/outbound/guardrails";
 import {
@@ -198,7 +198,9 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
   const delivered = data.sends.filter((s) => s.status === "delivered").length;
   const scheduled = data.sends.filter((s) => s.status === "scheduled").length;
   const pendings = data.sends.filter((s) => s.status === "pending").length;
-  const interested = data.replies.filter((r) => r.classification === "interested").length;
+  // Pessoas, não registros: duas respostas do mesmo contato são UM interessado.
+  const interested = new Set(data.replies.filter((r) => r.classification === "interested").map((r) => r.contactId))
+    .size;
   // Mesma fórmula da aba Respostas: ooo não conta como resposta real (PRD §14).
   const realReplies = data.replies.filter((r) => r.classification !== "ooo").length;
   const replyRate = rails.sent > 0 ? realReplies / rails.sent : null;
@@ -244,6 +246,12 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
     5,
   ).days.find((d) => d.dateKey > todayKey);
 
+  // "Amanhã" só quando o próximo dia de envio É amanhã: na sexta o próximo é segunda, e o rótulo mentia.
+  const rotuloDoProximoDia =
+    !proximoDia || proximoDia.dateKey === addDaysToDateKey(todayKey, 1)
+      ? "Amanhã na cadência"
+      : `Na cadência de ${new Intl.DateTimeFormat("pt-BR", { weekday: "long", timeZone: "UTC" }).format(new Date(`${proximoDia.dateKey}T12:00:00Z`))}`;
+
   // CRM piloto: funil de valor, reuniões e briefing (PRD §29).
   const funil = valueFunnel(data);
   const reunioes = meetingStats(data.deals, data.replies);
@@ -257,9 +265,13 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
 
   // Slugs presentes no store sem definição no registro (honestidade > silêncio).
   const knownSlugs = new Set(data.defs.map((c) => c.slug));
-  const orphanSlugs = [...new Set([...data.enrollments, ...data.sends].map((row) => row.campaignSlug))]
-    .filter((slug) => !knownSlugs.has(slug))
-    .sort();
+  // `cartas:<lote>` (carta única) e `caixa` não são campanhas do registro: nunca entram neste aviso. No demo
+  // o aviso não aparece (é recado interno de manutenção, e lá o registro é filtrado de propósito).
+  const orphanSlugs = isDemo
+    ? []
+    : [...new Set([...data.enrollments, ...data.sends].map((row) => row.campaignSlug))]
+        .filter((slug) => !knownSlugs.has(slug) && !slug.startsWith("cartas:") && slug !== "caixa")
+        .sort();
 
   return (
     <ConsoleShell active="visao-geral" data={data} title="Visão geral" subtitle={subtitle} sessionEmail={session.email}>
@@ -306,7 +318,7 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
                 />
               ) : (
                 <Stat
-                  label="Amanhã na cadência"
+                  label={rotuloDoProximoDia}
                   value={<Numero valor={proximoDia?.items.length ?? 0} />}
                   hint={
                     <Link
@@ -324,7 +336,7 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
                 hint={
                   replyRate === null
                     ? "sem envios ainda"
-                    : `${fmtInt(data.replies.length)} respostas / ${fmtInt(rails.sent)} enviados`
+                    : `${fmtInt(realReplies)} respostas / ${fmtInt(rails.sent)} enviados`
                 }
               />
             </dl>
@@ -332,7 +344,7 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
               <Metric label="Enviados" value={<Numero valor={rails.sent} />} />
               <Metric label="Entregues" value={<Numero valor={delivered} />} />
               <Metric label="Na fila" value={<Numero valor={scheduled} />} />
-              <Metric label="Respostas" value={<Numero valor={data.replies.length} />} />
+              <Metric label="Respostas" value={<Numero valor={realReplies} />} />
             </dl>
           </Card>
         </section>

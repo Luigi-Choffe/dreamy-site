@@ -377,6 +377,27 @@ export function janelasDeSexta(janelas: readonly JanelaDeCartas[]): JanelaDeCart
   return janelas.filter((j) => j.startMin < MEIO_DIA).slice(0, 1);
 }
 
+/**
+ * Para as TELAS (ficha, prévia de ajuste, chat): as janelas e o teto do ambiente, ou o padrão quando o
+ * valor do ambiente é inválido. Tela não pode cair por causa de variável mal escrita; quem recusa e diz
+ * o erro é a CLI de envio (e a Central mostra o aviso).
+ */
+export function janelasDoAmbienteOuPadrao(raw: string | undefined): JanelaDeCartas[] {
+  try {
+    return janelasConfiguradas(raw);
+  } catch {
+    return JANELAS_PADRAO.map((j) => ({ ...j }));
+  }
+}
+
+export function tetoDoAmbienteOuPadrao(raw: string | undefined): number {
+  try {
+    return tetoConfigurado(raw);
+  } catch {
+    return MAILBOX_CAP_PADRAO;
+  }
+}
+
 /** As janelas que valem no dia: nenhuma fora de dia útil; na sexta, só a da manhã (`janelasDeSexta`). */
 export function janelasDoDia(dateKey: string, janelas: readonly JanelaDeCartas[]): JanelaDeCartas[] {
   if (!ehDiaUtil(dateKey)) return [];

@@ -259,13 +259,23 @@ export interface MeetingStats {
   /** Negócios que passaram por reuniao_marcada (métrica norte). */
   geradas: number;
   realizadas: number;
-  /** geradas / contatos interessados; null sem interessados. */
+  /**
+   * Dos contatos que chegaram a interessado ou a reunião, quantos têm reunião. null sem ninguém nessa base.
+   * A base inclui quem marcou reunião sem passar por "interessado" (indicação, por exemplo): só com os
+   * interessados embaixo, a taxa passava de 100%.
+   */
   taxaInteressadoReuniao: number | null;
 }
 
 export function meetingStats(deals: Deal[], replies: Reply[]): MeetingStats {
   const geradas = deals.filter((d) => d.stageHistory.some((h) => h.stage === "reuniao_marcada")).length;
   const realizadas = deals.filter((d) => d.stageHistory.some((h) => h.stage === "reuniao_realizada")).length;
-  const interessados = new Set(replies.filter((r) => r.classification === "interested").map((r) => r.contactId)).size;
-  return { geradas, realizadas, taxaInteressadoReuniao: interessados > 0 ? geradas / interessados : null };
+  const comReuniao = new Set(
+    deals.filter((d) => d.stageHistory.some((h) => h.stage === "reuniao_marcada")).map((d) => d.contactId),
+  );
+  const base = new Set([
+    ...replies.filter((r) => r.classification === "interested").map((r) => r.contactId),
+    ...comReuniao,
+  ]);
+  return { geradas, realizadas, taxaInteressadoReuniao: base.size > 0 ? comReuniao.size / base.size : null };
 }

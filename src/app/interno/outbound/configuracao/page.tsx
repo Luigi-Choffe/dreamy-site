@@ -127,8 +127,15 @@ export default async function OutboundSettingsPage({ searchParams }: { searchPar
             Salvar
           </SubmitButton>
           <p className="text-xs text-foreground-subtle tabular-nums">
-            Última alteração: <Quando iso={data.settings.atualizadoEm} />
-            {data.settings.atualizadoPor ? ` por ${data.settings.atualizadoPor}` : ""}
+            {/* Sem documento salvo o carimbo padrão é a data zero: mostrava "31/12 21:00". */}
+            {Date.parse(data.settings.atualizadoEm) > 0 ? (
+              <>
+                Última alteração: <Quando iso={data.settings.atualizadoEm} />
+                {data.settings.atualizadoPor ? ` por ${data.settings.atualizadoPor}` : ""}
+              </>
+            ) : (
+              "Ainda não foi salva: valem os valores padrão."
+            )}
           </p>
         </div>
         <p className="max-w-3xl border-t border-border pt-3 text-xs text-foreground-subtle">

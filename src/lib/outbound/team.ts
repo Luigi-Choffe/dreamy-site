@@ -120,7 +120,8 @@ export function seatStatus(
   if (seat.slug === "mork") {
     const last = [...input.activities].filter((a) => a.actor === "mork").sort((a, b) => b.at.localeCompare(a.at))[0];
     if (last && nowMs - Date.parse(last.at) <= TWO_DAYS_MS) return { label: last.summary, live: true };
-    return { label: "Estou coordenando a operação e o disparo diário das 09:05.", live: true };
+    // Sem citar horário de disparo: os agendadores podem estar desligados, e a frase fixa afirmava que não.
+    return { label: "Estou coordenando a operação: os lotes de cartas, as respostas e a fila do time.", live: true };
   }
   // A demanda é desta cadeira quando foi atribuída a ela no Aquário (`cadeira`)
   // ou, sem atribuição, quando o kind é da especialidade dela.

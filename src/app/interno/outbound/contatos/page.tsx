@@ -246,7 +246,9 @@ export default async function OutboundContactsPage({ searchParams }: { searchPar
                 >
                   Busca
                 </label>
+                {/* `key` nos controles: "Limpar filtros" é um link, e o controle solto guardava o valor antigo. */}
                 <input
+                  key={q === "" ? "sem-busca" : "com-busca"}
                   id="filtro-q"
                   type="search"
                   name="q"
@@ -262,7 +264,13 @@ export default async function OutboundContactsPage({ searchParams }: { searchPar
                 >
                   Status
                 </label>
-                <FiltroSelect id="filtro-status" name="status" defaultValue={statusFilter} className={CONTROL_CLASS}>
+                <FiltroSelect
+                  key={`status-${statusFilter}`}
+                  id="filtro-status"
+                  name="status"
+                  defaultValue={statusFilter}
+                  className={CONTROL_CLASS}
+                >
                   <option value="">todos</option>
                   {CONTACT_STATUSES.map((status) => (
                     <option key={status} value={status}>
@@ -279,6 +287,7 @@ export default async function OutboundContactsPage({ searchParams }: { searchPar
                   Verificação
                 </label>
                 <FiltroSelect
+                  key={`verificacao-${verificationFilter}`}
                   id="filtro-verificacao"
                   name="verificacao"
                   defaultValue={verificationFilter}
@@ -300,6 +309,7 @@ export default async function OutboundContactsPage({ searchParams }: { searchPar
                   Indústria
                 </label>
                 <FiltroSelect
+                  key={`industria-${industriaFilter}`}
                   id="filtro-industria"
                   name="industria"
                   defaultValue={industriaFilter}

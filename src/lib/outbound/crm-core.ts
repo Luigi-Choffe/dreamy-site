@@ -185,6 +185,15 @@ export function applyStageMove(deal: Deal, input: StageMoveInput): boolean {
     deal.valorEstimado = input.valorEstimado;
   }
 
+  // Trocar a data da reunião de um negócio que JÁ está em "reunião marcada": antes não havia como (o
+  // movimento para o mesmo estágio era ignorado, e mover de novo reaproveitava a data antiga sem perguntar).
+  if (input.to === deal.stage && input.to === "reuniao_marcada" && input.reuniaoEm?.trim()) {
+    const nova = input.reuniaoEm.trim();
+    if (Number.isNaN(Date.parse(nova))) throw new Error("Data/hora da reunião inválida.");
+    if (nova === deal.reuniaoEm) return false;
+    deal.reuniaoEm = nova;
+    return true;
+  }
   if (input.to === deal.stage) return false;
 
   const floor = deal.autoStage ?? "novo";

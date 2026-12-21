@@ -10,6 +10,7 @@ import { MorkCrt } from "./mork-crt";
 import { EnsinarDaSelecao } from "./ensinar-ficha";
 import { criarDemandaDaConversaComEstado } from "./stateful-actions";
 import { ICONE_DO_AGENTE } from "./team-icones";
+import { semDerrubar } from "./acao-segura";
 
 /**
  * CONVERSAR COM O TIME (docs/AQUARIO-INTERATIVO.md, etapa 4): o antigo
@@ -98,7 +99,7 @@ function CartaoDeProposta({ proposta, origem, isDemo }: { proposta: Proposta; or
             if (proposta.ref) fd.set("ref", proposta.ref);
             if (isDemo) fd.set("demo", "1");
             iniciar(async () => {
-              const r = await criarDemandaDaConversaComEstado(fd);
+              const r = await semDerrubar(() => criarDemandaDaConversaComEstado(fd));
               if (r.error) {
                 toast({ variant: "error", title: "A demanda não foi criada", description: r.error });
                 return;
@@ -162,6 +163,16 @@ export function ChatDoTime({
     const historico = (conversas[alvo] ?? []).slice(-HISTORICO_MAX).map((m) => ({ papel: m.papel, texto: m.texto }));
     setConversas((c) => ({ ...c, [alvo]: [...(c[alvo] ?? []), { papel: "voce", texto: limpa }] }));
     setPensando(alvo);
+    // Falhou: a pergunta volta para o campo (se a pessoa ainda não digitou outra coisa) e sai da conversa.
+    // Antes ela ficava como um turno sem resposta, e a tentativa seguinte empilhava duas falas seguidas.
+    const devolverPergunta = () => {
+      setTexto((atual) => (atual.trim() === "" ? limpa : atual));
+      setConversas((c) => {
+        const falas = c[alvo] ?? [];
+        const ultima = falas.at(-1);
+        return ultima?.papel === "voce" && ultima.texto === limpa ? { ...c, [alvo]: falas.slice(0, -1) } : c;
+      });
+    };
     try {
       const res = await fetch("/api/outbound/chat", {
         method: "POST",
@@ -177,6 +188,7 @@ export function ChatDoTime({
       } | null;
       if (!res.ok || !data?.ok || !data.resposta) {
         setErro(data?.error ?? `O servidor respondeu ${res.status}. Tente de novo.`);
+        devolverPergunta();
         return;
       }
       setModelo(data.model ?? null);
@@ -186,6 +198,7 @@ export function ChatDoTime({
       }));
     } catch {
       setErro("Não deu para falar com o servidor agora. Tente de novo em instantes.");
+      devolverPergunta();
     } finally {
       setPensando(null);
     }

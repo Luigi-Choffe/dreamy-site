@@ -292,6 +292,8 @@ export interface EsteiraData {
   sends: SendRecord[];
   replies: Reply[];
   deals: Deal[];
+  /** Respostas lidas na caixa (carta única). Ausente = só as respostas registradas à mão. */
+  inbox?: ReadonlyArray<Pick<InboxItem, "contactId" | "tipo" | "classificacao">>;
 }
 
 /**
@@ -311,26 +313,38 @@ export const BASE_MINIMA_GARGALO = 10;
 export function esteira(data: EsteiraData): Esteira {
   const unicos = (ids: Iterable<string>) => new Set(ids).size;
   const enviados = data.sends.filter(wasSent);
-  const passo = (stepId: string) => unicos(enviados.filter((s) => s.stepId === stepId).map((s) => s.contactId));
+  // O toque N vale nos dois moldes: `eN` (campanha antiga) e `tN` (carta única). Só com `eN`, a Esteira
+  // mostrava zero para tudo o que saiu em carta única.
+  const passo = (n: number) =>
+    unicos(enviados.filter((s) => s.stepId === `e${n}` || s.stepId === `t${n}`).map((s) => s.contactId));
+  // Na carta única não há inscrição: quem tem carta enviada entrou na cadência.
+  const comCarta = enviados.filter((s) => s.canal === "mailbox" && s.letterId).map((s) => s.contactId);
+  const respostasDaCaixa = (data.inbox ?? []).filter((i) => i.tipo === "resposta" && i.classificacao !== "ooo");
   const reunioes = data.deals.filter((d) => d.stageHistory.some((h) => h.stage === "reuniao_marcada"));
 
   const brutas: Array<{ key: string; label: string; valor: number }> = [
     { key: "importados", label: "Importados", valor: data.contacts.length },
     { key: "verificados", label: "Verificados", valor: data.contacts.filter((c) => c.verification === "ok").length },
-    { key: "inscritos", label: "Inscritos", valor: unicos(data.enrollments.map((e) => e.contactId)) },
-    { key: "e1", label: "E1 enviado", valor: passo("e1") },
-    { key: "e2", label: "E2 enviado", valor: passo("e2") },
-    { key: "e3", label: "E3 enviado", valor: passo("e3") },
-    { key: "e4", label: "E4 enviado", valor: passo("e4") },
+    { key: "inscritos", label: "Inscritos", valor: unicos([...data.enrollments.map((e) => e.contactId), ...comCarta]) },
+    { key: "e1", label: "E1 enviado", valor: passo(1) },
+    { key: "e2", label: "E2 enviado", valor: passo(2) },
+    { key: "e3", label: "E3 enviado", valor: passo(3) },
+    { key: "e4", label: "E4 enviado", valor: passo(4) },
     {
       key: "respondeu",
       label: "Respondeu",
-      valor: unicos(data.replies.filter((r) => r.classification !== "ooo").map((r) => r.contactId)),
+      valor: unicos([
+        ...data.replies.filter((r) => r.classification !== "ooo").map((r) => r.contactId),
+        ...respostasDaCaixa.map((i) => i.contactId),
+      ]),
     },
     {
       key: "interessado",
       label: "Interessado",
-      valor: unicos(data.replies.filter((r) => r.classification === "interested").map((r) => r.contactId)),
+      valor: unicos([
+        ...data.replies.filter((r) => r.classification === "interested").map((r) => r.contactId),
+        ...respostasDaCaixa.filter((i) => i.classificacao === "interested").map((i) => i.contactId),
+      ]),
     },
     { key: "reuniao", label: "Reunião marcada", valor: unicos(reunioes.map((d) => d.contactId)) },
   ];
@@ -962,7 +976,7 @@ export interface RespostasDasCartasData {
   letters: ReadonlyArray<Pick<Letter, "id" | "lote" | "contactId" | "estrategia">>;
   sends: readonly SendRecord[];
   /** Respostas lidas pelo vigia da caixa. Só `tipo: "resposta"` é gente (descadastro, ausência e bounce não contam). */
-  inbox: ReadonlyArray<Pick<InboxItem, "contactId" | "letterId" | "tipo" | "recebidaEm">>;
+  inbox: ReadonlyArray<Pick<InboxItem, "contactId" | "letterId" | "tipo" | "recebidaEm" | "classificacao">>;
   /** Respostas registradas à mão (`outbound:reply`). Só as de lote de carta (`cartas:<lote>`) e sem "ooo". */
   replies: ReadonlyArray<Pick<Reply, "contactId" | "campaignSlug" | "classification" | "receivedAt">>;
   contacts: ReadonlyArray<Pick<Contact, "id" | "custom">>;
@@ -1027,7 +1041,8 @@ export function respostasDasCartas(data: RespostasDasCartasData): RespostasDasCa
     }
   };
   for (const item of data.inbox) {
-    if (item.tipo !== "resposta") continue;
+    // "Fora do escritório" não é resposta de gente.
+    if (item.tipo !== "resposta" || item.classificacao === "ooo") continue;
     if (item.letterId) {
       if (enviosPorCarta.has(item.letterId)) marcar(item.letterId, item.recebidaEm);
     } else porContatoDepoisDoEnvio(item.contactId, item.recebidaEm);

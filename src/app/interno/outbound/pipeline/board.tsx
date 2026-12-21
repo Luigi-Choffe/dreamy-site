@@ -53,10 +53,18 @@ function canDrop(deal: BoardDeal, to: DealStage): boolean {
   return to !== deal.stage && (ORDER.get(to) ?? 0) >= (ORDER.get(deal.floor) ?? 0);
 }
 
+/** ISO para o valor de um campo `datetime-local`, no horário de São Paulo ("" sem data válida). */
+function paraCampoDeData(iso: string | undefined): string {
+  const ms = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(ms) ? "" : new Date(ms - 3 * 3_600_000).toISOString().slice(0, 16);
+}
+
 /** O que falta para completar o movimento (abre diálogo antes de commitar). */
 function needsDialog(deal: BoardDeal, to: DealStage): "motivo" | "reuniao" | null {
   if (to === "perdido") return "motivo";
-  if (to === "reuniao_marcada" && !deal.reuniaoEm) return "reuniao";
+  // Sempre pergunta a data ao entrar em "reunião marcada" (com a anterior preenchida, se houver): reaproveitar
+  // em silêncio a data de uma reunião antiga marcava a nova no passado.
+  if (to === "reuniao_marcada") return "reuniao";
   return null;
 }
 
@@ -111,13 +119,18 @@ export function PipelineBoard({ deals, isDemo }: { deals: BoardDeal[]; isDemo: b
         toast({
           variant: "error",
           title: "Não deu para mover o negócio.",
-          description: "Tente de novo em instantes. Um comando do MORK pode estar com o store aberto.",
+          description: "O cartão voltou para onde estava. Tente de novo em instantes; se repetir, recarregue a página.",
         });
       }
     });
   }
 
   function requestMove(deal: BoardDeal, to: DealStage) {
+    // Mesmo estágio só faz sentido para TROCAR a data da reunião.
+    if (to === deal.stage && to === "reuniao_marcada") {
+      setPending({ deal, to, ask: "reuniao" });
+      return;
+    }
     if (to === deal.stage) return;
     if (!canDrop(deal, to)) {
       toast({
@@ -277,13 +290,21 @@ export function PipelineBoard({ deals, isDemo }: { deals: BoardDeal[]; isDemo: b
       <Dialog
         open={pending?.ask === "reuniao"}
         onClose={() => setPending(null)}
-        title="Quando é a reunião?"
+        title={pending?.deal.stage === "reuniao_marcada" ? "Qual é a nova data da reunião?" : "Quando é a reunião?"}
         description={pending ? `${pending.deal.empresa} entra em "reunião marcada" com data e hora.` : undefined}
         initialFocusRef={reuniaoRef}
       >
         <form action={confirmDialog} className="flex flex-col gap-4">
           <Field id="reuniao-quando" label="Data e hora" required>
-            <Input id="reuniao-quando" name="reuniaoEm" type="datetime-local" required ref={reuniaoRef} />
+            <Input
+              key={pending?.deal.id ?? "sem-negocio"}
+              id="reuniao-quando"
+              name="reuniaoEm"
+              type="datetime-local"
+              required
+              defaultValue={paraCampoDeData(pending?.deal.reuniaoEm)}
+              ref={reuniaoRef}
+            />
           </Field>
           <div className="flex flex-wrap items-center justify-end gap-3">
             <Button type="button" variant="ghost" size="sm" onClick={() => setPending(null)}>
@@ -340,8 +361,16 @@ function DealCard({
         {deal.valorEstimado ? ` · ${fmtBRL(deal.valorEstimado)}` : ""}
       </p>
       {deal.stage === "reuniao_marcada" && deal.reuniaoEm ? (
-        <p className="text-xs font-semibold text-success tabular-nums">
+        <p className="flex flex-wrap items-center gap-x-2 text-xs font-semibold text-success tabular-nums">
           reunião {reuniaoFmt.format(new Date(deal.reuniaoEm))}
+          <button
+            type="button"
+            data-trocar-data
+            onClick={() => onMove("reuniao_marcada")}
+            className="rounded-sm font-semibold text-foreground-muted underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            trocar data
+          </button>
         </p>
       ) : null}
       {deal.stage === "perdido" && deal.lostReason ? (

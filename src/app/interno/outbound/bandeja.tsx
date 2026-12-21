@@ -14,6 +14,7 @@ import {
 import type { SeatSlug } from "@/lib/outbound/team";
 import { abrirFicha } from "./ficha-viva";
 import { atribuirItemComEstado } from "./stateful-actions";
+import { semDerrubar } from "./acao-segura";
 
 /**
  * BANDEJA "Esperando alguém" (docs/AQUARIO-INTERATIVO.md, etapa 2): o trabalho
@@ -255,7 +256,7 @@ export function BandejaDeTrabalho({
     if (alta) fd.set("priority", "alta");
     if (isDemo) fd.set("demo", "1");
     iniciar(async () => {
-      const r = await atribuirItemComEstado(fd);
+      const r = await semDerrubar(() => atribuirItemComEstado(fd));
       if (r.error) {
         setAtribuidos((a) => {
           const resto = { ...a };

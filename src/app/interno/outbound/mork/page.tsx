@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { totaisDoEscopo } from "@/lib/outbound/placar-core";
 import { requireSession } from "@/lib/outbound/auth";
 import type { AgentActivity } from "@/lib/outbound/types";
 import { Aquario } from "../aquario";
@@ -56,7 +57,10 @@ export default async function MorkPage({ searchParams }: { searchParams: Promise
   const now = new Date().getTime();
   const slugsDoRegistro = new Set(data.defs.map((d) => d.slug));
 
-  const enviados = data.sends.filter((s) => s.status === "sent" || s.status === "delivered").length;
+  // A mesma conta da Central (`totaisDoEscopo`): antes esta aba excluía os devolvidos de "E-mails enviados"
+  // e contava só as respostas registradas à mão, e os dois números divergiam da Central.
+  const totais = totaisDoEscopo(data, "tudo");
+  const enviados = totais.enviados;
   const reunioes = data.deals.filter((d) => d.stage === "reuniao_marcada").length;
   const tarefasConcluidas = data.tasks.filter((t) => t.status === "concluida").length;
 
@@ -107,7 +111,7 @@ export default async function MorkPage({ searchParams }: { searchParams: Promise
           </p>
           <div className="mt-5">
             <FluxoDoAgente
-              entrada={{ contatos: data.contacts.length, respostas: data.replies.length }}
+              entrada={{ contatos: data.contacts.length, respostas: totais.respostas }}
               acoes={{ enviados, reunioes, tarefas: tarefasConcluidas }}
               demo={data.isDemo}
             >

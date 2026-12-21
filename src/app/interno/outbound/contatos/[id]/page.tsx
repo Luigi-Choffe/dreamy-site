@@ -8,8 +8,9 @@ import { requireSession } from "@/lib/outbound/auth";
 import { getOutboundEnv } from "@/lib/outbound/config";
 import { buildAccountTimeline, nextBusinessDay, type TimelineItem } from "@/lib/outbound/crm-core";
 import type { ReplyClass } from "@/lib/outbound/types";
-import { registerReplyAction, suppressContactAction } from "../../actions";
-import { addNoteAction, createTaskAction } from "../../crm-actions";
+import { suppressContactAction } from "../../actions";
+import { FormComEstado } from "../../form-com-estado";
+import { criarNotaComEstado, criarTarefaComEstado, registrarRespostaComEstado } from "../../stateful-actions";
 import { consoleHref, demoRequested, loadDashboardData, type SearchParams } from "../../data";
 import { ConfirmSubmit, SubmitButton } from "../../pending";
 import { ConsoleShell } from "../../shell";
@@ -189,7 +190,7 @@ export default async function ContactAccountPage({
             <h2 id="nota-title" className="font-display text-h4 font-bold">
               Nova nota
             </h2>
-            <form action={addNoteAction} className="mt-3 flex flex-col gap-3">
+            <FormComEstado action={criarNotaComEstado} resetOnOk className="mt-3 flex flex-col gap-3">
               <input type="hidden" name="contactId" value={contact.id} />
               {isDemo ? <input type="hidden" name="demo" value="1" /> : null}
               <label htmlFor="nota-body" className="sr-only">
@@ -209,7 +210,7 @@ export default async function ContactAccountPage({
                 </SubmitButton>
               </div>
               <p className="text-xs text-foreground-subtle">Notas são permanentes: sem editar nem excluir.</p>
-            </form>
+            </FormComEstado>
           </Card>
 
           <Card as="section" padding="sm" aria-labelledby="tarefa-title">
@@ -225,7 +226,7 @@ export default async function ContactAccountPage({
                 .
               </p>
             ) : null}
-            <form action={createTaskAction} className="mt-3 flex flex-col gap-3">
+            <FormComEstado action={criarTarefaComEstado} resetOnOk className="mt-3 flex flex-col gap-3">
               <input type="hidden" name="contactId" value={contact.id} />
               {isDemo ? <input type="hidden" name="demo" value="1" /> : null}
               <div className="flex flex-col gap-1">
@@ -258,14 +259,14 @@ export default async function ContactAccountPage({
                   Criar tarefa
                 </SubmitButton>
               </div>
-            </form>
+            </FormComEstado>
           </Card>
 
           <Card as="section" padding="sm" aria-labelledby="conta-resposta-title">
             <h2 id="conta-resposta-title" className="font-display text-h4 font-bold">
               Registrar resposta
             </h2>
-            <form action={registerReplyAction} className="mt-3 flex flex-col gap-3">
+            <FormComEstado action={registrarRespostaComEstado} resetOnOk className="mt-3 flex flex-col gap-3">
               <input type="hidden" name="contactId" value={contact.id} />
               {isDemo ? <input type="hidden" name="demo" value="1" /> : null}
               <div className="flex flex-col gap-1">
@@ -295,7 +296,7 @@ export default async function ContactAccountPage({
                   Registrar
                 </SubmitButton>
               </div>
-            </form>
+            </FormComEstado>
           </Card>
         </div>
       </div>

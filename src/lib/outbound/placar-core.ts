@@ -57,8 +57,24 @@ export function ehEnvioDeCarta(s: Pick<SendRecord, "canal" | "letterId">): boole
   return s.canal === "mailbox" && Boolean(s.letterId);
 }
 
+/**
+ * Quando o e-mail saiu para a pessoa. No molde antigo (Resend) é o horário AGENDADO do gotejamento:
+ * `sentAt` ali é a hora em que o lote foi entregue ao Resend ou sincronizado, que pode ser depois da
+ * resposta, e a resposta rápida sumia da conta ("respondeu antes de receber"). Na caixa só existe `sentAt`.
+ */
 function quandoSaiu(s: Pick<SendRecord, "sentAt" | "scheduledAt">): string | undefined {
-  return s.sentAt ?? s.scheduledAt;
+  return s.scheduledAt ?? s.sentAt;
+}
+
+/** O `stepId` da resposta que o time manda ao lead pela Central (`STEP_DA_RESPOSTA` em resposta-core.ts). */
+const STEP_DA_RESPOSTA_AO_LEAD = "resposta";
+
+/**
+ * Conta como e-mail de prospecção: saiu de verdade e NÃO é a resposta ao lead enviada pela Central. Essa
+ * resposta sai pela caixa sem `letterId`, e entrava na conta como e-mail (e lead) do molde antigo.
+ */
+function contaComoEnvio(s: Pick<SendRecord, "status" | "stepId">): boolean {
+  return envioSaiu(s) && s.stepId !== STEP_DA_RESPOSTA_AO_LEAD;
 }
 
 /* ─── Linha do tempo de cada lead ─────────────────────────────────────────── */
@@ -105,7 +121,7 @@ export function linhasDosLeads(data: PlacarData): Map<string, LinhaDoLead> {
     return l;
   };
   for (const s of data.sends) {
-    if (!envioSaiu(s)) continue;
+    if (!contaComoEnvio(s)) continue;
     const quando = quandoSaiu(s);
     if (!quando) continue;
     const lado: Lado = ehEnvioDeCarta(s) ? "cartas" : "molde";
@@ -124,7 +140,8 @@ export function linhasDosLeads(data: PlacarData): Map<string, LinhaDoLead> {
     if (!antes || quando < antes) l.marcos[lado][marco] = quando;
   };
   for (const item of data.inbox) {
-    if (item.tipo !== "resposta") continue;
+    // "Fora do escritório" não é resposta de gente (a mesma regra das respostas antigas, logo abaixo).
+    if (item.tipo !== "resposta" || item.classificacao === "ooo") continue;
     marcar(item.contactId, "resposta", item.recebidaEm);
     if (item.classificacao === "interested") marcar(item.contactId, "interessado", item.recebidaEm);
   }
@@ -189,7 +206,7 @@ export function totaisDoEscopo(data: PlacarData, escopo: Escopo, linhas = linhas
   let enviados = 0;
   let bounces = 0;
   for (const s of data.sends) {
-    if (!envioSaiu(s) || !quandoSaiu(s)) continue;
+    if (!contaComoEnvio(s) || !quandoSaiu(s)) continue;
     const lado: Lado = ehEnvioDeCarta(s) ? "cartas" : "molde";
     if (escopo !== "tudo" && lado !== escopo) continue;
     enviados += 1;
@@ -434,7 +451,9 @@ export function funil(
     if (desde && sendDateKey(new Date(v.primeiroEnvio), utcOffset) < desde) continue;
     conta.alcancados += 1;
     emails += v.emails;
-    if (!v.bounce) conta.entregues += 1;
+    // Quem respondeu recebeu: um bounce num toque seguinte não tira a pessoa de "entregues" (sem isso,
+    // "responderam" passava de "entregues" e a taxa passava de 100%).
+    if (!v.bounce || v.marcos.resposta) conta.entregues += 1;
     if (v.marcos.resposta) conta.responderam += 1;
     if (v.marcos.interessado) conta.interessados += 1;
     if (v.marcos.reuniao) conta.reunioes += 1;
@@ -446,7 +465,7 @@ export function funil(
       id,
       rotulo: ROTULO_ETAPA[id],
       n: conta[id],
-      daAnterior: i === 0 || anterior === 0 ? null : conta[id] / anterior,
+      daAnterior: i === 0 || anterior === 0 ? null : Math.min(1, conta[id] / anterior),
     };
   });
   return { escopo, periodo, desde, etapas, emails };
@@ -492,7 +511,7 @@ export function tendencia(
   const chave = (dateKey: string) => (granularidade === "dia" ? dateKey : segundaDaSemana(dateKey));
 
   const enviosNoEscopo = data.sends.filter((s) => {
-    if (!envioSaiu(s) || !quandoSaiu(s)) return false;
+    if (!contaComoEnvio(s) || !quandoSaiu(s)) return false;
     if (escopo === "tudo") return true;
     return (escopo === "cartas") === ehEnvioDeCarta(s);
   });
@@ -519,7 +538,15 @@ export function tendencia(
     });
   }
   const porChave = new Map(pontos.map((p) => [p.inicio, p]));
-  const ponto = (iso: string) => porChave.get(chave(sendDateKey(new Date(iso), utcOffset)));
+  // A semana do primeiro ponto começa na segunda, que pode ser até 6 dias ANTES do período pedido: o que
+  // aconteceu nesses dias fica de fora (antes "30 dias" somava até 36).
+  const limite = periodo === "7d" ? addDaysToDateKey(hoje, -6) : periodo === "30d" ? addDaysToDateKey(hoje, -29) : null;
+  const ponto = (iso: string) => {
+    const dia = sendDateKey(new Date(iso), utcOffset);
+    return limite && dia < limite ? undefined : porChave.get(chave(dia));
+  };
+  const primeiro = pontos[0];
+  if (primeiro && limite && primeiro.inicio < limite) primeiro.inicio = limite;
 
   for (const s of enviosNoEscopo) {
     const p = ponto(quandoSaiu(s) as string);

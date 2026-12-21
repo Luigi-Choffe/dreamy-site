@@ -142,17 +142,25 @@ export async function POST(request: NextRequest) {
     model: aiModelLabel(),
     content,
   };
-  await runExclusive("briefing-save", async () => {
-    const rows = await store.briefings();
-    const kept = rows.filter((b) => b.dateKey !== dateKey);
-    kept.push(briefing);
-    await store.saveBriefings(kept);
-    await logAgentActivity(store, {
-      actor: "console",
-      kind: "briefing",
-      summary: `Briefing do dia ${dateKey} gerado.`,
+  // O texto já foi gerado (e pago): se a gravação falhar (lock ocupado, banco fora), ele volta para a tela
+  // mesmo assim, com o aviso de que não ficou salvo. Antes a falha aqui jogava o texto fora.
+  let naoSalvo = false;
+  try {
+    await runExclusive("briefing-save", async () => {
+      const rows = await store.briefings();
+      const kept = rows.filter((b) => b.dateKey !== dateKey);
+      kept.push(briefing);
+      await store.saveBriefings(kept);
+      await logAgentActivity(store, {
+        actor: "console",
+        kind: "briefing",
+        summary: `Briefing do dia ${dateKey} gerado.`,
+      });
     });
-  });
-  logger.info("outbound.ai.briefing", { dateKey });
-  return json(200, { ok: true, briefing: view(briefing) });
+  } catch (err) {
+    naoSalvo = true;
+    logger.warn("outbound.ai.briefing_nao_salvo", { error: err instanceof Error ? err.name : "erro" });
+  }
+  logger.info("outbound.ai.briefing", { dateKey, naoSalvo });
+  return json(200, { ok: true, briefing: view(briefing), ...(naoSalvo ? { naoSalvo: true } : {}) });
 }

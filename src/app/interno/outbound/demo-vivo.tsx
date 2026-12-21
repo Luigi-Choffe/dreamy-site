@@ -26,6 +26,8 @@ function ocupado(): boolean {
     return true;
   }
   if (el instanceof HTMLElement && el.isContentEditable) return true;
+  // "Editar palco" ligado também é ocupação: a atualização da página no meio de um arraste o cancelava.
+  if (document.querySelector("[data-editando]") !== null) return true;
   return document.querySelector('[role="dialog"]') !== null;
 }
 

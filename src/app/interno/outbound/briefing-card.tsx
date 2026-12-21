@@ -35,6 +35,7 @@ export function BriefingCard({ initial, isDemo }: { initial: BriefingView | null
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
         briefing?: { content: string; generatedAt: string; model: string; demo?: boolean };
+        naoSalvo?: boolean;
         error?: string;
       } | null;
       if (!res.ok || !data?.ok || !data.briefing) {
@@ -44,7 +45,7 @@ export function BriefingCard({ initial, isDemo }: { initial: BriefingView | null
       const quando = new Date(data.briefing.generatedAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
       setBriefing({
         content: data.briefing.content,
-        label: `${quando}${data.briefing.demo ? " · exemplo" : ""}`,
+        label: `${quando}${data.briefing.demo ? " · exemplo" : ""}${data.naoSalvo ? " · não ficou salvo (copie se precisar)" : ""}`,
         model: data.briefing.model,
       });
     } catch {

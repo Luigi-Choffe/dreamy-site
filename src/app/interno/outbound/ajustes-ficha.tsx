@@ -16,6 +16,7 @@ import { RUBRICA_CRITICA } from "@/lib/outbound/types";
 import { previaAjusteAction, salvarAjusteComEstado } from "./ajustes-actions";
 import type { FichaDoAgente } from "./ficha-dados";
 import { useToast } from "@/components/ui/Toast";
+import { SEM_RESPOSTA_DO_SERVIDOR, semDerrubar } from "./acao-segura";
 
 /**
  * AJUSTES na ficha viva (docs/AQUARIO-INTERATIVO.md, etapa 3): controles curtos
@@ -397,7 +398,7 @@ function FormDoAjuste({
         fd.set("valor", valor === undefined ? "" : JSON.stringify(valor));
         if (isDemo) fd.set("demo", "1");
         iniciar(async () => {
-          const r = await salvarAjusteComEstado(null, fd);
+          const r = await semDerrubar(() => salvarAjusteComEstado(null, fd));
           if (r.error) toast({ variant: "error", title: "O ajuste não foi salvo", description: r.error });
           else {
             toast({
@@ -450,7 +451,14 @@ function LinhaDeAjuste({
       fd.set("campo", campo.campo);
       fd.set("valor", v === undefined ? "" : JSON.stringify(v));
       if (isDemo) fd.set("demo", "1");
-      iniciar(async () => setPrevia(await previaAjusteAction(fd)));
+      iniciar(async () => {
+        // A prévia devolve `{ erro }`; a rejeição da chamada vira o mesmo aviso, sem derrubar a página.
+        try {
+          setPrevia(await previaAjusteAction(fd));
+        } catch {
+          setPrevia({ erro: SEM_RESPOSTA_DO_SERVIDOR });
+        }
+      });
     }, 250);
   };
   useEffect(() => () => window.clearTimeout(relogio.current), []);

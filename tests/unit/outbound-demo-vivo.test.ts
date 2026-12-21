@@ -241,23 +241,69 @@ describe("simularTick: puro, determinístico e com ritmo", () => {
 });
 
 describe("teto e reciclagem", () => {
-  it("passou do teto, o lote gerado mais antigo sai inteiro e nada fica órfão", () => {
-    const { mundo, estado } = rodar(3500);
+  it("passou do teto, o lote mais antigo é enxugado (saem as cartas) e NENHUM total do console cai", () => {
+    let mundo = mundoSemeado();
+    let estado: EstadoDoVivo = estadoInicial(7);
+    let agora = INICIO;
+    const maior = { contatos: 0, envios: 0, respostas: 0, caixa: 0, negocios: 0 };
+    for (let i = 0; i < 3500; i += 1) {
+      const r = simularTick(mundo, estado, agora);
+      mundo = r.mundo;
+      estado = r.estado;
+      agora = new Date(agora.getTime() + 11_000);
+      const agoraTem = {
+        contatos: mundo.contacts.length,
+        envios: mundo.sends.length,
+        respostas: mundo.replies.length,
+        caixa: mundo.inbox.length,
+        negocios: mundo.deals.length,
+      };
+      for (const k of Object.keys(maior) as Array<keyof typeof maior>) {
+        expect(agoraTem[k], `${k} no tick ${i}`).toBeGreaterThanOrEqual(maior[k]);
+        maior[k] = agoraTem[k];
+      }
+    }
     const geradas = mundo.letters.filter((l) => l.lote.startsWith(PREFIXO));
     expect(geradas.length).toBeLessThanOrEqual(TETO_CARTAS);
     expect(estado.lote).toBeGreaterThan(20);
-    // O lote 1 já foi reciclado.
+    // O lote 1 já foi enxugado: as cartas saíram, os envios dele continuam contando.
     expect(geradas.some((l) => l.lote === `${PREFIXO}1`)).toBe(false);
+    expect(mundo.sends.some((x) => x.campaignSlug === `cartas:${PREFIXO}1`)).toBe(true);
     const cartas = new Set(mundo.letters.map((l) => l.id));
     const contatos = new Set(mundo.contacts.map((c) => c.id));
-    for (const s of mundo.sends.filter((x) => x.id.startsWith(PREFIXO))) expect(cartas.has(s.letterId!)).toBe(true);
-    for (const i of mundo.inbox.filter((x) => x.id.startsWith(PREFIXO))) expect(cartas.has(i.letterId!)).toBe(true);
     for (const t of mundo.tasks.filter((x) => x.id.startsWith(PREFIXO))) expect(cartas.has(t.letterId!)).toBe(true);
     for (const d of mundo.deals.filter((x) => x.id.startsWith(PREFIXO))) expect(contatos.has(d.contactId)).toBe(true);
+    for (const x of mundo.sends) expect(contatos.has(x.contactId)).toBe(true);
     expect(estado.conversas.length).toBeLessThanOrEqual(TETO_CONVERSAS);
     expect(mundo.demands.filter((d) => d.id.startsWith(PREFIXO)).length).toBeLessThanOrEqual(40);
     expect(mundo.agentActivities.filter((a) => a.id.startsWith(PREFIXO)).length).toBeLessThanOrEqual(80);
-  });
+  }, 60_000);
+
+  it("o simulador respeita o limite diário da pílula e não manda follow-up para quem respondeu", () => {
+    let mundo = mundoSemeado();
+    let estado: EstadoDoVivo = estadoInicial(7);
+    let agora = INICIO;
+    const doDia = () =>
+      mundo.sends.filter((x) => (x.sentAt ?? x.scheduledAt ?? "").slice(0, 10) === INICIO.toISOString().slice(0, 10))
+        .length;
+    for (let i = 0; i < 900; i += 1) {
+      const r = simularTick(mundo, estado, agora, { limiteDeEnviosHoje: 12, utcOffset: "-03:00" });
+      mundo = r.mundo;
+      estado = r.estado;
+      agora = new Date(agora.getTime() + 11_000); // 900 ticks de 11 s: menos de 3 h, mesmo dia em São Paulo
+      expect(doDia()).toBeLessThanOrEqual(12);
+    }
+    expect(doDia()).toBe(12);
+    // Nenhum t2 para carta ou contato com resposta, descadastro ou bounce na caixa.
+    const semLimite = rodar(1200).mundo;
+    const responderam2 = new Map(
+      semLimite.inbox.filter((x) => x.tipo !== "ausencia").map((x) => [x.contactId, x.recebidaEm] as const),
+    );
+    for (const t2 of semLimite.sends.filter((x) => x.stepId === "t2")) {
+      const respondeuEm = responderam2.get(t2.contactId);
+      if (respondeuEm) expect(t2.sentAt! <= respondeuEm, `t2 para ${t2.contactId} depois da resposta`).toBe(true);
+    }
+  }, 60_000);
 });
 
 describe("conversas entre agentes: sem PII", () => {

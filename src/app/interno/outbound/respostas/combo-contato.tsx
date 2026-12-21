@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 /**
  * Combobox leve para escolher contato (P1 #6 do plano de melhorias): um campo
@@ -32,6 +32,24 @@ export function ComboContato({
     if (!qF) return options;
     return options.filter((o) => fold(o.label).includes(qF));
   }, [q, options]);
+  // O contato ESCOLHIDO fica na lista mesmo quando o filtro não bate com ele. Antes o select era solto:
+  // ao filtrar depois de escolher, a opção escolhida sumia, o navegador passava para outra em silêncio e
+  // "Registrar resposta" gravava no contato errado.
+  const [valor, setValor] = useState("");
+  const escolhido = options.find((o) => o.value === valor);
+  const lista = escolhido && !filtered.some((o) => o.value === valor) ? [escolhido, ...filtered] : filtered;
+  const selectRef = useRef<HTMLSelectElement>(null);
+  // O form limpo (depois de salvar) limpa também a escolha e o filtro.
+  useEffect(() => {
+    const form = selectRef.current?.form;
+    if (!form) return;
+    const limpar = () => {
+      setValor("");
+      setQ("");
+    };
+    form.addEventListener("reset", limpar);
+    return () => form.removeEventListener("reset", limpar);
+  }, []);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -43,11 +61,19 @@ export function ComboContato({
         aria-label="Filtrar contatos"
         className={controlClass}
       />
-      <select id={id} name={name} required defaultValue="" className={controlClass}>
+      <select
+        ref={selectRef}
+        id={id}
+        name={name}
+        required
+        value={valor}
+        onChange={(e) => setValor(e.target.value)}
+        className={controlClass}
+      >
         <option value="" disabled>
-          {filtered.length === 0 ? "nenhum contato com esse filtro" : placeholder}
+          {lista.length === 0 ? "nenhum contato com esse filtro" : placeholder}
         </option>
-        {filtered.map((o) => (
+        {lista.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
           </option>

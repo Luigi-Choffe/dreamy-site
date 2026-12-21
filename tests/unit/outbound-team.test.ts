@@ -56,7 +56,9 @@ describe("seatStatus", () => {
       activities: [activity({ at: "2026-08-20T10:00:00Z" })],
       now: NOW,
     });
-    expect(stale.label).toContain("09:05");
+    // A frase fixa não cita horário de disparo: os agendadores podem estar desligados.
+    expect(stale.label).toContain("coordenando a operação");
+    expect(stale.label).not.toMatch(/\d{2}:\d{2}/);
   });
 
   it("agente com demanda em andamento do seu tipo aparece trabalhando nela", () => {

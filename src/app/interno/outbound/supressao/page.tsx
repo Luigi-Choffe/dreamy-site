@@ -167,7 +167,9 @@ export default async function OutboundSuppressionPage({ searchParams }: { search
               <label htmlFor="supressao-q" className={LABEL}>
                 E-mail ou origem
               </label>
+              {/* `key` nos controles: "Limpar filtros" é um link, e o controle solto guardava o valor antigo. */}
               <input
+                key={q === "" ? "sem-busca" : "com-busca"}
                 id="supressao-q"
                 type="search"
                 name="q"
@@ -180,7 +182,13 @@ export default async function OutboundSuppressionPage({ searchParams }: { search
               <label htmlFor="supressao-motivo" className={LABEL}>
                 Motivo
               </label>
-              <FiltroSelect id="supressao-motivo" name="motivo" defaultValue={motivoFilter} className={CONTROL}>
+              <FiltroSelect
+                key={`motivo-${motivoFilter}`}
+                id="supressao-motivo"
+                name="motivo"
+                defaultValue={motivoFilter}
+                className={CONTROL}
+              >
                 <option value="">todos</option>
                 {REASONS.map(({ reason }) => (
                   <option key={reason} value={reason}>

@@ -122,11 +122,23 @@ function useReducedMotion(): boolean {
   );
 }
 
+/**
+ * O mesmo objeto enquanto o CONTEÚDO não muda. No demo a página é atualizada a cada tick do simulador e
+ * as props chegam com identidade nova: os efeitos que dependem delas (os ouvintes do arraste, a carga do
+ * layout salvo) eram refeitos a cada atualização, e o arraste em curso se perdia.
+ */
+function useEstavel<T>(valor: T): T {
+  const [guardado, setGuardado] = useState(valor);
+  const igual = guardado === valor || JSON.stringify(guardado) === JSON.stringify(valor);
+  if (!igual) setGuardado(valor);
+  return igual ? guardado : valor;
+}
+
 export function PalcoAoVivo({
   palco,
   isDemo,
-  padrao,
-  nomes,
+  padrao: padraoDaProp,
+  nomes: nomesDaProp,
   compacto = false,
 }: {
   /** Id do palco ("coluna"): os ouvintes filtram por ele (pode haver dois Aquários na página). */
@@ -138,6 +150,8 @@ export function PalcoAoVivo({
   /** Sala lateral (só no demo): sem o botão "Editar palco". */
   compacto?: boolean;
 }) {
+  const padrao = useEstavel(padraoDaProp);
+  const nomes = useEstavel(nomesDaProp);
   const ancora = useRef<HTMLSpanElement>(null);
   const [stage, setStage] = useState<HTMLElement | null>(null);
   const [estado, setEstado] = useState<Estado>(isDemo ? "ao vivo" : "iniciando");

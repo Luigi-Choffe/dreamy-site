@@ -19,7 +19,7 @@ import {
   statusCampanha,
   type SituacaoCampanha,
 } from "@/lib/outbound/central-core";
-import { getOutboundEnv, sendDateKey } from "@/lib/outbound/config";
+import { getOutboundEnv, motorAntigoAtivo, sendDateKey } from "@/lib/outbound/config";
 import { dailyCap } from "@/lib/outbound/engine";
 import { campaignMetrics, stepFunnel } from "@/lib/outbound/metrics";
 import { falaDoMork } from "@/lib/outbound/mork-fala";
@@ -506,7 +506,14 @@ async function CorpoDaCentral({ sp, isDemo }: { sp: SearchParams; isDemo: boolea
           <ProximaAcao
             acoes={acoes}
             isDemo={isDemo}
-            emDia={`A máquina segue sozinha. Próximo ciclo ${fmtQuandoRelativo(proximoCiclo.toISOString(), now, fuso)}.`}
+            emDia={
+              // O estado verdadeiro: "segue sozinha" só com algum envio automático ligado de fato.
+              isDemo || motorAntigoAtivo()
+                ? `A máquina segue sozinha. Próximo ciclo ${fmtQuandoRelativo(proximoCiclo.toISOString(), now, fuso)}.`
+                : cartasLigadas && data.state.armed
+                  ? "Nada pendente para você. As cartas aprovadas saem sozinhas nas janelas do dia."
+                  : "Nada pendente para você. Nenhum envio automático está ligado agora: ligar é decisão do dono, no terminal."
+            }
           />
         </div>
       </Secao>
@@ -1068,8 +1075,11 @@ async function CorpoDaCentral({ sp, isDemo }: { sp: SearchParams; isDemo: boolea
                 {haMais && limite < LINHA_TETO ? (
                   <p className="border-t border-border bg-background-secondary/30 px-5 py-2.5 text-center text-small">
                     <Link
+                      // Leva junto o escopo e o período escolhidos: sem eles o placar voltava ao padrão.
                       href={consoleHref("/interno/outbound/central", isDemo, {
                         linha: String(Math.min(limite + LINHA_PASSO * 2, LINHA_TETO)),
+                        ...(firstString(sp.escopo) ? { escopo } : {}),
+                        ...(firstString(sp.periodo) ? { periodo } : {}),
                       })}
                       scroll={false}
                       className={LINK}

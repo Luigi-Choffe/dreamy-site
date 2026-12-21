@@ -235,6 +235,9 @@ function Cartao({
   );
 }
 
+/** Link de agenda fictício do demo (domínio reservado para exemplos: não leva a lugar nenhum). */
+export const LINK_DE_AGENDA_DO_DEMO = "https://agenda.exemplo.example/conversa-de-20-minutos";
+
 export function RespostasEsperando({
   data,
   agora,
@@ -254,7 +257,9 @@ export function RespostasEsperando({
     );
   }
   const contatos = new Map(data.contacts.map((c) => [c.id, c]));
-  const linkDaAgenda = process.env.OUTBOUND_BOOKING_URL?.trim() || null;
+  // No demo o modelo de resposta leva um link de EXEMPLO (domínio reservado), nunca a agenda de verdade do
+  // ambiente: a tela é mostrada a clientes em potencial.
+  const linkDaAgenda = data.isDemo ? LINK_DE_AGENDA_DO_DEMO : process.env.OUTBOUND_BOOKING_URL?.trim() || null;
   const suprimidos = new Set(data.suppressions.map((s) => normalizeEmail(s.email)));
   // Na demo nada sai: a trava do .env.local é só do envio real.
   const travaAtiva = data.isDemo ? true : travaDoEnvLocal();

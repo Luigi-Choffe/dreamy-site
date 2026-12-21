@@ -14,6 +14,8 @@ import {
   type MundoDoDemo,
   type Ocorrencia,
 } from "./demo-vivo";
+import { getOutboundEnv } from "./config";
+import { dailyCap } from "./engine";
 import { openFileStore, runExclusive, type OutboundStore } from "./store";
 
 /**
@@ -150,7 +152,12 @@ export async function tickDoDemo(p: { isDemo: boolean; dir: string; agora?: Date
         const estado = await lerArquivoDoEstado(dir);
         if (!deveTicar(estado, agora)) return { ok: true, mudou: false, versao: estado.ticks };
         const store = openFileStore(dir);
-        const r = simularTick(await lerMundo(store), estado, agora);
+        // O simulador respeita o limite diário que a pílula "envios hoje" mostra (a mesma conta do console).
+        const env = getOutboundEnv();
+        const r = simularTick(await lerMundo(store), estado, agora, {
+          limiteDeEnviosHoje: dailyCap(await store.state(), env, agora),
+          utcOffset: env.utcOffset,
+        });
         for (const k of r.mudou) await GRAVAR[k](store, r.mundo);
         await gravarEstado(dir, r.estado);
         return { ok: true, mudou: true, versao: r.estado.ticks, ocorrencias: r.ocorrencias };

@@ -140,7 +140,10 @@ export function numerosDoThao(input: {
   companies: readonly Company[];
   pesquisas: readonly Pesquisa[];
   now: Date;
+  /** Meses que contam como "notícia recente": o ajuste salvo na ficha (padrão 12). */
+  mesesNoticia?: number;
 }): NumerosDoThao {
+  const meses = input.mesesNoticia ?? 12;
   const mapa = mapaDePesquisa({
     contacts: input.contacts,
     companies: input.companies,
@@ -151,7 +154,8 @@ export function numerosDoThao(input: {
   const sem = mapa.empresas.filter((e) => e.fatos === 0);
   const dominios = new Set(com.map((e) => e.dominio));
   const comNoticia = input.pesquisas.filter(
-    (p) => dominios.has(p.dominio) && p.fatos.some((f) => f.fonte === "noticia" && noticiaRecente(f.data, input.now)),
+    (p) =>
+      dominios.has(p.dominio) && p.fatos.some((f) => f.fonte === "noticia" && noticiaRecente(f.data, input.now, meses)),
   ).length;
   const ultima = input.pesquisas.reduce((m, p) => (p.atualizadoEm > m ? p.atualizadoEm : m), "");
   return {
@@ -163,7 +167,7 @@ export function numerosDoThao(input: {
         detalhe: `de ${fmtInt.format(mapa.empresas.length)} com contato ativo`,
       },
       { rotulo: "Sem pesquisa", valor: fmtInt.format(sem.length), detalhe: "sem fato para o gancho" },
-      { rotulo: "Com notícia recente", valor: fmtInt.format(comNoticia), detalhe: "gancho dos últimos 12 meses" },
+      { rotulo: "Com notícia recente", valor: fmtInt.format(comNoticia), detalhe: `gancho dos últimos ${meses} meses` },
       {
         rotulo: "Última pesquisa",
         valor: ultima ? diasAtras(ultima, input.now) : "nunca",
@@ -243,19 +247,29 @@ function semAcento(s: string): string {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "");
 }
 
+/** Palavras de ramo que aparecem em nome de empresa e em qualquer frase: sozinhas, não identificam ninguém. */
+const PALAVRA_DE_RAMO = new Set(
+  "grupo holding brasil nacional industria industrias comercio servicos solucoes sistemas tecnologia consultoria engenharia construtora construcoes incorporadora transportes transportadora logistica distribuidora alimentos hotel hoteis saude energia ltda".split(
+    " ",
+  ),
+);
+
 /**
  * Tira do texto o nome e o sobrenome do contato e o nome da empresa (o "apagaria"
  * é frase livre do crítico e pode citar a pessoa). Troca por reticências.
  */
 export function semNomes(texto: string, contato: Pick<Contact, "nome" | "sobrenome" | "empresa"> | undefined): string {
   if (!contato) return texto.trim();
-  const partes = [contato.nome, contato.sobrenome, contato.empresa]
-    .flatMap((p) => (p ?? "").split(/\s+/))
-    .map((p) => p.trim())
-    .filter((p) => p.length >= 3);
+  // Nome e sobrenome: toda parte com 3 letras ou mais. Empresa: só as partes que a identificam (palavra de
+  // ramo como "construtora" ou "transportes" é texto comum, e sumia de frases que não citavam ninguém).
+  const pessoa = [contato.nome, contato.sobrenome].flatMap((p) => (p ?? "").split(/\s+/));
+  const empresa = (contato.empresa ?? "").split(/\s+/).filter((p) => !PALAVRA_DE_RAMO.has(semAcento(p).toLowerCase()));
+  const partes = [...pessoa, ...empresa].map((p) => p.replace(/[^\p{L}\p{N}'-]/gu, "")).filter((p) => p.length >= 3);
   let out = texto;
   for (const p of partes) {
-    const re = new RegExp(`\\b${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi");
+    // Limite de palavra que entende acento: o `\b` do JavaScript só conhece ASCII, e "José" ou "Ângela"
+    // (letra acentuada na ponta) passavam inteiros.
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu");
     out = out.replace(re, "…");
   }
   return out
@@ -305,7 +319,14 @@ function cortar(s: string, n: number): string {
   return s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`;
 }
 
-export function numerosDaMira(input: { letters: readonly Letter[]; contacts: readonly Contact[] }): NumerosDaMira {
+export function numerosDaMira(input: {
+  letters: readonly Letter[];
+  contacts: readonly Contact[];
+  /** O corte da crítica: o ajuste salvo na ficha (padrão 7). */
+  corte?: number;
+}): NumerosDaMira {
+  // Os números da ficha seguem o ajuste salvo NELA: antes o corte era fixo em 7 mesmo com outro gravado.
+  const corte = input.corte ?? CORTE_DA_MIRA;
   const lote = ultimoLoteCriticado(input.letters);
   const contatos = new Map(input.contacts.map((c) => [c.id, c]));
   const doLote = input.letters.filter((l) => l.lote === lote && l.simulada !== true && l.critica);
@@ -322,7 +343,7 @@ export function numerosDaMira(input: { letters: readonly Letter[]; contacts: rea
     })
     .sort((a, b) => a.nota - b.nota);
   const media = notas.length > 0 ? notas.reduce((s, n) => s + n.nota, 0) / notas.length : undefined;
-  const abaixo = notas.filter((n) => n.nota < CORTE_DA_MIRA).length;
+  const abaixo = notas.filter((n) => n.nota < corte).length;
   const traco = tracoMaisComum(notas);
   return {
     lote,
@@ -334,7 +355,7 @@ export function numerosDaMira(input: { letters: readonly Letter[]; contacts: rea
         detalhe: lote ? `lote ${lote}, ${notas.length} cartas` : "nenhum lote criticado",
       },
       {
-        rotulo: `Abaixo de ${CORTE_DA_MIRA}`,
+        rotulo: `Abaixo de ${String(corte).replace(".", ",")}`,
         valor: fmtInt.format(abaixo),
         detalhe: abaixo > 0 ? "com sugestão de reescrita" : "nada para reescrever",
       },

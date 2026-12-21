@@ -56,10 +56,18 @@ import { PERSONAS } from "./chat-personas";
 
 /** E-mail, telefone e link viram marcadores. Tudo que vem de texto livre passa por aqui. */
 export function redigirPii(texto: string): string {
-  return texto
+  // Um UUID tem grupos de dígitos com cara de telefone ("1234-4567"): as refs que o chat usa para amarrar
+  // a proposta à carta ou à demanda ([carta:<uuid>]) saíam corrompidas. Os UUIDs ficam de fora da troca.
+  const uuids: string[] = [];
+  const guardado = texto.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, (id) => {
+    uuids.push(id);
+    return `\u0000${uuids.length - 1}\u0000`;
+  });
+  return guardado
     .replace(/\S+@\S+/g, "[contato]")
     .replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, "[link]")
-    .replace(/\+?\(?\d{2,3}\)?[\s.-]?\d{4,5}[\s.-]?\d{4}\b/g, "[telefone]");
+    .replace(/\+?\(?\d{2,3}\)?[\s.-]?\d{4,5}[\s.-]?\d{4}\b/g, "[telefone]")
+    .replace(/\u0000(\d+)\u0000/g, (_, i: string) => uuids[Number(i)] ?? "");
 }
 
 function cortar(s: string, n: number): string {

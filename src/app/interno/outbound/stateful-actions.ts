@@ -1,7 +1,7 @@
 "use server";
 
 import { pausarEnvioDeCartasAction, registerReplyAction } from "./actions";
-import { saveSettingsAction } from "./crm-actions";
+import { addNoteAction, createTaskAction, saveSettingsAction } from "./crm-actions";
 import { atribuirItemAction, createDemandAction, criarDemandaDaConversaAction } from "./demandas/actions";
 
 /**
@@ -67,6 +67,7 @@ export async function solicitarAjusteComEstado(_prev: EstadoForm | null, formDat
     );
     // Cadeira sem fila própria (MIRA, etapa crítica do lote): o ajuste é de rubrica de copy.
     composto.set("kind", seat.kinds[0] ?? "copy");
+    composto.set("cadeira", seat.slug);
     composto.set("details", `${resumo}\n\n(Solicitação de ajuste do agente, feita na tela de gestão do time.)`);
     if (formData.get("demo") === "1") composto.set("demo", "1");
     await createDemandAction(composto);
@@ -75,6 +76,18 @@ export async function solicitarAjusteComEstado(_prev: EstadoForm | null, formDat
 
 export async function salvarConfiguracaoComEstado(_prev: EstadoForm | null, formData: FormData): Promise<EstadoForm> {
   return executa(() => saveSettingsAction(formData), "Configuração salva.");
+}
+
+/**
+ * Nota e tarefa da página da conta: com estado, o erro de validação aparece no próprio form e o texto
+ * digitado fica. Antes a action lançava, a tela inteira virava a página de erro e a nota se perdia.
+ */
+export async function criarNotaComEstado(_prev: EstadoForm | null, formData: FormData): Promise<EstadoForm> {
+  return executa(() => addNoteAction(formData), "Nota salva.");
+}
+
+export async function criarTarefaComEstado(_prev: EstadoForm | null, formData: FormData): Promise<EstadoForm> {
+  return executa(() => createTaskAction(formData), "Tarefa criada.");
 }
 
 export async function registrarRespostaComEstado(_prev: EstadoForm | null, formData: FormData): Promise<EstadoForm> {
@@ -109,6 +122,7 @@ export async function abrirDemandaParaAgenteComEstado(
     const composto = new FormData();
     composto.set("title", `${seat.nome}: ${resumo.length > 90 ? `${resumo.slice(0, 89).trimEnd()}…` : resumo}`);
     composto.set("kind", seat.kinds[0] ?? "copy");
+    composto.set("cadeira", seat.slug);
     if (formData.get("priority") === "alta") composto.set("priority", "alta");
     composto.set("details", `${resumo}\n\n(Aberta pela ficha do ${seat.nome} no Aquário.)`);
     if (formData.get("demo") === "1") composto.set("demo", "1");

@@ -95,6 +95,9 @@ function quadPoint(a: Pt, c: Pt, b: Pt, t: number): Pt {
 /** Quanto tempo um evento real manda na legenda antes das conversas voltarem (ms). */
 const EVENTO_NA_LEGENDA_MS = 9000;
 
+/** O último layout que cada palco aplicou (enquanto a página vive), para o canvas não voltar ao padrão ao ser refeito. */
+const ultimoLayout = new Map<string, Record<string, { x: number; y: number }>>();
+
 export function AquarioRede({
   nodes: nodesProp,
   links: linksProp,
@@ -157,6 +160,11 @@ export function AquarioRede({
     const byId = new Map(nodes.map((n) => [n.slug, n]));
     // Posições vivas (etapa 6): o modo "Editar palco" move os nós; o canvas acompanha.
     const pos = new Map(nodes.map((n) => [n.slug, { x: n.x, y: n.y }]));
+    // O layout que o palco já aplicou (o personalizado) vale sobre o padrão: este efeito é refeito quando
+    // as props mudam (no demo, a cada atualização), e as sinapses voltavam ao padrão com os corpos no lugar novo.
+    for (const [slug, p] of Object.entries((palco && ultimoLayout.get(palco)) || {})) {
+      if (pos.has(slug)) pos.set(slug, { x: p.x, y: p.y });
+    }
     let foco: string | null = null;
     /** Coreografias de evento real em curso: envelope ou pulso numa sinapse. */
     const efeitos: Array<{ tipo: "envelope" | "pulso"; de: string; para: string; inicio: number; dur: number }> = [];
@@ -662,6 +670,7 @@ export function AquarioRede({
     const onPosicoes = (e: Event) => {
       const d = (e as CustomEvent<DetalheDasPosicoes>).detail;
       if (!palco || d?.palco !== palco) return;
+      ultimoLayout.set(palco, d.layout);
       for (const [slug, p] of Object.entries(d.layout)) pos.set(slug, { x: p.x, y: p.y });
       if (reduce || !running) draw(relogio);
     };
