@@ -18,22 +18,31 @@ export function PendingPill({
   children,
   pendingLabel = "Salvando…",
   title,
+  name,
+  value,
 }: {
   className?: string;
   children: ReactNode;
   pendingLabel?: string;
   title?: string;
+  /** Form com mais de um botão de envio: o par nome e valor diz qual foi tocado. */
+  name?: string;
+  value?: string;
 }) {
-  const { pending } = useFormStatus();
+  const { pending, data } = useFormStatus();
+  // Todos os botões do form desabilitam enquanto ele envia; só o que foi tocado mostra o rótulo de espera.
+  const tocado = pending && (name === undefined || data?.get(name) === value);
   return (
     <button
       type="submit"
+      name={name}
+      value={value}
       disabled={pending}
-      aria-busy={pending || undefined}
+      aria-busy={tocado || undefined}
       title={title}
       className={cn(className, pending && "cursor-progress opacity-60")}
     >
-      {pending ? pendingLabel : children}
+      {tocado ? pendingLabel : children}
     </button>
   );
 }

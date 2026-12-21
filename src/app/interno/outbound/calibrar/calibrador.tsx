@@ -67,6 +67,7 @@ import { FaixaDoMundo } from "./temporada/mundo";
 import { ComoUsar, PassoDoOnboardingNaTela, useOnboarding, valoresDoOnboarding } from "./temporada/onboarding";
 import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
 import { chaveDoLote, memoriaLocal, type VersaoGuardada } from "./memoria-local";
+import { atalhoPodeAgir, marcarPendencia } from "./teclado-e-saida";
 import {
   ensinadoNoLote,
   faixaDoToque,
@@ -212,23 +213,6 @@ interface Sincronia {
   erro?: string;
   /** Notas que o servidor recusou de vez (pedido inválido ou carta que não existe mais). */
   perdidas: number;
-}
-
-/**
- * O que ainda não chegou ao store, de QUALQUER Calibrador desta aba (uma marca por pendência). Mora fora
- * do componente de propósito: trocar de lote ou de avaliador desmonta o Calibrador, e o aviso de fechar
- * a aba sumia junto, com a nota ainda a caminho (ou esperando para tentar de novo).
- */
-const pendenciasDaAba = new Set<object>();
-let avisoDeSaidaLigado = false;
-function marcarPendencia(marca: object, pendente: boolean): void {
-  if (pendente) pendenciasDaAba.add(marca);
-  else pendenciasDaAba.delete(marca);
-  if (avisoDeSaidaLigado || typeof window === "undefined") return;
-  avisoDeSaidaLigado = true;
-  window.addEventListener("beforeunload", (e) => {
-    if (pendenciasDaAba.size > 0) e.preventDefault();
-  });
 }
 
 /**
@@ -1818,20 +1802,9 @@ export function Calibrador({
     if (onb.ativo) return;
     if (e.altKey || e.defaultPrevented) return;
     const alvo = e.target as HTMLElement | null;
-    // Janela aberta por cima (mapa, quadro, selo, álbum): os atalhos não agem na carta escondida atrás.
-    if (alvo?.closest?.('[role="dialog"]') || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-    const digitando =
-      alvo instanceof HTMLInputElement ||
-      alvo instanceof HTMLTextAreaElement ||
-      alvo instanceof HTMLSelectElement ||
-      alvo?.isContentEditable === true;
-    if (digitando) return;
     const tecla = e.key.toLowerCase();
-    // Com o foco dentro de um grupo de botões que não é o do veredito (a escolha de assunto, os toques
-    // seguintes, um bloco que abre e fecha), as teclas são daquele grupo: setas e letras não dão veredito
-    // por engano. O Enter tem a regra dele, mais abaixo.
-    const grupo = alvo?.closest?.('[role="radiogroup"], [role="group"], details');
-    if (grupo && !grupo.hasAttribute("data-veredito-principal") && tecla !== "enter") return;
+    // Janela por cima, campo de digitação ou outro grupo de botões: a tecla não é da carta (teclado-e-saida.ts).
+    if (!atalhoPodeAgir(alvo, tecla)) return;
     if ((e.metaKey || e.ctrlKey) && tecla === "z") {
       e.preventDefault();
       desfazer();
@@ -1907,7 +1880,12 @@ export function Calibrador({
   );
 
   return (
-    <div ref={raizRef} className={cn(!fluxo.resumo && "pb-[calc(var(--doca,7rem)+1.5rem)] lg:pb-14")}>
+    <div
+      ref={raizRef}
+      // O id da carta da tela (não é dado pessoal): o roteiro de ponta a ponta confere o store por ele.
+      data-carta-na-tela={!fluxo.resumo ? (atual?.id ?? "") : ""}
+      className={cn(!fluxo.resumo && "pb-[calc(var(--doca,7rem)+1.5rem)] lg:pb-14")}
+    >
       <p aria-live="polite" className="sr-only">
         {aviso}
       </p>

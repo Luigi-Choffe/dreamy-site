@@ -161,13 +161,23 @@ export async function registerReplyAction(formData: FormData): Promise<void> {
     const contact = contacts.find((c) => c.id === contactId);
     if (!contact) throw new Error("Contato não encontrado.");
     const enrollments = await store.enrollments();
+    // Conta sem inscrição (quem só recebeu carta única, ou contato criado à mão): a resposta é atribuída ao
+    // último envio feito a ela ou, sem envio nenhum, à caixa. Antes a tela devolvia "use --campaign <slug>",
+    // um recado de terminal num formulário que não tem esse campo: beco sem saída.
+    let slugDaResposta = campaignSlug;
+    if (!slugDaResposta && !enrollments.some((e) => e.contactId === contact.id)) {
+      const doContato = (await store.sends())
+        .filter((s) => s.contactId === contact.id)
+        .sort((x, y) => (x.sentAt ?? x.scheduledAt ?? "").localeCompare(y.sentAt ?? y.scheduledAt ?? ""));
+      slugDaResposta = doContato.at(-1)?.campaignSlug ?? "caixa";
+    }
     const result = applyReply({
       contact,
       enrollments,
       classification: classification as ReplyClass,
       notes,
       receivedAt,
-      campaignSlug,
+      campaignSlug: slugDaResposta,
     });
     const replies = await store.replies();
     replies.push(result.reply);

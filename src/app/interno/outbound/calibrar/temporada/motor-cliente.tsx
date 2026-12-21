@@ -791,6 +791,52 @@ function useAbertaQuandoLivre(chave: string | null, livre: boolean): boolean {
   return aberta === chave || livre;
 }
 
+/** Por quanto tempo a janela recém-aberta ignora clique e tecla. */
+export const ESCUDO_MS = 350;
+
+/**
+ * Escudo de abertura: nos primeiros instantes de uma janela que abriu sozinha, nenhum clique e nenhuma
+ * tecla aciona nada. Mesmo com a espera da mão parada sobra o caso do clique (ou do Enter) que sai no
+ * exato quadro em que a janela nasce: ele ia para o botão do veredito e cairia numa opção da charada,
+ * no "pular" da cutscene ou no botão em foco. O escudo engole esse gesto; a janela continua aberta.
+ */
+function EscudoDeAbertura() {
+  const [ativo, setAtivo] = useState(true);
+  useEffect(() => {
+    const engolir = (e: Event) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    const tipos = ["keydown", "keyup", "keypress"] as const;
+    for (const t of tipos) document.addEventListener(t, engolir, true);
+    const fim = window.setTimeout(() => setAtivo(false), ESCUDO_MS);
+    const soltar = () => {
+      for (const t of tipos) document.removeEventListener(t, engolir, true);
+    };
+    const fimDasTeclas = window.setTimeout(soltar, ESCUDO_MS);
+    return () => {
+      window.clearTimeout(fim);
+      window.clearTimeout(fimDasTeclas);
+      soltar();
+    };
+  }, []);
+  if (!ativo) return null;
+  const parar = (e: { preventDefault: () => void; stopPropagation: () => void }) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  return (
+    <div
+      aria-hidden
+      data-escudo-de-abertura
+      className="fixed inset-0 z-[200]"
+      onPointerDown={parar}
+      onPointerUp={parar}
+      onClick={parar}
+    />
+  );
+}
+
 export function CamadaDaTemporada({
   temporada,
   atual,
@@ -839,6 +885,34 @@ export function CamadaDaTemporada({
   const seloAberto = useAbertaQuandoLivre(temporada.seloPara, !digitando);
   const charadaAberta = useAbertaQuandoLivre(temporada.charada, !digitando && semJanela);
   const cinemaNaTela = Boolean(cenaDoCinema && !atual && cinemaAberto && (!emEspera || "casa" in cenaDoCinema.quando));
+  // A PEÇA DA VEZ: a janela que apareceria agora, com TODAS as condições já contadas (a apresentação
+  // acabou, a reação saiu, a peça anterior fechou). É ela que espera a mão parada. Antes só a chave de
+  // cada peça esperava: a cutscene de abertura "abria" quieta por trás da apresentação e aparecia no
+  // instante em que a apresentação acabava, debaixo do clique; bastão e paraquedas nem esperavam.
+  const semFila = montado && !emEspera && !atual && !temporada.cinema;
+  const pecaDaVez =
+    montado && cinemaNaTela && cenaDoCinema
+      ? `cinema:${cenaDoCinema.id}`
+      : semFila && seloAberto && temporada.seloPara
+        ? `selo:${String(temporada.seloPara)}`
+        : semFila && !temporada.seloPara && temporada.bastao
+          ? "bastao"
+          : semFila &&
+              !temporada.seloPara &&
+              !temporada.bastao &&
+              !temporada.cenaPendente &&
+              charadaAberta &&
+              temporada.charada
+            ? `charada:${temporada.charada}`
+            : semFila &&
+                !temporada.seloPara &&
+                !temporada.bastao &&
+                !temporada.cenaPendente &&
+                !temporada.charada &&
+                temporada.presentes.length > 0
+              ? `paraquedas:${String(temporada.presenteChave)}`
+              : null;
+  const naTela = useAbertaQuandoLivre(pecaDaVez, !digitando);
   return (
     <>
       <p aria-live="polite" className="sr-only">
@@ -848,7 +922,9 @@ export function CamadaDaTemporada({
         <ReacaoNaCamada atual={atual} temporada={temporada} reduzido={reduzido} semLateral={semLateral} />
       ) : null}
       {/* Uma coisa por vez: a reação, a cutscene, o selo, o bastão, a cena que esperava, a charada e, por fim, o paraquedas. */}
-      {montado && cinemaNaTela && cenaDoCinema ? (
+      {/* Recém-aberta, a janela não aceita clique nem tecla por um instante (EscudoDeAbertura). */}
+      {naTela && pecaDaVez ? <EscudoDeAbertura key={pecaDaVez} /> : null}
+      {montado && naTela && cinemaNaTela && cenaDoCinema ? (
         <CinemaNaTela
           key={cenaDoCinema.id}
           temporada={temporada}
@@ -856,13 +932,14 @@ export function CamadaDaTemporada({
           aoFechar={temporada.fecharCinema}
         />
       ) : null}
-      {montado && !emEspera && !atual && !temporada.cinema && seloAberto && temporada.seloPara ? (
+      {montado && naTela && !emEspera && !atual && !temporada.cinema && seloAberto && temporada.seloPara ? (
         <SeloDesenhadoNaTela temporada={temporada} />
       ) : null}
-      {montado && !emEspera && !atual && !temporada.cinema && !temporada.seloPara && temporada.bastao ? (
+      {montado && naTela && !emEspera && !atual && !temporada.cinema && !temporada.seloPara && temporada.bastao ? (
         <BastaoNaTela temporada={temporada} />
       ) : null}
       {montado &&
+      naTela &&
       !emEspera &&
       !atual &&
       !temporada.cinema &&
@@ -879,6 +956,7 @@ export function CamadaDaTemporada({
         />
       ) : null}
       {montado &&
+      naTela &&
       !emEspera &&
       !atual &&
       !temporada.cinema &&

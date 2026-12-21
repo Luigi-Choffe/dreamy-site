@@ -93,6 +93,7 @@ export function PipelineBoard({ deals, isDemo }: { deals: BoardDeal[]; isDemo: b
   const [pending, setPending] = useState<{ deal: BoardDeal; to: DealStage; ask: "motivo" | "reuniao" } | null>(null);
   // Um ref por diálogo. Com um só para os dois, ele apontava para o campo do ÚLTIMO diálogo montado (o da
   // reunião, fechado): "Por que perdemos?" abria com o foco no X e o primeiro Enter fechava a janela.
+  const focoNoCartao = useRef<string | null>(null);
   const motivoRef = useRef<HTMLTextAreaElement | null>(null);
   const reuniaoRef = useRef<HTMLInputElement | null>(null);
 
@@ -103,8 +104,18 @@ export function PipelineBoard({ deals, isDemo }: { deals: BoardDeal[]; isDemo: b
   }, [optimistic]);
 
   function commitMove(deal: BoardDeal, to: DealStage, extra?: { motivo?: string; reuniaoEm?: string }) {
+    const devolverFoco = focoNoCartao.current === deal.id;
+    focoNoCartao.current = null;
     startTransition(async () => {
       applyOptimistic({ id: deal.id, to, reuniaoEm: extra?.reuniaoEm, lostReason: extra?.motivo });
+      // Movido pelo teclado ("Mover para…"): o cartão renasce em outra coluna e o foco caía no corpo da
+      // página. Volta para o "Mover para…" do mesmo cartão, no lugar novo.
+      if (devolverFoco) {
+        const focar = () =>
+          document.querySelector<HTMLElement>(`[data-deal="${CSS.escape(deal.id)}"] summary`)?.focus();
+        requestAnimationFrame(() => requestAnimationFrame(focar));
+        window.setTimeout(focar, 400);
+      }
       const fd = new FormData();
       fd.set("dealId", deal.id);
       fd.set("stage", to);
@@ -126,6 +137,11 @@ export function PipelineBoard({ deals, isDemo }: { deals: BoardDeal[]; isDemo: b
   }
 
   function requestMove(deal: BoardDeal, to: DealStage) {
+    // O gesto nasceu dentro do cartão (botão do "Mover para…")? Guarda para devolver o foco depois.
+    const ativo = document.activeElement;
+    if (ativo instanceof Element && ativo.closest(`[data-deal="${CSS.escape(deal.id)}"]`)) {
+      focoNoCartao.current = deal.id;
+    }
     // Mesmo estágio só faz sentido para TROCAR a data da reunião.
     if (to === deal.stage && to === "reuniao_marcada") {
       setPending({ deal, to, ask: "reuniao" });
@@ -334,6 +350,7 @@ function DealCard({
   const destinos = DEAL_STAGES.filter((s) => canDrop(deal, s));
   return (
     <article
+      data-deal={deal.id}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", deal.id);

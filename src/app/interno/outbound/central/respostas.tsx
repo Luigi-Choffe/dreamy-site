@@ -16,7 +16,7 @@ import { normalizeEmail } from "@/lib/outbound/store-common";
 import type { Contact } from "@/lib/outbound/types";
 import type { DashboardData } from "../data";
 import { FormComEstado } from "../form-com-estado";
-import { SubmitButton } from "../pending";
+import { PendingPill, SubmitButton } from "../pending";
 import { Chip, Code, ContactCell, fmtQuando, REPLY_CLASS_TONES } from "../ui";
 import { responderAoLeadAction } from "./respostas-actions";
 import { CAIXA, ROTULO, Vazio } from "./secoes";
@@ -217,15 +217,16 @@ function Cartao({
                 <SubmitButton size="sm" name="op" value="enviar" loadingLabel="Enviando" disabled={Boolean(bloqueio)}>
                   Enviar resposta
                 </SubmitButton>
-                <button type="submit" name="op" value="classificar" className={PILULA}>
+                {/* Em pendência os três desabilitam: dois toques seguidos mandavam a mesma ação duas vezes. */}
+                <PendingPill name="op" value="classificar" className={PILULA} pendingLabel="Marcando…">
                   Marcar classe
-                </button>
-                <button type="submit" name="op" value="salvar" className={PILULA}>
+                </PendingPill>
+                <PendingPill name="op" value="salvar" className={PILULA} pendingLabel="Salvando…">
                   Salvar rascunho
-                </button>
-                <button type="submit" name="op" value="gmail" className={PILULA}>
+                </PendingPill>
+                <PendingPill name="op" value="gmail" className={PILULA} pendingLabel="Anotando…">
                   Já respondi pelo Gmail
-                </button>
+                </PendingPill>
               </div>
             </FormComEstado>
           )}

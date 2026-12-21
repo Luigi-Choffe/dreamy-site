@@ -435,7 +435,10 @@ function LinhaDeAjuste({
   const [previa, setPrevia] = useState<{ texto?: string; erro?: string } | null>(null);
   const [, iniciar] = useTransition();
   const base = JSON.stringify(efetivo ?? null);
-  // O servidor gravou (ou outra aba mudou): o rascunho velho some sozinho.
+  // O servidor gravou (ou outra aba mudou): o rascunho velho some DE VEZ. Antes ele só deixava de valer
+  // enquanto a base era outra: salvar e depois "restaurar padrão" devolvia a base antiga, e o rascunho já
+  // salvo reaparecia como mudança pendente.
+  if (rascunho && rascunho.base !== base) setRascunho(null);
   const valor = rascunho && rascunho.base === base ? rascunho.valor : efetivo;
   const mudou = rascunho !== null && rascunho.base === base && !igual(rascunho.valor, efetivo);
   const rotulo = ROTULO_DO_CAMPO[`${agente}.${campo.campo}`] ?? campo.campo;

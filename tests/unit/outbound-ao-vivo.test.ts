@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  CURSOR_DO_COMECO,
   cursorDe,
   derivarEventos,
   eventosDepois,
+  type EventoAoVivo,
   lerCursor,
   redigirLinha,
   type FonteAoVivo,
@@ -293,5 +295,26 @@ describe("layout salvo por pessoa e largura", () => {
     expect(lerLayout(JSON.stringify({ verbo: { x: -50, y: 500 } }), ["verbo"])).toEqual({
       verbo: { x: LIMITES_DO_PALCO.xMin, y: LIMITES_DO_PALCO.yMax },
     });
+  });
+});
+
+describe("cursor do ao vivo: o que fazia o palco parar de receber eventos", () => {
+  const evento = (id: string, em: string) =>
+    ({ id, em, tipo: "carta_importada", agente: "verbo", texto: "x" }) as EventoAoVivo;
+
+  it("id com espaço e acento (nome de lote) não invalida o cursor", () => {
+    const antigo = evento("carta_importada:lote de março:1", "2026-12-20T10:00:00.000Z");
+    const novo = evento("carta_importada:lote de março:2", "2026-12-20T10:05:00.000Z");
+    const primeira = eventosDepois([antigo], null);
+    expect(lerCursor(primeira.cursor)).toEqual({ em: antigo.em, id: "carta_importada:lote de março:1" });
+    const segunda = eventosDepois([antigo, novo], primeira.cursor);
+    expect(segunda.eventos.map((e) => e.id)).toEqual(["carta_importada:lote de março:2"]);
+  });
+
+  it("store sem evento nenhum: o primeiro evento da vida é encenado na leitura seguinte", () => {
+    const vazio = eventosDepois([], null);
+    expect(vazio.cursor).toBe(CURSOR_DO_COMECO);
+    const primeiro = evento("resposta_nova:a:1", "2026-12-21T09:00:00.000Z");
+    expect(eventosDepois([primeiro], vazio.cursor).eventos.map((e) => e.id)).toEqual(["resposta_nova:a:1"]);
   });
 });

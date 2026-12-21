@@ -37,10 +37,22 @@ function campoDeTexto(el: Element | null): boolean {
  * - os 400 ms depois de sair dele (no mousedown em "Salvar" ou "Próxima" o
  *   campo perde o foco ANTES do click: abrir ali punha a janela debaixo do
  *   dedo dela e o clique caía na janela);
- * - um botão do mouse apertado (o clique ainda não terminou).
+ * - um botão do mouse apertado (o clique ainda não terminou);
+ * - o mouse se mexendo ou uma tecla apertada há menos de `CALMA_MS`: ela está indo clicar em alguma
+ *   coisa. Sem isto a janela podia abrir a caminho do botão (a charada aparecia uns segundos depois de
+ *   "Próxima", com a carta nova já na tela) e o clique do veredito caía na janela. A janela só abre com
+ *   a mão parada, e os atalhos de teclado já não agem com janela aberta.
  */
 const FOLGA_DEPOIS_DO_CAMPO_MS = 400;
-const digitacao = { emCampo: false, saiuEm: -Infinity, apertado: false, relogio: 0 };
+export const CALMA_MS = 900;
+const digitacao = {
+  emCampo: false,
+  saiuEm: -Infinity,
+  apertado: false,
+  relogio: 0,
+  mexeuEm: -Infinity,
+  relogioDaCalma: 0,
+};
 const ouvintesDaDigitacao = new Set<() => void>();
 const avisarDigitacao = () => {
   for (const cb of ouvintesDaDigitacao) cb();
@@ -57,6 +69,7 @@ function lerFoco() {
 }
 const apertou = () => {
   digitacao.apertado = true;
+  mexeu();
   avisarDigitacao();
 };
 const soltou = () => {
@@ -64,9 +77,18 @@ const soltou = () => {
   // O click vem logo depois do pointerup: quem espera só abre no instante seguinte.
   window.setTimeout(avisarDigitacao, 0);
 };
+/** Mouse ou teclado em uso: quem espera é avisado de novo quando a mão parar. */
+const mexeu = () => {
+  digitacao.mexeuEm = performance.now();
+  window.clearTimeout(digitacao.relogioDaCalma);
+  digitacao.relogioDaCalma = window.setTimeout(avisarDigitacao, CALMA_MS + 20);
+};
 function assinarDigitacao(cb: () => void) {
   if (ouvintesDaDigitacao.size === 0) {
     digitacao.emCampo = campoDeTexto(document.activeElement);
+    document.addEventListener("pointermove", mexeu, true);
+    document.addEventListener("keydown", mexeu, true);
+    document.addEventListener("wheel", mexeu, { capture: true, passive: true });
     document.addEventListener("focusin", lerFoco);
     // Ao sair de um campo o foco passa um instante pelo <body>: só conta depois de assentar.
     document.addEventListener("focusout", adiarFoco);
@@ -83,7 +105,11 @@ function assinarDigitacao(cb: () => void) {
     document.removeEventListener("pointerdown", apertou, true);
     document.removeEventListener("pointerup", soltou, true);
     document.removeEventListener("pointercancel", soltou, true);
+    document.removeEventListener("pointermove", mexeu, true);
+    document.removeEventListener("keydown", mexeu, true);
+    document.removeEventListener("wheel", mexeu, true);
     window.clearTimeout(digitacao.relogio);
+    window.clearTimeout(digitacao.relogioDaCalma);
     digitacao.apertado = false;
   };
 }
@@ -93,7 +119,11 @@ function adiarFoco() {
 export function useDigitando(): boolean {
   return useSyncExternalStore(
     assinarDigitacao,
-    () => digitacao.emCampo || digitacao.apertado || performance.now() - digitacao.saiuEm < FOLGA_DEPOIS_DO_CAMPO_MS,
+    () =>
+      digitacao.emCampo ||
+      digitacao.apertado ||
+      performance.now() - digitacao.saiuEm < FOLGA_DEPOIS_DO_CAMPO_MS ||
+      performance.now() - digitacao.mexeuEm < CALMA_MS,
     () => false,
   );
 }

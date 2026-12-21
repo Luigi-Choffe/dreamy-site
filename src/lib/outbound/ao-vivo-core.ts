@@ -327,16 +327,30 @@ export function compararEventos(a: Pick<EventoAoVivo, "em" | "id">, b: Pick<Even
 
 /** Cursor opaco para o cliente: o (em, id) do último evento visto. */
 export function cursorDe(evento: Pick<EventoAoVivo, "em" | "id">): string {
-  return `${evento.em}|${evento.id}`;
+  // O id vai codificado: lote com espaço ou acento no nome ("carta_importada:lote de março") quebrava a
+  // leitura do cursor, que virava "sem cursor", e nenhum evento novo chegava mais ao palco.
+  return `${evento.em}|${encodeURIComponent(evento.id)}`;
 }
 
-const CURSOR_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)\|([\w:.\-@]{1,200})$/;
+/**
+ * Cursor de um store que ainda NÃO tem evento nenhum: um ponto antes de qualquer evento. Com o cursor
+ * vazio de antes, a leitura seguinte era tratada como "primeira leitura" e o primeiro evento da vida do
+ * store nunca era encenado.
+ */
+export const CURSOR_DO_COMECO = "1970-01-01T00:00:00.000Z|-";
+
+const CURSOR_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)\|([^|\s]{1,900})$/;
 
 /** Cursor válido vira (em, id); qualquer outra coisa é "sem cursor". */
 export function lerCursor(raw: string | null | undefined): { em: string; id: string } | null {
-  if (!raw || raw.length > 260) return null;
+  if (!raw || raw.length > 960) return null;
   const m = CURSOR_RE.exec(raw);
-  return m ? { em: m[1]!, id: m[2]! } : null;
+  if (!m) return null;
+  try {
+    return { em: m[1]!, id: decodeURIComponent(m[2]!) };
+  } catch {
+    return null;
+  }
 }
 
 export interface RespostaAoVivo {
@@ -361,7 +375,7 @@ export function eventosDepois(
 ): RespostaAoVivo {
   const ordenados = [...eventos].sort(compararEventos);
   const ultimo = ordenados.at(-1);
-  const cursor = ultimo ? cursorDe(ultimo) : "";
+  const cursor = ultimo ? cursorDe(ultimo) : CURSOR_DO_COMECO;
   const desde = lerCursor(cursorBruto);
   if (!desde) return { cursor, eventos: [], recentes: ordenados.slice(-recentes) };
   const novos = ordenados.filter((e) => compararEventos(e, desde) > 0);
