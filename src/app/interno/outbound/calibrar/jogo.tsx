@@ -598,7 +598,7 @@ export function RecadoDoMork({
       </div>
       <div className={s.recadoCaixa}>
         <p id="recado-titulo" className={cn(s.rotuloMono, "text-center")}>
-          Um recado guardado para você
+          Um recado para você
         </p>
         <div className={cn(s.mork, s.morkRecado, "mt-6")}>
           <MorkCrt tamanho="lg" estado="apaixonado" frases={frases} pausaEntreFrases={1100} />
@@ -725,7 +725,7 @@ export function Colofao({
           )}
         >
           Este lote de {placar.total} pares foi lido, escolhido e anotado por {rotulo} em{" "}
-          <span suppressHydrationWarning>{hoje}</span>. Nenhum e-mail foi enviado: cada escolha fica guardada com o seu
+          <span suppressHydrationWarning>{hoje}</span>. Nenhum e-mail foi enviado: cada escolha fica salva com o seu
           nome e vira regra para o redator.
         </p>
       </div>

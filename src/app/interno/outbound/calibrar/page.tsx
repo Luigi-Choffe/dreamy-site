@@ -309,7 +309,7 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
             );
           })}
           <span className="text-xs text-foreground-muted">
-            As notas de cada pessoa ficam separadas{local ? ", guardadas neste Mac" : ""}.
+            As notas de cada pessoa ficam separadas{local ? ", salvas neste Mac" : ""}.
           </span>
         </nav>
       )}

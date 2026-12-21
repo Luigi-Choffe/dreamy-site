@@ -67,13 +67,20 @@ async function main() {
   const porId = new Map(itens.map((c) => [c.id, c]));
 
   await mkdir(out, { recursive: true });
-  const b = await chromium.launch();
+  // Tema com 3D: no Mac, o WebGL usa a placa de vídeo (por software, uma cutscene entrando segura a página).
+  const b = await chromium.launch({
+    args: process.platform === "darwin" ? ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] : [],
+  });
   const ctx = await b.newContext({
     viewport: { width: largura, height: altura },
     deviceScaleFactor: 2,
     hasTouch: largura === 390,
   });
   const p = await ctx.newPage();
+  // Tema com `cinema`: as cutscenes têm roteiro próprio (temporada-cinema-shots.ts); aqui são puladas ao entrar.
+  await p.addInitScript(
+    `setInterval(() => document.querySelectorAll("[data-cinema-pular]").forEach((b) => b.click()), 200)`,
+  );
   p.setDefaultTimeout(12_000);
   const erros: string[] = [];
   p.on("pageerror", (e) => erros.push(`pageerror: ${e.message}`));
@@ -89,6 +96,9 @@ async function main() {
   await abertura.getByRole("button").first().waitFor({ timeout: 30_000 });
   await abertura.getByRole("button").first().click();
   await p.waitForTimeout(400);
+  // Com `abertura.seletor` no tema, o ritual vem antes dos botões: este roteiro pula direto para eles.
+  const pularSeletor = abertura.locator("[data-seletor-pular]");
+  if (await pularSeletor.count()) await pularSeletor.click();
   const casas = abertura.locator("fieldset button");
   if (await casas.count()) await casas.first().click();
   await abertura.getByRole("button").last().click();
@@ -263,7 +273,7 @@ async function main() {
   const ong = fim.locator("#ong-da-temporada");
   if (await ong.count()) {
     await ong.fill("ONG de exemplo");
-    await fim.getByRole("button", { name: "Guardar" }).click();
+    await fim.getByRole("button", { name: "Salvar" }).click();
     await p.waitForTimeout(900);
   }
   const placar = fim.locator("[data-placar-das-charadas]");

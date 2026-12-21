@@ -290,7 +290,7 @@ describe("roteiro: cenas de evento entram no lugar da fala da reação", () => {
     // Na segunda reescrita a cena já foi vista: volta a fala em rodízio do tema.
     const de_novo = aplicarEvento(r.estado, { tipo: "reescreveu" }, ctx(2), tema);
     expect(de_novo.cena).toBeUndefined();
-    expect(de_novo.fala).toBe("Sua versão foi guardada. É o sinal que mais ensina.");
+    expect(de_novo.fala).toBe("Sua versão foi salva. É o sinal que mais ensina.");
   });
 
   it("`vez`: só na N-ésima vez do evento; com `arte` e `efeito` próprios, a cena troca os da reação", () => {

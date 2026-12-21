@@ -133,7 +133,7 @@ export function ParaquedasNaTela({ temporada, reduzido }: { temporada: Temporada
           )}
           style={{ background: cores.acento }}
         >
-          {aberto.figurinha ? "Colar no álbum" : "Guardar"}
+          {aberto.figurinha ? "Colar no álbum" : "Salvar"}
         </button>
       </div>
     </div>

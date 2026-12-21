@@ -1,8 +1,15 @@
 "use client";
 
 import { useId, useState } from "react";
-import { diarioDoRoteiro, formatarKg, preencherSemSobra, valoresDaTemporada } from "@/lib/outbound/temporada";
+import {
+  cinemaVisto,
+  diarioDoRoteiro,
+  formatarKg,
+  preencherSemSobra,
+  valoresDaTemporada,
+} from "@/lib/outbound/temporada";
 import { cn } from "@/lib/utils/cn";
+import { CinemaNoDiario } from "./cinema";
 import { FOCO, useMovimentoReduzido } from "./comum";
 import { Arte } from "./efeitos";
 import { JanelaDaTemporada } from "./janela";
@@ -47,6 +54,8 @@ function ListaDoDiario({ temporada, total, kg, nivel }: PropsDoDiario & { nivel:
   const Titulo = nivel;
   return (
     <div className="flex flex-col gap-5">
+      {/* Cinema: as cutscenes já vistas, na ordem, cada uma com o "ver de novo". */}
+      <CinemaNoDiario temporada={temporada} />
       {grupos.map((g, i) => (
         <section key={g.capitulo ?? `sem-capitulo-${i}`} data-capitulo-do-diario="">
           {g.capitulo ? (
@@ -153,11 +162,14 @@ export function BotaoDoDiario(props: PropsDoDiario) {
             </div>
             <div className="px-5 py-4 sm:px-6">
               {cenas === 0 ? (
-                <p className="text-small leading-relaxed text-[#6f5a2e]">
-                  {roteiro.vazio
-                    ? preencherSemSobra(roteiro.vazio, valores)
-                    : "As cenas entram aqui conforme a história anda."}
-                </p>
+                <div className="flex flex-col gap-4">
+                  <CinemaNoDiario temporada={temporada} />
+                  <p className="text-small leading-relaxed text-[#6f5a2e]">
+                    {roteiro.vazio
+                      ? preencherSemSobra(roteiro.vazio, valores)
+                      : "As cenas entram aqui conforme a história anda."}
+                  </p>
+                </div>
               ) : (
                 <ListaDoDiario {...props} nivel="h3" />
               )}
@@ -176,7 +188,8 @@ export function DiarioNaTelaFinal(props: PropsDoDiario) {
   const [aberto, setAberto] = useState(true);
   const roteiro = temporada.carregado.tema.roteiro;
   const { cenas, valores } = diarioDe(props);
-  if (!roteiro || (cenas === 0 && !roteiro.vazio)) return null;
+  const filmes = cinemaVisto(temporada.estado, temporada.carregado.tema).length;
+  if (!roteiro || (cenas === 0 && !roteiro.vazio && filmes === 0)) return null;
   const { cores } = temporada;
   return (
     <div data-diario-final="" className="border-t px-5 py-4 sm:px-7" style={{ borderColor: `${cores.acento}22` }}>
@@ -199,7 +212,10 @@ export function DiarioNaTelaFinal(props: PropsDoDiario) {
         ) : null}
       </div>
       {cenas === 0 ? (
-        <p className="mt-2 text-small text-foreground-muted">{preencherSemSobra(roteiro.vazio ?? "", valores)}</p>
+        <div className="mt-2 flex max-w-[44rem] flex-col gap-3">
+          <CinemaNoDiario temporada={temporada} />
+          <p className="text-small text-foreground-muted">{preencherSemSobra(roteiro.vazio ?? "", valores)}</p>
+        </div>
       ) : aberto ? (
         <div id={`${id}-diario`} className="mt-3 max-w-[44rem] rounded-xl bg-[#fffdf6] px-4 py-4 sm:px-5">
           <ListaDoDiario {...props} nivel="h4" />

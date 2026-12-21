@@ -18,4 +18,8 @@ export * from "./jornal";
 export * from "./roteiro";
 export * from "./gatilhos";
 export * from "./mundo";
+export * from "./modelos";
+export * from "./vila";
+export * from "./cinema";
+export * from "./palco";
 export * from "./onboarding";

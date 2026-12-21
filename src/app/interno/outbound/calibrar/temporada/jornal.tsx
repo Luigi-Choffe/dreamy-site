@@ -3,6 +3,7 @@
 import { useId, useState, type CSSProperties } from "react";
 import {
   cenasVistas,
+  construcoesFeitas,
   dataPorExtenso,
   formatarKg,
   montarJornal,
@@ -161,6 +162,13 @@ export function ConviteDoJornal({
     ...(estado.ong ? { ong: estado.ong } : {}),
     ...(tema.charadas ? { charadasCertas: charadas.certas, charadasTotal: charadas.total } : {}),
     cenas: cenasVistas(estado, tema),
+    ...(tema.mundo
+      ? {
+          // Na tela final todas as cartas estão fechadas: o mundo é o que o estado garante.
+          construcoes: construcoesFeitas(estado, { fechadas: avaliadas, total }, tema).length,
+          mundo: tema.mundo.nome,
+        }
+      : {}),
   };
   const jornal = montarJornal(tema.jornal, dados);
   const fechar = () => setAbertoEm(null);

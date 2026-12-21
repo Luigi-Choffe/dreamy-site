@@ -1,5 +1,6 @@
 import { AVALIADOR_PADRAO } from "../types";
 import { charadaDaVez, lerCharadas, type RespostaDaCharada } from "./charadas";
+import { cinemaDoEvento, lerCinema, type CinemaVisto } from "./cinema";
 import {
   conquistaPronta,
   estrelasAte,
@@ -106,6 +107,8 @@ export interface EstadoDaTemporada {
   bilhetesLidos: number;
   /** Mundo: a ordem em que as construções ficaram prontas, as barras dos moradores e a faixa recolhida. */
   mundo: EstadoDoMundo;
+  /** Cinema: as cutscenes já vistas, por id (pulada conta como vista). */
+  cinema: Record<string, CinemaVisto>;
   /** A apresentação (onboarding.ts): onde parou, se concluiu ou pulou. Ausente = ainda não começou. */
   onboarding?: EstadoDoOnboarding;
 }
@@ -130,6 +133,7 @@ export const TEMPORADA_VAZIA: EstadoDaTemporada = Object.freeze({
   avancadas: 0,
   bilhetesLidos: 0,
   mundo: Object.freeze({ feitas: [], barras: {} }),
+  cinema: {},
 }) as EstadoDaTemporada;
 
 const ID_RE = /^[a-z0-9-]{1,40}$/;
@@ -158,6 +162,7 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     cenas: {},
     vezes: {},
     mundo: { feitas: [], barras: {} },
+    cinema: {},
   };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return vazio;
   const r = raw as Record<string, unknown>;
@@ -202,6 +207,7 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     avancadas: contagem(r.avancadas, 500),
     bilhetesLidos: contagem(r.bilhetesLidos),
     mundo: lerMundo(r.mundo),
+    cinema: lerCinema(r.cinema),
     ...(onboarding ? { onboarding } : {}),
   };
 }
@@ -375,6 +381,8 @@ export interface Resultado {
   cena?: CenaDoResultado;
   /** Mundo: o que ficou pronto com este evento (a fala já com os marcadores). */
   construiu?: Array<{ id: string; nome: string; fala?: string }>;
+  /** Cinema: as cutscenes (ids) que este evento disparou, na ordem do tema. A tela toca uma por ação. */
+  cinema?: string[];
 }
 
 /** Fala em rodízio: a 1ª na 1ª vez, depois as outras (determinístico, sem sorteio). */
@@ -615,7 +623,7 @@ export function aplicarEvento(
   let construiu: Resultado["construiu"];
   const acao = acaoDoRoteiro(evento, estado, r.estado);
   const fechadasAntes = atual.avancadas;
-  if (tema.roteiro || tema.mundo) atual = contarAcao(atual, acao, ctx.avaliadas);
+  if (tema.roteiro || tema.mundo || tema.cinema) atual = contarAcao(atual, acao, ctx.avaliadas);
   const kgDoLote = tema.doacao
     ? formatarKg(kgDoados({ avaliadas: ctx.avaliadas, reescritas: ctx.reescritas ?? 0 }, tema))
     : undefined;
@@ -638,6 +646,20 @@ export function aplicarEvento(
       });
       anuncio = [anuncio, ...construiu.map((c) => `Nova construção no mundo: ${c.nome}.`)].filter(Boolean).join(" ");
     }
+  }
+
+  // Cinema: as cutscenes cujo gatilho passou a valer com ESTE evento (o que já valia antes não toca sozinho).
+  let cinema: string[] | undefined;
+  if (tema.cinema) {
+    const fechadas = Math.max(0, ctx.fechadas ?? 0);
+    const disparadas = cinemaDoEvento(
+      estado,
+      atual,
+      { cartas: Math.max(estado.avancadas, fechadas), total: ctx.total },
+      { cartas: Math.max(atual.avancadas, acao.tipo === "avancou" ? ctx.avaliadas : fechadas), total: ctx.total },
+      tema,
+    );
+    if (disparadas.length > 0) cinema = disparadas.map((c) => c.id);
   }
 
   // Roteiro: a ação traz, no máximo, UMA cena.
@@ -694,6 +716,7 @@ export function aplicarEvento(
     ...(charada ? { charada } : {}),
     ...(cenaDoEvento ? { cena: cenaDoEvento } : {}),
     ...(construiu ? { construiu } : {}),
+    ...(cinema ? { cinema } : {}),
   };
 }
 

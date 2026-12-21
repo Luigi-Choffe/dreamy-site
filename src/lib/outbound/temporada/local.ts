@@ -3,6 +3,7 @@ import path from "node:path";
 import { AVALIADOR_RE } from "../types";
 import { artesNeutras } from "./arte-neutra";
 import { marcadoresDesconhecidos } from "./jornal";
+import { medidasDoModelo } from "./modelos";
 import { sanearSvg } from "./svg";
 import { TEMA_NEUTRO, temaSchema, type Tema, type TemaCarregado } from "./tema";
 
@@ -63,6 +64,83 @@ export function artesUsadas(tema: Tema): string[] {
     if (b.feliz) nomes.add(b.feliz);
   }
   return [...nomes].sort();
+}
+
+/**
+ * O que o tema 3D tem de estranho sem ser erro: modelo que ninguém usa, quem
+ * vai aparecer como totem, modelo fora do chão, cenas que disputam a mesma
+ * ação. (Referência quebrada é erro do esquema, com o caminho.)
+ */
+export function avisosDo3d(tema: Tema): string[] {
+  const avisos: string[] = [];
+  const modelos = tema.modelos ?? {};
+  const ids = Object.keys(modelos);
+  const cenas = tema.cinema?.cenas ?? [];
+  if (ids.length === 0 && cenas.length === 0) return avisos;
+  const usados = new Set<string>();
+  for (const c of tema.mundo?.construcoes ?? []) if (c.modelo) usados.add(c.modelo);
+  for (const m of tema.mundo?.moradores ?? []) if (m.modelo) usados.add(m.modelo);
+  for (const d of tema.mundo?.decoracao ?? []) usados.add(d.modelo);
+  for (const cena of cenas) for (const e of cena.elenco) usados.add(e.modelo);
+  const soltos = ids.filter((id) => !usados.has(id));
+  if (soltos.length > 0) {
+    avisos.push(
+      `${soltos.length === 1 ? "modelo definido e não usado" : "modelos definidos e não usados"}: ${soltos.join(", ")}`,
+    );
+  }
+  if (ids.length > 0) {
+    const semModelo = (tema.mundo?.construcoes ?? []).filter((c) => !c.modelo).map((c) => c.id);
+    if (semModelo.length > 0) {
+      avisos.push(
+        `${semModelo.length === 1 ? "construção sem modelo (aparece" : "construções sem modelo (aparecem"} no 3D como totem com a arte 2D): ${semModelo.join(", ")}`,
+      );
+    }
+    const moradores = (tema.mundo?.moradores ?? []).filter((m) => !m.modelo).map((m) => m.id);
+    if (moradores.length > 0) {
+      avisos.push(
+        `${moradores.length === 1 ? "morador sem modelo (aparece" : "moradores sem modelo (aparecem"} no 3D como a arte 2D num plano): ${moradores.join(", ")}`,
+      );
+    }
+  }
+  for (const [id, modelo] of Object.entries(modelos)) {
+    const m = medidasDoModelo(modelo);
+    if (Math.abs(m.min[1]) > 0.06) {
+      avisos.push(`modelo "${id}": a base está em y = ${m.min[1].toFixed(2)} (o chão é y = 0)`);
+    }
+    if (m.altura > 14 || m.raio > 9) {
+      avisos.push(`modelo "${id}": grande demais para a vila (${m.largura.toFixed(1)} x ${m.altura.toFixed(1)})`);
+    }
+  }
+  if (cenas.length > 0 && ids.length === 0) {
+    avisos.push('cinema sem "modelos": as cenas só terão o chão, o céu e os totens com a arte 2D');
+  }
+  if (cenas.length > 0 && !tema.mundo) {
+    avisos.push('cinema sem "mundo": o cenário das cenas é só o chão e o elenco de cada uma');
+  }
+  // Duas cenas no mesmo gatilho (para a mesma casa): a tela toca uma por ação; a segunda espera a próxima.
+  const porGatilho = new Map<string, string>();
+  for (const cena of cenas) {
+    const chave = `${JSON.stringify(cena.quando)}|${cena.casa ?? ""}`;
+    const antes = porGatilho.get(chave);
+    if (antes) {
+      avisos.push(`cinema: "${antes}" e "${cena.id}" têm o mesmo gatilho: a segunda só toca na ação seguinte`);
+    } else porGatilho.set(chave, cena.id);
+  }
+  for (const cena of cenas) {
+    // "construir" só faz sentido quando a construção nasce no mesmo momento da cena.
+    for (const acao of cena.acoes) {
+      if (acao.tipo !== "construir") continue;
+      const construcao = tema.mundo?.construcoes.find((c) => c.id === acao.quem);
+      if (construcao && JSON.stringify(construcao.quando) !== JSON.stringify(cena.quando)) {
+        avisos.push(
+          `cinema "${cena.id}": "construir" em "${acao.quem}", mas o gatilho dela é outro (na faixa 2D ela nasce em outro momento)`,
+        );
+      }
+    }
+    const sobra = cena.legendas.filter((l, i) => cena.legendas.some((o, j) => j > i && o.de < l.ate)).length;
+    if (sobra > 0) avisos.push(`cinema "${cena.id}": legendas com janelas sobrepostas (vale a que começou por último)`);
+  }
+  return avisos;
 }
 
 export async function validarTemaLocal(avaliador: string, baseDir: string = process.cwd()): Promise<ValidacaoDoTema> {
@@ -132,6 +210,8 @@ export async function validarTemaLocal(avaliador: string, baseDir: string = proc
       avisos.push(`jornal: marcador {${m}} desconhecido (na tela ele some)`);
     }
   }
+
+  for (const aviso of avisosDo3d(tema)) avisos.push(aviso);
 
   // Artes: as do tema local por cima das neutras.
   const artes = artesNeutras();

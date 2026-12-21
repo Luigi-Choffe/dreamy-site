@@ -332,7 +332,7 @@ async function main() {
   const ong = fim.locator("#ong-da-temporada");
   if (await ong.count()) {
     await ong.fill("ONG de exemplo");
-    await fim.getByRole("button", { name: "Guardar" }).click();
+    await fim.getByRole("button", { name: "Salvar" }).click();
     await p.waitForTimeout(800);
   }
   const certificado = p.locator("[data-certificado]");

@@ -319,6 +319,6 @@ export async function gravarTemporadaAction(formData: FormData): Promise<Resulta
   } catch (err) {
     if (isNextControlFlow(err)) throw err;
     logger.warn("outbound.calibrar.temporada_falhou", { error: err instanceof Error ? err.message : String(err) });
-    return { ok: false, error: "Não deu para guardar o progresso agora. A temporada segue e tenta de novo." };
+    return { ok: false, error: "Não deu para salvar o progresso agora. A temporada segue e tenta de novo." };
   }
 }

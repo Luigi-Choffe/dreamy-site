@@ -15,6 +15,23 @@ const nadaParaOuvir = () => () => {};
 const FOCAVEIS =
   'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** O Tab dá a volta dentro da caixa: do último focável para o primeiro, e o contrário com Shift. */
+export function prenderTab(e: { shiftKey: boolean; preventDefault: () => void }, caixa: HTMLElement) {
+  const focaveis = [...caixa.querySelectorAll<HTMLElement>(FOCAVEIS)].filter(
+    (el) => el.offsetParent !== null || el === document.activeElement,
+  );
+  if (focaveis.length === 0) return;
+  const primeiro = focaveis[0] as HTMLElement;
+  const ultimo = focaveis[focaveis.length - 1] as HTMLElement;
+  if (e.shiftKey && document.activeElement === primeiro) {
+    e.preventDefault();
+    ultimo.focus();
+  } else if (!e.shiftKey && (document.activeElement === ultimo || !caixa.contains(document.activeElement))) {
+    e.preventDefault();
+    primeiro.focus();
+  }
+}
+
 export function JanelaDaTemporada({
   rotuloId,
   aoFechar,
@@ -77,20 +94,7 @@ export function JanelaDaTemporada({
           fecharRef.current();
           return;
         }
-        if (e.key !== "Tab" || !caixa.current) return;
-        const focaveis = [...caixa.current.querySelectorAll<HTMLElement>(FOCAVEIS)].filter(
-          (el) => el.offsetParent !== null || el === document.activeElement,
-        );
-        if (focaveis.length === 0) return;
-        const primeiro = focaveis[0] as HTMLElement;
-        const ultimo = focaveis[focaveis.length - 1] as HTMLElement;
-        if (e.shiftKey && document.activeElement === primeiro) {
-          e.preventDefault();
-          ultimo.focus();
-        } else if (!e.shiftKey && document.activeElement === ultimo) {
-          e.preventDefault();
-          primeiro.focus();
-        }
+        if (e.key === "Tab" && caixa.current) prenderTab(e, caixa.current);
       }}
     >
       <div ref={caixa} className={cn("w-full min-w-0", className)}>

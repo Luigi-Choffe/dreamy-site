@@ -36,10 +36,10 @@ export interface EstadoDoMundo {
   recolhida?: boolean;
 }
 
-export const BARRAS_INICIAIS: BarrasDoMorador = Object.freeze({ fome: 80, carinho: 60 });
+export const BARRAS_INICIAIS: BarrasDoMorador = Object.freeze({ fome: 90, carinho: 75 });
 /** Quanto cada coisa mexe nas barras. A fome e o carinho descem por CARTA, nunca pelo relógio. */
 export const REGRAS_DAS_BARRAS = Object.freeze({
-  fomePorCarta: -7,
+  fomePorCarta: -5,
   carinhoPorCarta: -2,
   porcao: 40,
   carinho: 30,
@@ -244,7 +244,7 @@ export type Humor = "alto" | "medio" | "baixo";
 export function humorDe(barras: BarrasDoMorador | undefined): Humor {
   if (!barras) return "alto";
   const media = (barras.fome + barras.carinho) / 2;
-  return media >= 66 ? "alto" : media >= 33 ? "medio" : "baixo";
+  return media >= 60 ? "alto" : media >= 30 ? "medio" : "baixo";
 }
 
 /** O humor do mundo inteiro (o do mascote): a média de quem tem barras. */

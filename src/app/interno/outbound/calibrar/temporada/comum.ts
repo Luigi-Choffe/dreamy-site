@@ -6,6 +6,11 @@ import { useSyncExternalStore } from "react";
 
 export const FOCO = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
+/** O alvo está dentro de uma cutscene (a camada mais alta da tela)? Quem prende o foco por baixo cede a ela. */
+export function naCutscene(alvo: EventTarget | null): boolean {
+  return alvo instanceof Element && alvo.closest("[data-cinema]") !== null;
+}
+
 export function useMovimentoReduzido(): boolean {
   return useSyncExternalStore(
     (cb) => {
@@ -59,6 +64,8 @@ export interface LugarDaReacao {
   top?: number;
   /** Base: distância do pé da janela até o pé do cartão. */
   bottom?: number;
+  /** Lateral com o mundo na tela: cartão deitado e baixo, preso por baixo logo acima do mundo. */
+  compacto?: boolean;
 }
 
 const LARGURA_LATERAL = 300;
@@ -72,6 +79,18 @@ export function lugarSeguro(ancora: Element | null): LugarDaReacao {
   if (c && vw - c.right >= LARGURA_LATERAL + 40) {
     const a = ancora?.getBoundingClientRect();
     const centro = a ? a.top + a.height / 2 : vh / 2;
+    // Com o mundo no pé da coluna de apoio, a reação pousa logo acima dele, deitada e baixa: não
+    // cobre o mundo (a construção nasce ali na mesma hora) nem o painel da carta que ela está lendo.
+    const mundo = document.querySelector('[data-faixa-do-mundo="lateral"]')?.getBoundingClientRect();
+    if (mundo && mundo.height > 0) {
+      return {
+        modo: "lateral",
+        left: mundo.left,
+        largura: mundo.width,
+        bottom: Math.max(16, vh - mundo.top + 10),
+        compacto: true,
+      };
+    }
     const top = Math.min(Math.max(centro - 120, 16), vh - 280);
     return { modo: "lateral", left: c.right + 28, largura: LARGURA_LATERAL, top };
   }

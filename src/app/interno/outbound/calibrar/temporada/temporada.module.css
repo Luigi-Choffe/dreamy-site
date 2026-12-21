@@ -591,6 +591,14 @@
   gap: 0.5rem;
   padding: 0.6rem 0.85rem 0.6rem 0.5rem;
 }
+/* Com o mundo no pé da coluna de apoio: a reação lateral fica deitada e baixa, logo acima dele. */
+.cartaoCompacto {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem 0.55rem 0.45rem;
+}
+
 @media (max-width: 40rem) {
   .cantoDaCena {
     right: 0.75rem;

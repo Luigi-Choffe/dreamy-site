@@ -49,12 +49,16 @@ import {
   MarCompleto,
   MorkVestido,
 } from "./fase3";
+import { prenderTab } from "./janela";
 import { ConviteDoJornal, type NumerosDoLote } from "./jornal";
 import { MapaDasCartas, type ItemDoMapa } from "./mapa";
+import { CinemaNaTela, usePreCargaDoCinema } from "./cinema";
 import { ParaquedasNaTela } from "./paraquedas";
+import { MundoNaTelaFinal } from "./mundo";
 import { QuadroDeInvestigacao } from "./quadro";
 import { BotaoDoDiario, DiarioNaTelaFinal } from "./roteiro";
 import { AlbumDeSelos, SeloDesenhadoNaTela } from "./selo";
+import { SeletorDaCasa } from "./seletor";
 import s from "./temporada.module.css";
 
 const nadaParaOuvir = () => () => {};
@@ -149,6 +153,8 @@ export interface ContagemDoLote {
   reescritas: number;
   /** A carta em que ela está. */
   posicao?: number;
+  /** Cartas já FECHADAS (nota dada e "Próxima" dado): o mundo é derivado delas. */
+  fechadas?: number;
 }
 
 export interface Temporada {
@@ -192,6 +198,13 @@ export interface Temporada {
   fecharCharada: () => void;
   /** Roteiro: há cena própria esperando a vez (depois da reação, do selo e do bastão). */
   cenaPendente: boolean;
+  /** Cinema: a cutscene (id) da vez: depois da reação, antes do selo, do bastão e das cenas (null = nenhuma). */
+  cinema: string | null;
+  fecharCinema: () => void;
+  /** Cartas do lote. */
+  total: number;
+  /** As contagens do lote como a tela informou por último (para ler em cliques e efeitos, não no desenho). */
+  contagem: () => ContagemDoLote & { total: number };
 }
 
 export function useTemporada({
@@ -230,7 +243,10 @@ export function useTemporada({
   // Roteiro: cenas próprias esperando a vez, e o que as faz esperar (lido fora do render, em cliques e relógios).
   const cenasPendentes = useRef<Array<{ item: ReacaoNaTela; anuncio: string }>>([]);
   const [cenaPendente, setCenaPendente] = useState(false);
-  const espera = useRef({ selo: false, bastao: false });
+  const espera = useRef({ selo: false, bastao: false, cinema: false });
+  // Cinema: as cutscenes disparadas, na ordem; uma por ação (a tela toca a da vez quando a reação sai).
+  const cinemaFila = useRef<string[]>([]);
+  const [cinema, setCinema] = useState<string | null>(null);
   const contagemRef = useRef<ContagemDoLote>({ avaliadas: 0, reescritas: 0 });
 
   // Grava em segundo plano, agrupando cliques seguidos (nada recarrega).
@@ -296,7 +312,7 @@ export function useTemporada({
 
   /** Solta a próxima cena própria, se nada mais estiver na vez (reação, selo, bastão). */
   const soltar = useCallback(() => {
-    if (atualRef.current || espera.current.selo || espera.current.bastao) return;
+    if (atualRef.current || espera.current.selo || espera.current.bastao || espera.current.cinema) return;
     const proxima = cenasPendentes.current.shift();
     setCenaPendente(cenasPendentes.current.length > 0);
     if (!proxima) return;
@@ -326,6 +342,7 @@ export function useTemporada({
           nome,
           reescritas: c.reescritas,
           ...(c.posicao ? { posicao: c.posicao } : {}),
+          ...(c.fechadas !== undefined ? { fechadas: c.fechadas } : {}),
           agora: new Date(),
         },
         carregado.tema,
@@ -336,10 +353,31 @@ export function useTemporada({
         setEstado(r.estado);
         salvar(r.estado);
       }
+      // Cinema: uma cutscene por ação. A de `casa` vem primeiro (toca logo depois da escolha); se duas casam,
+      // a segunda espera a próxima ação.
+      if (r.cinema) {
+        const daCasa = (id: string) => {
+          const c = carregado.tema.cinema?.cenas.find((x) => x.id === id);
+          return Boolean(c && "casa" in c.quando);
+        };
+        cinemaFila.current.push(...r.cinema.filter(daCasa), ...r.cinema.filter((id) => !daCasa(id)));
+      }
+      if (!espera.current.cinema) {
+        const daVez = cinemaFila.current.shift();
+        if (daVez) {
+          espera.current.cinema = true;
+          setCinema(daVez);
+        }
+      }
       const cena = r.cena;
       const temReacao = Boolean(r.reacao || r.fala);
       // A cena própria que já aparece agora é anunciada junto; a que espera, quando chegar a vez dela.
-      const cenaJa = Boolean(cena?.propria) && !temReacao && !espera.current.selo && !espera.current.bastao;
+      const cenaJa =
+        Boolean(cena?.propria) &&
+        !temReacao &&
+        !espera.current.selo &&
+        !espera.current.bastao &&
+        !espera.current.cinema;
       const dito = [r.anuncio, cenaJa ? cena?.anuncio : ""].filter(Boolean).join(" ");
       if (dito) setAnuncio(dito);
       if (r.oferecerPausa) setPausa(true);
@@ -409,6 +447,19 @@ export function useTemporada({
           setCenaPendente(true);
         }
       }
+      // Mundo: a construção nasce na faixa JUNTO da reação, fora da fila. A fala dela só usa o balão do
+      // MORK se ele estiver livre (sem reação, cena ou fila); ocupado, a fala é descartada, a construção não.
+      const dita = r.construiu?.findLast((c) => c.fala)?.fala;
+      if (dita && !temReacao && !cena && !atualRef.current && fila.current.length === 0) {
+        mostrar({
+          chave: (chave.current += 1),
+          prioridade: PRIORIDADE.fala,
+          mork: false,
+          lugar,
+          fala: dita,
+          novas: [],
+        });
+      }
     },
     [salvar, total, nome, carregado.tema, mostrar],
   );
@@ -465,7 +516,7 @@ export function useTemporada({
       const selo = carregado.tema.selo;
       mudar(
         (e) => ({ ...e, selos: guardarSelo(e.selos, { letterId, d, em: new Date().toISOString() }) }),
-        `Selo guardado${selo ? ` no ${selo.nomeDoAlbum}` : ""}.`,
+        `Selo salvo${selo ? ` no ${selo.nomeDoAlbum}` : ""}.`,
       );
     },
     [seloPara, carregado.tema.selo, mudar],
@@ -508,6 +559,22 @@ export function useTemporada({
     charada,
     fecharCharada: () => setCharada(null),
     cenaPendente,
+    cinema,
+    fecharCinema: () => {
+      // Logo em seguida só a de abertura (ela mesma espera a apresentação acabar); as outras, a próxima ação.
+      const proxima = cinemaFila.current[0];
+      const cenaDaProxima = carregado.tema.cinema?.cenas.find((x) => x.id === proxima);
+      if (proxima && cenaDaProxima && "abertura" in cenaDaProxima.quando) {
+        cinemaFila.current.shift();
+        setCinema(proxima);
+        return;
+      }
+      espera.current.cinema = false;
+      setCinema(null);
+      soltar();
+    },
+    total,
+    contagem: () => ({ ...contagemRef.current, total }),
   };
   return { temporada, atual, anuncio, reduzido };
 }
@@ -549,6 +616,13 @@ export function CamadaDaTemporada({
   );
   // A charada abre sozinha: se ela está escrevendo (comentário, reescrita), espera o campo perder o foco.
   const digitando = useDigitando();
+  usePreCargaDoCinema(Boolean(temporada.carregado.tema.cinema));
+  // Cinema: a cutscene da vez toca depois da reação e antes de tudo o mais. A de `casa` não espera a
+  // apresentação acabar (toca logo depois da escolha); as outras, sim.
+  const cenaDoCinema = temporada.cinema
+    ? temporada.carregado.tema.cinema?.cenas.find((x) => x.id === temporada.cinema)
+    : undefined;
+  const cinemaNaTela = Boolean(cenaDoCinema && !atual && !digitando && (!emEspera || "casa" in cenaDoCinema.quando));
   return (
     <>
       <p aria-live="polite" className="sr-only">
@@ -557,14 +631,25 @@ export function CamadaDaTemporada({
       {montado && atual ? (
         <ReacaoNaCamada atual={atual} temporada={temporada} reduzido={reduzido} semLateral={semLateral} />
       ) : null}
-      {/* Uma coisa por vez: a reação, o selo, o bastão, a cena que esperava, a charada e, por fim, o paraquedas. */}
-      {montado && !emEspera && !atual && temporada.seloPara ? <SeloDesenhadoNaTela temporada={temporada} /> : null}
-      {montado && !emEspera && !atual && !temporada.seloPara && temporada.bastao ? (
+      {/* Uma coisa por vez: a reação, a cutscene, o selo, o bastão, a cena que esperava, a charada e, por fim, o paraquedas. */}
+      {montado && cinemaNaTela && cenaDoCinema ? (
+        <CinemaNaTela
+          key={cenaDoCinema.id}
+          temporada={temporada}
+          cena={cenaDoCinema}
+          aoFechar={temporada.fecharCinema}
+        />
+      ) : null}
+      {montado && !emEspera && !atual && !temporada.cinema && temporada.seloPara ? (
+        <SeloDesenhadoNaTela temporada={temporada} />
+      ) : null}
+      {montado && !emEspera && !atual && !temporada.cinema && !temporada.seloPara && temporada.bastao ? (
         <BastaoNaTela temporada={temporada} />
       ) : null}
       {montado &&
       !emEspera &&
       !atual &&
+      !temporada.cinema &&
       !temporada.seloPara &&
       !temporada.bastao &&
       !temporada.cenaPendente &&
@@ -580,6 +665,7 @@ export function CamadaDaTemporada({
       {montado &&
       !emEspera &&
       !atual &&
+      !temporada.cinema &&
       !temporada.seloPara &&
       !temporada.bastao &&
       !temporada.cenaPendente &&
@@ -654,7 +740,8 @@ function CartaoDaReacao({
   /** Cena sem margem nem barra na tela: cartão fixo no canto de baixo, deitado como na faixa. */
   noCanto?: boolean;
 }) {
-  const lateral = r.lugar.modo === "lateral" && !noCanto;
+  const compacto = r.lugar.modo === "lateral" && !noCanto && r.lugar.compacto === true;
+  const lateral = r.lugar.modo === "lateral" && !noCanto && !compacto;
   // A cena tem fala longa e o cartão cresce: perto do pé da janela ele é preso por baixo (cresce para
   // cima) em vez de pelo topo, para nunca passar da borda.
   const topo = r.lugar.top ?? 16;
@@ -675,9 +762,13 @@ function CartaoDaReacao({
   return (
     <div
       {...(r.cena ? { "data-cena": r.cena } : {})}
-      className={cn(s.cartao, noCanto ? s.cartaoCanto : lateral ? s.cartaoLateral : s.cartaoFaixa)}
+      className={cn(
+        s.cartao,
+        noCanto ? s.cartaoCanto : compacto ? s.cartaoCompacto : lateral ? s.cartaoLateral : s.cartaoFaixa,
+      )}
       style={{
         ...(lateral ? { left: r.lugar.left, width: r.lugar.largura, ...alturaLateral } : {}),
+        ...(compacto ? { left: r.lugar.left, width: r.lugar.largura, bottom: r.lugar.bottom } : {}),
         borderColor: `${cores.acento}33`,
         ["--vida" as string]: `${duracaoDe(r)}ms`,
       }}
@@ -862,6 +953,8 @@ export function CantinhoDaTemporada({
   const feliz = temporada.felizAte > agora;
   const b = tema.bichinhos;
   const d = tema.doacao;
+  // Com o mundo, os bichinhos ligados a um morador moram na faixa viva (não ficam parados aqui).
+  const moramNoMundo = Boolean(tema.mundo?.moradores.some((x) => x.bichinho !== undefined));
 
   useEffect(() => {
     if (temporada.felizAte <= Date.now()) return;
@@ -921,7 +1014,7 @@ export function CantinhoDaTemporada({
       {batizando ? <BatizarBichinhos temporada={temporada} aoFechar={() => setBatizando(false)} /> : null}
 
       <div className="flex flex-wrap items-end gap-x-5 gap-y-3 px-4 pt-3 pb-3 sm:px-5">
-        {b ? (
+        {b && !moramNoMundo ? (
           <div className={cn("flex shrink-0 items-end gap-1", feliz && s.pula)}>
             {b.artes.map((a, i) => (
               <span key={a.arte} className="flex flex-col items-center">
@@ -1156,14 +1249,30 @@ export function AberturaDaTemporada({
   const casas = tema.casas ?? [];
   const [fase, setFase] = useState<"envelope" | "carta">("envelope");
   const [casa, setCasa] = useState<string | null>(null);
+  // Com `abertura.seletor`, a casa sai de um ritual; os botões de sempre ficam para "escolher outra" e "pular".
+  const temSeletor = Boolean(tema.abertura.seletor) && casas.length > 0;
+  const [ritual, setRitual] = useState(temSeletor);
   const abrirRef = useRef<HTMLButtonElement>(null);
   const tituloRef = useRef<HTMLHeadingElement>(null);
+  const comecarRef = useRef<HTMLButtonElement>(null);
+  const casasRef = useRef<HTMLDivElement>(null);
+  const caixaRef = useRef<HTMLDivElement>(null);
   const valores = { nome, total };
 
   useEffect(() => {
     if (fase === "envelope") abrirRef.current?.focus({ preventScroll: true });
     else tituloRef.current?.focus({ preventScroll: true });
   }, [fase]);
+
+  // Saiu do ritual: com a casa aceita, o foco vai para o botão de começar; sem ela, para as casas.
+  const saiuDoRitual = temSeletor && !ritual;
+  useEffect(() => {
+    if (!saiuDoRitual) return;
+    if (casa) comecarRef.current?.focus({ preventScroll: true });
+    else casasRef.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    // Só na saída do ritual: escolher outra casa depois não rouba o foco.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saiuDoRitual]);
 
   const escolhida = casas.find((c) => c.id === casa);
   const acento = escolhida?.acento ?? tema.paleta.acento;
@@ -1173,7 +1282,13 @@ export function AberturaDaTemporada({
       role="dialog"
       aria-modal="true"
       aria-labelledby="temporada-titulo"
+      ref={caixaRef}
       className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-[rgb(20_16_28/0.55)] px-4 py-8 backdrop-blur-sm"
+      onKeyDown={(e) => {
+        // As teclas ficam na abertura (nada de atalho do Calibrador por baixo) e o Tab dá a volta aqui dentro.
+        e.stopPropagation();
+        if (e.key === "Tab" && caixaRef.current) prenderTab(e, caixaRef.current);
+      }}
     >
       {fase === "envelope" ? (
         <div className={cn("flex flex-col items-center gap-6 text-center", s.entra)}>
@@ -1234,12 +1349,25 @@ export function AberturaDaTemporada({
               {preencher(tema.abertura.titulo, valores)}
             </h2>
             <p className="mt-4 text-small leading-relaxed text-[#4a3f2a]">{preencher(tema.abertura.texto, valores)}</p>
-            {casas.length > 0 ? (
+            {ritual ? (
+              <SeletorDaCasa
+                carregado={carregado}
+                nome={nome}
+                aoAceitar={(id) => {
+                  setCasa(id);
+                  setRitual(false);
+                }}
+                aoEscolherAMao={() => {
+                  setCasa(null);
+                  setRitual(false);
+                }}
+              />
+            ) : casas.length > 0 ? (
               <fieldset className="mt-5">
                 <legend className="text-xs font-bold tracking-wide text-[#6f5a2e] uppercase">
                   {tema.abertura.legendaCasas ?? "Escolha"}
                 </legend>
-                <div className="mt-2 grid grid-cols-2 gap-2">
+                <div ref={casasRef} className="mt-2 grid grid-cols-2 gap-2">
                   {casas.map((c) => {
                     const ativa = casa === c.id;
                     return (
@@ -1270,6 +1398,7 @@ export function AberturaDaTemporada({
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
               <p className="text-[0.7rem] text-[#8a7a58]">{preencher(tema.abertura.rodape, valores)}</p>
               <button
+                ref={comecarRef}
                 type="button"
                 disabled={!pronto}
                 onClick={(e) => pronto && aoComecar(escolhida?.id, e.currentTarget)}
@@ -1438,7 +1567,7 @@ export function FinalDaTemporada({
                     )}
                     style={{ background: cores.acento }}
                   >
-                    {estado.ong && estado.ong === ong.trim() ? "Guardada" : "Guardar"}
+                    {estado.ong && estado.ong === ong.trim() ? "Salva" : "Salvar"}
                   </button>
                 </form>
               </div>
@@ -1449,6 +1578,7 @@ export function FinalDaTemporada({
 
       {tema.bastao && fechou ? <MarCompleto temporada={temporada} /> : null}
       {fechou && tema.bichinhos?.nomes ? <CertificadoDeAdocao temporada={temporada} kg={kg} /> : null}
+      {tema.mundo ? <MundoNaTelaFinal temporada={temporada} fechadas={avaliadas} total={total} /> : null}
       {tema.roteiro ? <DiarioNaTelaFinal temporada={temporada} total={total} kg={kg} /> : null}
       {fechou && tema.jornal && numeros ? (
         <ConviteDoJornal temporada={temporada} avaliadas={avaliadas} total={total} kg={kg} numeros={numeros} />

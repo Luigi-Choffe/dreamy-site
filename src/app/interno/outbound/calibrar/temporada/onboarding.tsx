@@ -39,7 +39,7 @@ import {
 import { MOTIVOS_AVALIACAO } from "@/lib/outbound/types";
 import { cn } from "@/lib/utils/cn";
 import { MorkCrt } from "../../mork-crt";
-import { FOCO, useMovimentoReduzido } from "./comum";
+import { FOCO, naCutscene, useMovimentoReduzido } from "./comum";
 import type { Temporada } from "./motor-cliente";
 import o from "./onboarding.module.css";
 
@@ -188,7 +188,8 @@ function Palco({
     }, 30);
     const segurar = (e: FocusEvent) => {
       const c = caixa.current;
-      if (c && e.target instanceof Node && !c.contains(e.target)) {
+      // Uma cutscene por cima fica com o foco até sair (ela devolve o foco a quem pediu por último).
+      if (c && e.target instanceof Node && !c.contains(e.target) && !naCutscene(e.target)) {
         c.querySelector<HTMLElement>("[data-foco-inicial]")?.focus({ preventScroll: true });
       }
     };
@@ -852,7 +853,9 @@ function TourGuiado({
   useEffect(() => {
     const segurar = (e: FocusEvent) => {
       const d = dicaRef.current;
-      if (d && e.target instanceof Node && !d.contains(e.target)) tituloRef.current?.focus({ preventScroll: true });
+      if (d && e.target instanceof Node && !d.contains(e.target) && !naCutscene(e.target)) {
+        tituloRef.current?.focus({ preventScroll: true });
+      }
     };
     document.addEventListener("focusin", segurar);
     return () => document.removeEventListener("focusin", segurar);

@@ -63,6 +63,7 @@ import {
   type Temporada,
 } from "./temporada/motor-cliente";
 import { ModoEditora } from "./temporada/fase3";
+import { FaixaDoMundo } from "./temporada/mundo";
 import { ComoUsar, PassoDoOnboardingNaTela, useOnboarding, valoresDoOnboarding } from "./temporada/onboarding";
 import { gravarAvaliacoesAction, type ResultadoDaGravacao } from "./actions";
 import { chaveDoLote, memoriaLocal, type VersaoGuardada } from "./memoria-local";
@@ -614,8 +615,8 @@ function Editor({
         <p className="font-display text-body font-bold text-foreground">{titulo}</p>
         <p className="text-xs text-foreground-muted">
           {toque
-            ? "Mostre como este toque deveria ser. Só o corpo muda; o rascunho fica guardado enquanto você escreve."
-            : "É o sinal mais rico para o NIX: mostre como a carta deveria ser. O rascunho fica guardado enquanto você escreve."}
+            ? "Mostre como este toque deveria ser. Só o corpo muda; o rascunho fica salvo enquanto você escreve."
+            : "É o sinal mais rico para o NIX: mostre como a carta deveria ser. O rascunho fica salvo enquanto você escreve."}
         </p>
       </div>
       <div className="px-5 py-4 sm:px-8 sm:py-5">
@@ -1399,13 +1400,17 @@ export function Calibrador({
 
   // A temporada guarda as contagens de agora (para o que acontece sem clique na carta: charada, volta).
   const contarNaTemporada = temporada.contar;
+  // Cartas FECHADAS (nota dada e "Próxima" dado): a carta da tela com veredito ainda não conta. É a base do mundo.
+  const fechadas = Math.max(0, doacao.avaliadas - (atual && !fluxo.resumo && rascunho.veredito ? 1 : 0));
+  const mundoNaTela = temporadaAtiva && Boolean(temporada.carregado.tema.mundo);
   useEffect(() => {
     contarNaTemporada({
       avaliadas: doacao.avaliadas,
       reescritas: doacao.reescritas,
       posicao: Math.min(posicao, total),
+      fechadas,
     });
-  }, [contarNaTemporada, doacao.avaliadas, doacao.reescritas, posicao, total]);
+  }, [contarNaTemporada, doacao.avaliadas, doacao.reescritas, posicao, total, fechadas]);
 
   const tituloRef = useRef<HTMLHeadingElement>(null);
   const proximaRef = useRef<HTMLButtonElement>(null);
@@ -2126,7 +2131,8 @@ export function Calibrador({
                 data-tour="veredito"
                 className="fixed inset-x-0 bottom-0 z-20 border-t border-border-strong/60 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_-16px_rgb(11_11_12/0.25)] lg:sticky lg:inset-x-auto lg:bottom-4 lg:z-10 lg:mt-4 lg:rounded-2xl lg:border lg:border-border-strong/60 lg:p-3 lg:shadow-lg"
               >
-                {/* Temporada no estreito: a faixa da reação entra aqui, acima dos botões. */}
+                {/* Temporada no estreito: o mundo, compacto e sempre à vista, e a faixa da reação, acima dos botões. */}
+                {mundoNaTela ? <FaixaDoMundo temporada={temporada} fechadas={fechadas} total={total} compacta /> : null}
                 {temporadaAtiva ? <div data-faixa-temporada="" /> : null}
                 {rascunho.veredito === null ? (
                   <div>
@@ -2438,6 +2444,8 @@ export function Calibrador({
             )}
             {/* Temporada (fase 2): no desktop o paraquedas pousa no pé da coluna, depois do que ajuda a julgar. */}
             {temporadaAtiva ? <div data-paraquedas-lateral="" className="empty:hidden" /> : null}
+            {/* Temporada: o mundo, preso ao pé da coluna de apoio (sempre à vista, sem tirar espaço da carta). */}
+            {mundoNaTela ? <FaixaDoMundo temporada={temporada} fechadas={fechadas} total={total} /> : null}
           </aside>
         </div>
       )}

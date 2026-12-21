@@ -60,13 +60,20 @@ async function main() {
   const marcos = new Set(tema.marcos.map((m) => m.cartas));
 
   await mkdir(out, { recursive: true });
-  const b = await chromium.launch();
+  // Tema com 3D: no Mac, o WebGL usa a placa de vídeo (por software, uma cutscene entrando segura a página).
+  const b = await chromium.launch({
+    args: process.platform === "darwin" ? ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] : [],
+  });
   const ctx = await b.newContext({
     viewport: { width: largura, height: altura },
     deviceScaleFactor: 2,
     hasTouch: largura === 390,
   });
   const p = await ctx.newPage();
+  // Tema com `cinema`: as cutscenes têm roteiro próprio (temporada-cinema-shots.ts); aqui são puladas ao entrar.
+  await p.addInitScript(
+    `setInterval(() => document.querySelectorAll("[data-cinema-pular]").forEach((b) => b.click()), 200)`,
+  );
   p.setDefaultTimeout(12_000);
   const erros: string[] = [];
   p.on("pageerror", (e) => erros.push(`pageerror: ${e.message}`));
@@ -202,6 +209,9 @@ async function main() {
   await abertura.getByRole("button").first().waitFor({ timeout: 30_000 });
   await abertura.getByRole("button").first().click();
   await p.waitForTimeout(400);
+  // Com `abertura.seletor` no tema, o ritual vem antes dos botões: este roteiro pula direto para eles.
+  const pularSeletor = abertura.locator("[data-seletor-pular]");
+  if (await pularSeletor.count()) await pularSeletor.click();
   const casas = abertura.locator("fieldset button");
   if (await casas.count()) await casas.first().click();
   await abertura.getByRole("button").last().click();
@@ -320,15 +330,22 @@ async function main() {
   conferir(noFim === new Set(vistas).size, `o diário da tela final tem as ${noFim} cenas vistas`);
   conferir(!/\{\w*\}/.test(limpo(await fim.textContent())), "a tela final (recado, diário) não tem marcador cru");
   await foto(p, "diario-na-tela-final", 500);
-  const recolher = diarioFinal.getByRole("button");
+  // O botão de recolher (as cutscenes vistas também têm botão ali: o de ver de novo).
+  const recolher = diarioFinal.locator("button[aria-expanded]");
   await recolher.click();
   conferir((await diarioFinal.locator("[data-cena-do-diario]").count()) === 0, "o diário da tela final recolhe");
   await recolher.click();
   await p.evaluate(() => window.scrollTo(0, 0));
   await p.waitForTimeout(300);
   n += 1;
-  await p.screenshot({ path: path.join(out, `${String(n).padStart(2, "0")}-final-inteira.png`), fullPage: true });
-  log("print final-inteira");
+  const inteira = path.join(out, `${String(n).padStart(2, "0")}-final-inteira.png`);
+  // Página muito alta (celular, com a placa de vídeo): a captura inteira pode não caber; aí vale só a tela.
+  const coube = await p
+    .screenshot({ path: inteira, fullPage: true })
+    .then(() => true)
+    .catch(() => false);
+  if (!coube) await p.screenshot({ path: inteira });
+  log(coube ? "print final-inteira" : "print final-inteira (só a tela: a página inteira não coube na captura)");
 
   const convite = fim.locator("[data-convite-do-jornal]");
   if (await convite.count()) {

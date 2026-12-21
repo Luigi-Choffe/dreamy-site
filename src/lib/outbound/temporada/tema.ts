@@ -101,6 +101,84 @@ export const quandoDoMundoSchema = z.union(
 );
 export type QuandoDoMundo = z.infer<typeof quandoDoMundoSchema>;
 
+/* ─── 3D low poly: modelos feitos de primitivas ───────────────────────────── */
+
+/** Um ponto ou uma medida em 3D: [x, y, z], com y para cima. Unidade livre (pense em metros). */
+const vetor3 = z.tuple([z.number().min(-500).max(500), z.number().min(-500).max(500), z.number().min(-500).max(500)]);
+const medida3 = z.tuple([z.number().min(0).max(200), z.number().min(0).max(200), z.number().min(0).max(200)]);
+const fracao = z.number().min(0).max(1);
+
+export const FORMAS_3D = ["caixa", "cilindro", "cone", "esfera", "piramide", "prisma", "toro", "plano"] as const;
+export type Forma3D = (typeof FORMAS_3D)[number];
+export const ANIMACOES_DA_PECA = ["girar", "flutuar", "pulsar", "balancar"] as const;
+
+/** O que cada forma precisa ter (o resto é ignorado). */
+const CAMPOS_DA_FORMA: Record<Forma3D, ReadonlyArray<"tamanho" | "raio" | "altura" | "tubo">> = {
+  caixa: ["tamanho"],
+  plano: ["tamanho"],
+  prisma: ["tamanho"],
+  cilindro: ["raio", "altura"],
+  cone: ["raio", "altura"],
+  piramide: ["raio", "altura"],
+  esfera: ["raio"],
+  toro: ["raio", "tubo"],
+};
+
+export const pecaSchema = z
+  .object({
+    forma: z.enum(FORMAS_3D),
+    /** Caixa, plano e prisma: [largura x, altura y, profundidade z] (o plano ignora y). */
+    tamanho: medida3.optional(),
+    /** Cilindro, cone, pirâmide, esfera e toro. */
+    raio: z.number().positive().max(100).optional(),
+    /** Cilindro: raio do topo (padrão: o mesmo da base). */
+    raioTopo: z.number().min(0).max(100).optional(),
+    /** Cilindro, cone e pirâmide. */
+    altura: z.number().positive().max(200).optional(),
+    /** Lados do cilindro, do cone e da pirâmide (pirâmide: 3 a 12, padrão 4); na esfera e no toro, o detalhe. */
+    lados: z.number().int().min(3).max(24).optional(),
+    /** Toro: raio do tubo. */
+    tubo: z.number().positive().max(50).optional(),
+    /** Prisma: fração da altura que é parede reta antes das duas águas (padrão 0 = só o telhado). */
+    parede: z.number().min(0).max(0.95).optional(),
+    /** O CENTRO da peça, a partir da origem do modelo (centro da base, no chão). */
+    pos: vetor3.default([0, 0, 0]),
+    /** Graus, na ordem X, Y, Z. */
+    rot: vetor3.optional(),
+    cor: cor,
+    /** Brilho próprio: janela acesa, lampião (aparece de verdade à noite). */
+    emissivo: cor.optional(),
+    opacidade: z.number().min(0.05).max(1).optional(),
+    /** Movimento leve e contínuo da peça. */
+    anima: z
+      .object({
+        tipo: z.enum(ANIMACOES_DA_PECA),
+        eixo: z.enum(["x", "y", "z"]).default("y"),
+        /** flutuar: distância; pulsar: fração do tamanho; balancar: radianos. */
+        amplitude: z.number().min(0).max(10).default(0.2),
+        periodoMs: z.number().int().min(200).max(60_000).default(2400),
+      })
+      .optional(),
+  })
+  .superRefine((peca, ctx) => {
+    for (const campo of CAMPOS_DA_FORMA[peca.forma]) {
+      if (peca[campo] === undefined) {
+        ctx.addIssue({ code: "custom", path: [campo], message: `a forma "${peca.forma}" precisa de "${campo}"` });
+      }
+    }
+    if (peca.forma === "piramide" && peca.lados !== undefined && peca.lados > 12) {
+      ctx.addIssue({ code: "custom", path: ["lados"], message: "pirâmide: de 3 a 12 lados" });
+    }
+  });
+export type PecaDoModelo = z.infer<typeof pecaSchema>;
+
+export const modeloSchema = z.object({
+  /** Multiplica o modelo inteiro (padrão 1). */
+  escala: z.number().min(0.05).max(20).optional(),
+  pecas: z.array(pecaSchema).min(1).max(48),
+});
+export type ModeloDoTema = z.infer<typeof modeloSchema>;
+
 export const CAMADAS_DO_MUNDO = ["fundo", "meio", "frente"] as const;
 export const TIPOS_DE_MORADOR = ["anda", "voa", "parado"] as const;
 
@@ -116,6 +194,10 @@ export const construcaoSchema = z.object({
   quando: quandoDoMundoSchema,
   /** Só existe se esta for a casa escolhida (id de `casas`). */
   casa: idSimples.optional(),
+  /** 3D: id de `modelos`. Sem ele, a construção aparece no diorama como um totem com a arte 2D. */
+  modelo: idSimples.optional(),
+  /** 3D: onde ela fica, [x, z] a partir do centro da praça. Sem ele, o motor distribui. */
+  lote: z.tuple([z.number().min(-200).max(200), z.number().min(-200).max(200)]).optional(),
   /** O que o MORK diz quando ela fica pronta (só se ele estiver livre). */
   fala: texto(160).optional(),
 });
@@ -139,6 +221,8 @@ export const moradorSchema = z.object({
   bichinho: z.number().int().min(0).max(2).optional(),
   /** Balõezinhos de pensamento, de vez em quando. */
   falas: z.array(texto(60)).max(6).optional(),
+  /** 3D: id de `modelos`. Sem ele, o morador aparece no diorama como um totem com a arte 2D. */
+  modelo: idSimples.optional(),
 });
 export type MoradorDoTema = z.infer<typeof moradorSchema>;
 
@@ -174,6 +258,148 @@ export const seletorSchema = z.object({
   pular: texto(30),
 });
 export type SeletorDoTema = z.infer<typeof seletorSchema>;
+
+/* ─── Cinema: cutscenes em 3D ─────────────────────────────────────────────── */
+
+/** Os gatilhos do mundo, mais `{ casa: true }`: logo depois de a casa ser confirmada. */
+export const quandoDoCinemaSchema = z.union(
+  [
+    z.strictObject({ cartas: z.number().int().min(1).max(500) }),
+    z.strictObject({ evento: z.enum(EVENTOS), vez: z.number().int().min(1).max(500).optional() }),
+    z.strictObject({ charada: idSimples, resultado: z.enum(RESULTADOS_DA_CHARADA).optional() }),
+    z.strictObject({ figurinha: idSimples }),
+    z.strictObject({ abertura: z.literal(true) }),
+    z.strictObject({ fim: z.literal(true) }),
+    z.strictObject({ casa: z.literal(true) }),
+  ],
+  {
+    error:
+      "quando: exatamente um gatilho (cartas, evento, charada, figurinha, abertura, fim ou casa), sem campo a mais",
+  },
+);
+export type QuandoDoCinema = z.infer<typeof quandoDoCinemaSchema>;
+
+/** Um quadro-chave da câmera: posição e alvo livres, órbita em torno de um alvo, ou a vila inteira. */
+export const quadroDaCameraSchema = z.union(
+  [
+    z.strictObject({ t: fracao, pos: vetor3, olha: vetor3 }),
+    z.strictObject({
+      t: fracao,
+      /** Id de construção, morador ou elenco. Se não existir na hora, vale `geral`. */
+      alvo: idSimples,
+      distancia: z.number().min(0.5).max(300).optional(),
+      altura: z.number().min(-50).max(200).optional(),
+      /** Graus em volta do alvo: 0 = de frente (+z), 90 = pela direita (+x). */
+      angulo: z.number().min(-1440).max(1440).optional(),
+    }),
+    z.strictObject({ t: fracao, geral: z.literal(true) }),
+  ],
+  { error: "quadro da câmera: use { t, pos, olha }, { t, alvo, distancia, altura, angulo } ou { t, geral: true }" },
+);
+export type QuadroDaCamera = z.infer<typeof quadroDaCameraSchema>;
+
+export const ACOES_DO_CINEMA = [
+  "mover",
+  "girar",
+  "escalar",
+  "surgir",
+  "sumir",
+  "pular",
+  "flutuar",
+  "cair",
+  "construir",
+] as const;
+export const EFEITOS_DO_CINEMA = ["confete", "fogos", "estrelas", "coracoes", "folhas", "brilho", "poeira"] as const;
+export const SUAVIZACOES = ["entra", "sai", "ambos", "linear"] as const;
+export const CEUS_DO_CINEMA = ["dia", "tarde", "noite", "agora"] as const;
+export const TRILHAS_DO_CINEMA = ["calma", "tensa", "festa"] as const;
+
+const janela = <T extends { de: number; ate: number }>(v: T, ctx: z.RefinementCtx) => {
+  if (v.ate < v.de) ctx.addIssue({ code: "custom", path: ["ate"], message: "`ate` não pode vir antes de `de`" });
+};
+
+export const cenaDoCinemaSchema = z.object({
+  id: idSimples,
+  quando: quandoDoCinemaSchema,
+  /** Só para quem escolheu esta casa (id de `casas`). */
+  casa: idSimples.optional(),
+  /** Cartão de título, no começo. */
+  titulo: texto(60).optional(),
+  subtitulo: texto(90).optional(),
+  duracaoMs: z.number().int().min(3000).max(24_000).default(9000),
+  /** "agora" = pela hora real do navegador. */
+  ceu: z.enum(CEUS_DO_CINEMA).default("agora"),
+  /** "mundo" = a vila com o que ela JÁ construiu naquele momento; "vazio" = só o chão e o elenco. */
+  cenario: z.enum(["mundo", "vazio"]).default("mundo"),
+  /** O balanço de "câmera na mão": 0 = trilho firme, 1 = bem solta. */
+  mao: fracao.default(0.2),
+  /** Dica de ritmo visual (sem áudio): muda a pressa das partículas e do balanço da câmera. */
+  trilha: z.enum(TRILHAS_DO_CINEMA).optional(),
+  /** Objetos extras da cena. */
+  elenco: z
+    .array(
+      z.object({
+        id: idSimples,
+        modelo: idSimples,
+        pos: vetor3.default([0, 0, 0]),
+        rot: vetor3.optional(),
+        escala: z.number().min(0.05).max(20).optional(),
+        /** `false`: começa escondido (até um "surgir" ou "cair"). */
+        visivel: z.boolean().default(true),
+      }),
+    )
+    .max(24)
+    .default([])
+    .refine((l) => new Set(l.map((e) => e.id)).size === l.length, "ids repetidos"),
+  camera: z
+    .array(quadroDaCameraSchema)
+    .min(2)
+    .max(12)
+    .refine(
+      (q) => q.every((k, i) => i === 0 || k.t >= (q[i - 1]?.t ?? 0)),
+      "os quadros precisam estar em ordem de `t`",
+    ),
+  acoes: z
+    .array(
+      z
+        .object({
+          /** Id de elenco, construção ou morador. */
+          quem: idSimples,
+          de: fracao,
+          ate: fracao,
+          tipo: z.enum(ACOES_DO_CINEMA),
+          /** mover: para onde (posição no mundo). girar: giro em graus [x, y, z]. */
+          para: vetor3.optional(),
+          /** escalar: escala final; girar: graus em y; pular, flutuar e cair: altura. */
+          valor: z.number().min(-1440).max(1440).optional(),
+          suave: z.enum(SUAVIZACOES).default("ambos"),
+        })
+        .superRefine(janela),
+    )
+    .max(32)
+    .default([]),
+  efeitos: z
+    .array(
+      z
+        .object({
+          tipo: z.enum(EFEITOS_DO_CINEMA),
+          de: fracao,
+          ate: fracao,
+          /** Onde: id de elenco, construção ou morador, ou um ponto [x, y, z]. Ausente: o centro da praça. */
+          em: z.union([idSimples, vetor3]).optional(),
+          cor: cor.optional(),
+        })
+        .superRefine(janela),
+    )
+    .max(8)
+    .default([]),
+  /** Marcadores do roteiro: {nome}, {casa}, {n}, {total}, {kg}, {bichos}, {construcoes}, {mundo}... */
+  legendas: z
+    .array(z.object({ de: fracao, ate: fracao, quem: texto(30).optional(), texto: texto(160) }).superRefine(janela))
+    .max(8)
+    .default([]),
+});
+export type CenaDoCinema = z.infer<typeof cenaDoCinemaSchema>;
 
 export const cenaSchema = z.object({
   id: idSimples,
@@ -644,8 +870,59 @@ export const temaSchema = z
           .optional(),
         /** O losango flutuante sobre o morador selecionado (e sobre o mascote), na cor do humor. */
         marcador: z.boolean().optional(),
+        /** 3D: a forma da vila no diorama. "praca": em volta de uma praça; "rua": dos dois lados de uma rua. */
+        terreno: z
+          .object({
+            forma: z.enum(["praca", "rua"]).default("praca"),
+            /** Raio da praça e do chão em volta, em unidades. */
+            raio: z.number().min(4).max(60).default(12),
+          })
+          .optional(),
+        /**
+         * 3D: enfeites espalhados pela ilha (árvore, arbusto, flor, banco, pedra), sempre no mesmo lugar e
+         * nunca em cima de lote ou de caminho. "dentro": na beira da praça, do lado de dentro, de frente para o
+         * meio (banco, poste); "fora": no gramado (árvore, arbusto, flor); "borda": na beirada da ilha. Sem o campo, só tufos e pedrinhas neutros.
+         */
+        decoracao: z
+          .array(
+            z.object({
+              modelo: idSimples,
+              quantidade: z.number().int().min(1).max(40).default(1),
+              faixa: z.enum(["dentro", "borda", "fora"]).default("fora"),
+            }),
+          )
+          .max(16)
+          .optional(),
         /** Frase do fim do lote, quando o mundo inteiro comemora. */
         festa: texto(120).optional(),
+      })
+      .optional(),
+    /**
+     * MODELOS (temporada/modelos.ts): peças 3D low poly feitas de primitivas,
+     * por id. Origem do modelo = centro da base, no chão (y = 0); y para cima;
+     * a frente do modelo olha para +z. Usados pelo diorama do mundo e pelas
+     * cutscenes. Sem o bloco (e sem `cinema`), nada de 3D é baixado.
+     */
+    modelos: z
+      .record(idSimples, modeloSchema)
+      .refine((m) => Object.keys(m).length <= 80, "até 80 modelos")
+      .optional(),
+    /**
+     * CINEMA (temporada/cinema.ts): cutscenes, filmes curtos em 3D em tela
+     * cheia, com barras, cartão de título, legendas e "pular" sempre visível.
+     * Nunca bloqueiam nem alteram nota; pulada conta como vista.
+     */
+    cinema: z
+      .object({
+        /** Rótulo do botão de pular (padrão "Pular"). */
+        pular: texto(24).optional(),
+        /** Rótulo de "ver de novo" no diário (padrão "Ver de novo"). */
+        rever: texto(24).optional(),
+        cenas: z
+          .array(cenaDoCinemaSchema)
+          .min(1)
+          .max(16)
+          .refine((l) => new Set(l.map((c) => c.id)).size === l.length, "ids repetidos"),
       })
       .optional(),
     /**
@@ -714,6 +991,45 @@ export const temaSchema = z
       if (m.bichinho !== undefined && m.bichinho >= bichinhos) {
         erro(["mundo", "moradores", i, "bichinho"], `não há bichinho ${m.bichinho} em "bichinhos.artes"`);
       }
+    });
+    // 3D: modelo citado precisa existir; no cinema, todo id citado precisa ser de alguém.
+    const modelos = new Set(Object.keys(tema.modelos ?? {}));
+    const semModelo = (id: string | undefined, path: Array<string | number>) => {
+      if (id && !modelos.has(id)) erro(path, `modelo "${id}" não existe em "modelos"`);
+    };
+    (tema.mundo?.construcoes ?? []).forEach((c, i) => semModelo(c.modelo, ["mundo", "construcoes", i, "modelo"]));
+    (tema.mundo?.moradores ?? []).forEach((m, i) => semModelo(m.modelo, ["mundo", "moradores", i, "modelo"]));
+    (tema.mundo?.decoracao ?? []).forEach((d, i) => semModelo(d.modelo, ["mundo", "decoracao", i, "modelo"]));
+    const construcoes = new Set((tema.mundo?.construcoes ?? []).map((c) => c.id));
+    const moradores = new Set((tema.mundo?.moradores ?? []).map((m) => m.id));
+    (tema.cinema?.cenas ?? []).forEach((cena, i) => {
+      const base = ["cinema", "cenas", i];
+      if (cena.casa && !casas.has(cena.casa)) erro([...base, "casa"], `casa "${cena.casa}" não existe em "casas"`);
+      if ("casa" in cena.quando && casas.size === 0) {
+        erro([...base, "quando", "casa"], 'o gatilho "casa" precisa de "casas" no tema');
+      }
+      if ("charada" in cena.quando && !charadas.has(cena.quando.charada)) {
+        erro([...base, "quando", "charada"], `charada "${cena.quando.charada}" não existe em "charadas.itens"`);
+      }
+      if ("figurinha" in cena.quando && !figurinhas.has(cena.quando.figurinha)) {
+        erro([...base, "quando", "figurinha"], `figurinha "${cena.quando.figurinha}" não existe em "figurinhas"`);
+      }
+      const elenco = new Set(cena.elenco.map((e) => e.id));
+      const existe = (id: string) => elenco.has(id) || construcoes.has(id) || moradores.has(id);
+      const ninguem = (id: string) => `"${id}" não é elenco desta cena, construção nem morador do mundo`;
+      cena.elenco.forEach((e, j) => semModelo(e.modelo, [...base, "elenco", j, "modelo"]));
+      cena.camera.forEach((q, j) => {
+        if ("alvo" in q && !existe(q.alvo)) erro([...base, "camera", j, "alvo"], ninguem(q.alvo));
+      });
+      cena.acoes.forEach((a, j) => {
+        if (!existe(a.quem)) erro([...base, "acoes", j, "quem"], ninguem(a.quem));
+        else if (a.tipo === "construir" && !construcoes.has(a.quem)) {
+          erro([...base, "acoes", j, "quem"], `"construir" só vale para construção do mundo ("${a.quem}" não é)`);
+        }
+      });
+      cena.efeitos.forEach((e, j) => {
+        if (typeof e.em === "string" && !existe(e.em)) erro([...base, "efeitos", j, "em"], ninguem(e.em));
+      });
     });
     const seletor = tema.abertura.seletor;
     if (seletor) {
@@ -820,14 +1136,14 @@ export const TEMA_NEUTRO: Tema = temaSchema.parse({
       efeito: "voo",
       objeto: "envelope",
       arte: "alvo",
-      falas: ["Anotado: essa você enviaria.", "Mais uma aprovada por você.", "Guardado. O redator vai gostar."],
+      falas: ["Anotado: essa você enviaria.", "Mais uma aprovada por você.", "Salvo. O redator vai gostar."],
       figurinha: "enviou",
     },
     nao_enviaria: {
       efeito: "carimbo",
       arte: "pasta",
       texto: "NÃO ENVIARIA",
-      falas: ["Anotado: essa não sai.", "Boa leitura. Essa precisa mudar.", "Guardado com o motivo."],
+      falas: ["Anotado: essa não sai.", "Boa leitura. Essa precisa mudar.", "Salvo com o motivo."],
       figurinha: "barrou",
     },
     assunto: {
@@ -846,7 +1162,7 @@ export const TEMA_NEUTRO: Tema = temaSchema.parse({
     reescreveu: {
       efeito: "escrita",
       arte: "lapis",
-      falas: ["Sua versão foi guardada. É o sinal que mais ensina."],
+      falas: ["Sua versão foi salva. É o sinal que mais ensina."],
       figurinha: "versao",
     },
   },

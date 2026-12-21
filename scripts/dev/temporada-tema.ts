@@ -67,6 +67,50 @@ async function main() {
           `  roteiro: ${ro.cenas.length} ${ro.cenas.length === 1 ? "cena" : "cenas"} (${porGatilho}), ${capitulos} ${capitulos === 1 ? "capítulo" : "capítulos"}, ${porCasa} só de uma casa; diário ${ro.rotuloBotao ? `pelo botão "${ro.rotuloBotao}" e na tela final` : "só na tela final (sem rotuloBotao)"}.`,
         );
       } else console.log("  roteiro: não.");
+      const mu = tema.mundo;
+      if (mu) {
+        const tipoDe = (q: Record<string, unknown>) =>
+          Object.keys(q).find((k) => k !== "vez" && k !== "resultado") ?? "?";
+        const porGatilho = [...new Set(mu.construcoes.map((c) => tipoDe(c.quando)))]
+          .map((g) => `${g} ${mu.construcoes.filter((c) => tipoDe(c.quando) === g).length}`)
+          .join(", ");
+        const comBarras = mu.moradores.filter((m) => m.necessidades).length;
+        const ligados = mu.moradores.filter((m) => m.bichinho !== undefined).length;
+        console.log(
+          `  mundo: "${mu.nome}", ${mu.construcoes.length} ${mu.construcoes.length === 1 ? "construção" : "construções"} (${porGatilho}), ${mu.construcoes.filter((c) => c.casa).length} só de uma casa; ${mu.moradores.length} moradores (${comBarras} com barras${mu.necessidades ? "" : ", mas falta o bloco necessidades"}, ${ligados} ligados a bichinho), losango ${mu.marcador ? "sim" : "não"}, festa ${mu.festa ? "sim" : "não"}.`,
+        );
+      } else console.log("  mundo: não.");
+      const mo = Object.entries(tema.modelos ?? {});
+      if (mo.length > 0) {
+        const pecas = mo.reduce((n, [, m]) => n + m.pecas.length, 0);
+        const emissivos = mo.filter(([, m]) => m.pecas.some((p) => p.emissivo)).length;
+        const animados = mo.filter(([, m]) => m.pecas.some((p) => p.anima)).length;
+        const de = mu?.decoracao ?? [];
+        console.log(
+          `  modelos 3D: ${mo.length} (${pecas} peças ao todo; ${emissivos} com peça que acende, ${animados} com peça que se mexe); usados por ${mu?.construcoes.filter((c) => c.modelo).length ?? 0} de ${mu?.construcoes.length ?? 0} construções e ${mu?.moradores.filter((m) => m.modelo).length ?? 0} de ${mu?.moradores.length ?? 0} moradores; decoração ${de.length > 0 ? `${de.reduce((n, d) => n + d.quantidade, 0)} enfeites de ${de.length} tipos` : "neutra (tufos e pedrinhas)"}; vila em ${mu?.terreno?.forma ?? "praca"}.`,
+        );
+      } else console.log("  modelos 3D: não (o mundo fica só em 2D).");
+      const ci = tema.cinema;
+      if (ci) {
+        const gatilho = (q: Record<string, unknown>) =>
+          Object.keys(q).find((k) => k !== "vez" && k !== "resultado") ?? "?";
+        const lista = ci.cenas
+          .map(
+            (c) =>
+              `${c.id} (${gatilho(c.quando)}${"cartas" in c.quando ? ` ${c.quando.cartas}` : ""}, ${(c.duracaoMs / 1000).toFixed(1)} s, ${c.ceu}${c.casa ? `, só ${c.casa}` : ""})`,
+          )
+          .join("; ");
+        console.log(`  cinema: ${ci.cenas.length} ${ci.cenas.length === 1 ? "cutscene" : "cutscenes"}: ${lista}.`);
+        console.log(
+          `  para ver: pnpm exec tsx scripts/dev/temporada-modelos-shots.ts ${avaliador} (folha de contato dos modelos e 5 quadros de cada cutscene).`,
+        );
+      } else console.log("  cinema: não.");
+      const se = tema.abertura.seletor;
+      console.log(
+        se
+          ? `  seletor da casa: ${se.perguntas.length} ${se.perguntas.length === 1 ? "pergunta" : "perguntas"}, casas que podem sair: ${[...new Set(se.perguntas.flatMap((q) => q.opcoes.map((o) => o.casa)))].join(", ")}; desempate ${se.desempate ?? "a primeira empatada"}.`
+          : "  seletor da casa: não (as casas são botões).",
+      );
     }
   }
   for (const e of v.erros) console.log(`  erro: ${e}`);

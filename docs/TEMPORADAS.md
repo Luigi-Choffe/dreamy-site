@@ -2,7 +2,7 @@
 
 Uma temporada é uma camada de experiência por cima do Calibrador. Ela vale para qualquer avaliador que não seja o Luigi:
 
-- **Modo carta única:** reações, figurinhas, marcos, pausa, bichinhos, doação, charadas, roteiro (cenas e diário), jornal e recado final.
+- **Modo carta única:** reações, figurinhas, marcos, pausa, bichinhos, doação, charadas, roteiro (cenas e diário), mundo (o mini mundo que cresce com o trabalho), seletor da casa, jornal e recado final.
 - **Modo por pares:** piscadelas, nomes de carimbo, colofão, bilhete e recado.
 
 Ela **não muda a coleta de dados**:
@@ -17,6 +17,7 @@ Ela **não muda a coleta de dados**:
 | ---------------------------------------------------- | ----------------------------------------------------------- | --------------------------------- |
 | Motor (eventos, reações, figurinhas, marcos, doação) | `src/lib/outbound/temporada/`                               | sim                               |
 | Efeitos e telas                                      | `src/app/interno/outbound/calibrar/temporada/`              | sim                               |
+| Motor 3D (Three.js, baixado à parte)                 | `src/lib/outbound/temporada/tres/`                          | sim                               |
 | Tema neutro e artes neutras                          | `src/lib/outbound/temporada/tema.ts` e `arte-neutra.ts`     | sim                               |
 | **Tema pessoal** de um avaliador                     | `.outbound/temporadas/<avaliador>/tema.json` e `arte/*.svg` | **não** (`.outbound/` é ignorada) |
 | Prints de uma temporada com tema pessoal             | `.outbound/qa/temporada-2/<avaliador>/`                     | **não**                           |
@@ -40,6 +41,7 @@ Prints de demonstração:
 - `pnpm outbound:demo`
 - `pnpm exec tsx scripts/dev/temporada-2-shots.ts <1440|390> <avaliador>`: grava em `.outbound/qa/`.
 - `pnpm exec tsx scripts/dev/temporada-charadas-shots.ts <1440|390> <avaliador>`: charadas e jornal (o tema precisa dos dois blocos); confere foco, teclas, ordem na tela e impressão.
+- `pnpm exec tsx scripts/dev/temporada-mundo-shots.ts <1440|390> <avaliador>`: o mundo e o seletor da casa (o tema precisa do bloco `mundo`); confere o ritual inteiro, a faixa sempre à vista, a construção nascendo no "Próxima", carinho e comida, a janela grande, recarregar sem repetir animação, a fluidez da digitação e a tela final. Aguenta um tema com todas as peças.
 - `pnpm exec tsx scripts/dev/temporada-roteiro-shots.ts <1440|390> <avaliador>`: as cenas do roteiro e o diário (o tema precisa do bloco `roteiro`); confere a ordem na tela, a volta ao recarregar, o diário sem spoiler e a ordem dos bilhetes. Aguenta um tema com todas as peças.
 - `pnpm outbound:demo` de novo, para zerar.
 
@@ -76,6 +78,19 @@ As artes citadas por nome vêm de `arte/` ou, sem arquivo, das neutras embutidas
     "legendaCasas": "Escolha a sua casa",
     "botao": "Começar",
     "rodape": "Nada é enviado daqui.",
+    // Opcional: a casa escolhida por um ritual, antes dos botões (ver "Seletor da casa"). Precisa de `casas`.
+    "seletor": {
+      "arte": "chapeu", // o objeto que escolhe: pousa no mascote e se mexe enquanto pensa
+      "convite": "...", // fala antes das perguntas
+      // 1 a 4 perguntas, cada uma com 2 a 6 opções; cada opção vota numa casa.
+      "perguntas": [{ "pergunta": "...", "opcoes": [{ "texto": "...", "casa": "a" }] }],
+      "pensando": ["Hum..."], // 1 a 6 falas enquanto pensa (a tela mostra até 3, uma por vez)
+      "veredito": "Você é da", // anúncio; marcador {casa}
+      "aceitar": "É a minha casa",
+      "outra": "Prefiro escolher",
+      "desempate": "a", // opcional
+      "pular": "Pular", // sempre visível
+    },
   },
   // Uma reação por evento da avaliação (ver "Eventos" e "Efeitos").
   "eventos": {
@@ -183,6 +198,98 @@ As artes citadas por nome vêm de `arte/` ou, sem arquivo, das neutras embutidas
         "opcoes": ["...", "..."],
         "certa": 0,
         "comentario": "...",
+      },
+    ],
+  },
+  // Opcional: o mini mundo que cresce com o trabalho (ver "Mundo").
+  "mundo": {
+    "nome": "Vila do Lote",
+    "rotuloBotao": "Ver o mundo", // opcional (padrão "Ver o mundo"): abre a janela grande
+    "vazio": "...", // opcional: texto antes da primeira construção
+    "ceu": { "dia": "#8ecbf0", "tarde": "#f2a56b", "noite": "#1c2547" }, // opcional
+    "chao": "#6fae5c", // opcional
+    // 1 a 48, na ordem em que ocupam o terreno (da esquerda para a direita).
+    "construcoes": [
+      {
+        "id": "id-simples",
+        "nome": "Primeira casinha",
+        "arte": "casa", // SVG do tema, com o pé do desenho na borda de baixo (ver "Artes do mundo")
+        "tamanho": 2, // 1 a 4 (padrão 2)
+        "camada": "meio", // opcional: "fundo", "meio" (padrão) ou "frente"
+        "quando": { "cartas": 1 }, // exatamente UM gatilho (ver "Mundo")
+        "casa": "id-da-casa", // opcional
+        "fala": "{construcao} pronta, {nome}.", // opcional
+        "modelo": "casa", // opcional (3D): id de `modelos`; sem ele, vira um totem com a arte 2D
+        "lote": [6, -4], // opcional (3D): lugar fixo [x, z] a partir do centro da praça
+      },
+    ],
+    // 0 a 10.
+    "moradores": [
+      {
+        "id": "id-simples",
+        "nome": "{bicho1}",
+        "arte": "gato",
+        "arteFeliz": "gato-feliz", // opcional
+        "tipo": "anda", // opcional: "anda" (padrão), "voa" ou "parado"
+        "quando": { "cartas": 2 }, // opcional: quando chega (ausente = desde o começo)
+        "ate": { "cartas": 12 }, // opcional: quando vai embora
+        "necessidades": true, // opcional: tem as barras e aceita carinho
+        "bichinho": 0, // opcional: índice em `bichinhos.artes`
+        "falas": ["Miau."], // opcional, até 6
+        "modelo": "gato", // opcional (3D): id de `modelos`
+      },
+    ],
+    "terreno": { "forma": "praca", "raio": 12 }, // opcional (3D): "praca" (padrão) ou "rua"
+    // Opcional (3D), até 16 tipos: enfeites espalhados pela ilha, sempre no mesmo lugar.
+    "decoracao": [{ "modelo": "arvore", "quantidade": 8, "faixa": "fora" }], // faixa: "dentro", "fora" (padrão) ou "borda"
+    // Opcional: sem o bloco, ninguém tem barra.
+    "necessidades": { "fome": "Fome", "carinho": "Carinho", "carinhoFeito": ["{morador} gostou."], "comFome": "..." },
+    "marcador": true, // opcional: o losango sobre o morador selecionado e sobre o mascote
+    "festa": "{mundo} inteiro comemora.", // opcional: frase do fim do lote
+  },
+  // Opcional: peças 3D low poly, por id (ver "3D low poly"). Até 80 modelos, cada um com 1 a 48 peças.
+  "modelos": {
+    "casa": {
+      "escala": 1, // opcional
+      "pecas": [
+        { "forma": "caixa", "tamanho": [3.2, 2.2, 2.8], "pos": [0, 1.1, 0], "cor": "#f2e3c6" },
+        { "forma": "prisma", "tamanho": [3.7, 1.5, 3.2], "pos": [0, 2.95, 0], "cor": "#b4503a" },
+        {
+          "forma": "caixa",
+          "tamanho": [0.6, 0.6, 0.1],
+          "pos": [-1, 1.35, 1.42],
+          "cor": "#9fd0e6",
+          "emissivo": "#ffcf6b",
+        },
+      ],
+    },
+  },
+  // Opcional: cutscenes, filmes curtos em 3D (ver "3D low poly").
+  "cinema": {
+    "pular": "Pular", // opcional
+    "rever": "Ver de novo", // opcional: o botão de cada cena no diário
+    // 1 a 16 cenas.
+    "cenas": [
+      {
+        "id": "id-simples",
+        "quando": { "cartas": 8 }, // um gatilho do mundo, ou { "casa": true }
+        "casa": "id-da-casa", // opcional
+        "titulo": "A torre",
+        "subtitulo": "...", // opcionais: o cartão de título
+        "duracaoMs": 9000, // 3000 a 24000 (padrão 9000)
+        "ceu": "noite", // "dia", "tarde", "noite" ou "agora" (padrão)
+        "cenario": "mundo", // "mundo" (padrão) ou "vazio"
+        "mao": 0.2, // opcional, 0 a 1: o balanço de câmera na mão
+        "trilha": "calma", // opcional: "calma", "tensa" ou "festa" (ritmo visual, sem áudio)
+        "elenco": [{ "id": "balao", "modelo": "balao", "pos": [-7, 7, -4] }], // 0 a 24
+        "camera": [
+          { "t": 0, "geral": true },
+          { "t": 0.5, "alvo": "torre", "distancia": 16, "altura": 6, "angulo": -30 },
+          { "t": 1, "pos": [4, 3, 12], "olha": [0, 2, 0] },
+        ],
+        "acoes": [{ "quem": "torre", "de": 0.25, "ate": 0.8, "tipo": "construir" }], // 0 a 32
+        "efeitos": [{ "tipo": "estrelas", "de": 0.75, "ate": 1, "em": "torre" }], // 0 a 8
+        "legendas": [{ "de": 0.3, "ate": 0.7, "quem": "MORK", "texto": "Metade do lote, {nome}." }], // 0 a 8
       },
     ],
   },
@@ -332,7 +439,7 @@ Cada peça só existe se o tema tiver o bloco dela. Nenhuma cobre a carta: o map
 | `traco-livre` | `selo`       | depois que a reescrita JÁ foi salva, um traço livre (mouse ou dedo) brilha e queima no papel e vira página do álbum de selos; qualquer traço com comprimento mínimo vale                                                                         | "selar sem desenhar" usa a `arte`; "pular" sempre visível                                      |
 | `paraquedas`  | `paraquedas` | na abertura, nos marcos, na figurinha rara e no fim, um paraquedas desce devagar com um presente que ela abre com um toque: bilhete, a figurinha extra (uma vez) ou o kg que a reescrita JÁ soma pela regra da doação                            | botão "abrir"; o texto do presente vai para o leitor de tela                                   |
 
-Ordem na tela: uma coisa por vez. Primeiro a reação do clique; depois o selo; por fim o paraquedas (no máximo 3 esperando). Com as peças das seções seguintes, a ordem completa é: reação (com ou sem cena), selo, bastão, cena de cartas, charada, cena de charada, paraquedas. No desktop o paraquedas pousa no topo da coluna lateral; no celular, na faixa da barra fixa; na tela final, num cartão no canto de baixo.
+Ordem na tela: uma coisa por vez. Primeiro a reação do clique; depois o selo; por fim o paraquedas (no máximo 3 esperando). Com as peças das seções seguintes, a ordem completa é: reação (com ou sem cena), selo, bastão, cena de cartas, charada, cena de charada, paraquedas. A construção do mundo fica FORA dessa fila: nasce na faixa junto da ação. No desktop o paraquedas pousa no topo da coluna lateral; no celular, na faixa da barra fixa; na tela final, num cartão no canto de baixo.
 
 ## Peças da fase 3
 
@@ -389,11 +496,84 @@ Todos os textos aceitam estes marcadores:
 | `{charadasCertas}` | charadas respondidas certo ("0" sem charadas no tema)                       |
 | `{charadasTotal}`  | quantas charadas o tema tem ("0" sem o bloco)                               |
 | `{cenas}`          | quantas cenas do roteiro ela viu ("0" sem roteiro no tema)                  |
+| `{construcoes}`    | quantas construções do mundo ficaram prontas ("0" sem mundo no tema)        |
+| `{mundo}`          | o nome do mundo (vazio sem mundo no tema)                                   |
 
 - Marcador sem valor vira texto vazio ou o padrão acima, nunca `{chave}` cru na tela; o espaço, o parêntese vazio ou o separador que sobrariam em volta são arrumados. Marcador que o jornal não conhece some (o validador avisa).
 - O jornal recebe só contagens prontas, calculadas pelo Calibrador a partir das notas reais. Nome digitado por ela (ONG, bichinhos) nunca vira marcador.
 - A faixa de números ("16 de 16 cartas", "11 enviaria", ...) é do motor e só diz fatos do lote; `"placar": false` tira.
 - O layout segue a largura do papel: uma coluna no celular; no papel largo, matérias em colunas e as notas na coluna da direita. Na impressão em A4 sai o papel largo, em fundo branco, e o resto da página some.
+
+## Mundo (o mini mundo que cresce com o trabalho)
+
+Peça opcional (`mundo`); sem o bloco, nada muda na tela. O motor é puro (`temporada/mundo.ts`, com os gatilhos em `temporada/gatilhos.ts`, o mesmo lugar que o roteiro usa) e a tela fica em `calibrar/temporada/mundo.tsx`. É decoração: não lê nem grava veredito, assunto, ideia ou edição.
+
+Um diorama lateral (céu, chão, construções, moradores andando, o MORK de mascote) que fica **sempre à vista** enquanto ela trabalha e ganha uma construção quando o `quando` dela acontece.
+
+### Gatilhos do mundo (`quando` e `ate`)
+
+Um objeto com **exatamente um** gatilho. São os de estado do roteiro, mais a figurinha e a abertura (o mundo não tem `seguidas` nem `volta`).
+
+| Forma                                                       | Quando vale                                                                       |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `{ "cartas": N }`                                           | com N cartas FECHADAS (nota dada e "Próxima" dado): nasce no "Próxima" da carta N |
+| `{ "evento": "...", "vez": N }`                             | na N-ésima vez do evento na temporada (`vez` opcional, padrão 1)                  |
+| `{ "charada": "id", "resultado": "certa\|errada\|pulada" }` | depois de fechar aquela charada (com aquele resultado, ou com qualquer um)        |
+| `{ "figurinha": "id" }`                                     | ao ganhar a figurinha                                                             |
+| `{ "abertura": true }`                                      | ao começar a temporada                                                            |
+| `{ "fim": true }`                                           | quando todas as cartas têm nota, no último "Próxima"                              |
+
+### Como o mundo funciona
+
+- **Onde fica:** no desktop, um cartão preso ao pé da coluna de apoio, ao lado da barra do veredito (328 por 178 px em 1440), sem tirar espaço da carta. No celular, uma faixa compacta (72 px) dentro da barra fixa, acima dos botões, que ela pode recolher (fica gravado). Na tela final, o mundo inteiro, antes do diário e do jornal.
+- **Reações com o mundo na tela:** no desktop, a reação lateral passa a ser um cartão deitado e baixo logo ACIMA do mundo, para não cobrir a construção que nasce ali nem o painel da carta. Sem `mundo` no tema, as reações ficam como sempre.
+- **Bichinhos:** com pelo menos um morador ligado a um bichinho (`bichinho`), os bichinhos parados saem do cantinho e passam a morar no mundo. O botão de servir, o contador de kg e o álbum continuam no cantinho.
+- **Construir:** a construção nasce com uma animação curta (poeira, andaime, sobe, brilho; 1,3 s), a faixa desliza até ela e o nome aparece por um instante. Acontece JUNTO da reação normal, fora da fila de "uma coisa por vez", e não bloqueia nada.
+- **A `fala`** da construção só usa o balão do MORK se ele estiver livre naquele clique (sem reação, cena ou fila). Ocupado, a fala é descartada; a construção, não.
+- **Estado:** o que existe é DERIVADO do documento da temporada (cartas fechadas, vezes dos eventos, figurinhas, charadas, casa). O documento só guarda a ordem em que as construções ficaram prontas (`mundo.feitas`), as barras (`mundo.barras`) e a faixa recolhida (`mundo.recolhida`). Recarregar mostra o mundo como estava, sem repetir animação. Tema novo no meio do lote: o que o estado já garante aparece pronto de cara.
+- **O mundo nunca encolhe:** desfazer uma nota não derruba construção.
+- **Terreno:** um lote por construção, da esquerda para a direita, na ordem do tema. Lote ainda vazio é só uma marca no chão (não diz o que vem).
+- **Camadas:** `fundo` fica atrás, um pouco menor e mais alto no horizonte; `frente` passa na frente dos moradores.
+- **Moradores:** `anda` passeia pela parte já ocupada (anda, para, senta, olha para o outro lado); `voa` cruza o céu de vez em quando; `parado` fica onde nasceu. Um único laço de animação por diorama, que escreve `transform` direto no nó (sem redesenhar a tela) e para com a aba oculta ou o mundo fora da tela. Balões de pensamento (`falas`) raros e curtos.
+- **Mascote:** o MORK (com o que estiver vestindo do closet) fica ao lado da construção mais nova e anda até ela quando ela nasce.
+- **Necessidades, sem castigo:** fome e carinho de 0 a 100, começando em 90 e 75. Por carta fechada a fome desce 5 e o carinho 2 (nunca pelo relógio). Servir uma porção soma 40 na fome dos moradores ligados a um bichinho (ou de todos, se nenhum for ligado). Carinho soma 30. Barra baixa não faz nada de ruim: só a arte normal em vez da feliz e, com fome abaixo de 25, a frase `comFome`.
+- **Carinho:** tocar num morador mostra o cartãozinho com o nome, as barras e o botão de carinho; pelo teclado, Enter ou Espaço num morador em foco já faz carinho (coração subindo, `arteFeliz` por um instante, frase de `carinhoFeito`). Na faixa compacta do celular, o toque já é o carinho.
+- **Losango (`marcador`):** flutua sobre o morador selecionado e sobre o mascote. Verde com a média das barras em 60 ou mais, amarelo de 30 a 59, laranja abaixo; o do mascote é a média do mundo.
+- **Janela grande:** o botão abre o mundo numa janela, com o nome, a contagem, a lista do que já foi construído e quantas faltam, sem dizer o que são. Arrastar ou setas (Home e End vão às pontas) andam pelo mundo; Tab passa pelos moradores e construções.
+- **Fim do lote:** o mundo completo na tela final, com a frase `festa`, confete nas cores da casa, luzes e todo mundo com a arte feliz.
+- **Casa:** a cor da casa pinta o varal de bandeirinhas, o brilho da obra e o confete (o que o motor desenha, não as artes).
+- **Céu:** segue a hora do navegador: dia (6h às 16h), tarde (16h às 19h), noite.
+- **Acessível:** a faixa tem um resumo em texto ("Vila: 5 de 20 construções; a mais nova: X"); cada construção nova é anunciada na região das reações; as setas dentro do mundo não viram veredito no Calibrador. Com `prefers-reduced-motion`, o mundo fica parado: sem caminhada, sem laço, e a construção aparece sem animação.
+- **Validação:** `quando` com dois gatilhos, ids repetidos, `casa`, `charada` ou `figurinha` que não existe e `bichinho` sem bichinho correspondente recusam o tema. Arte que falta é aviso.
+
+### Artes do mundo
+
+O diorama é medido em **unidades**; cada tela escolhe quantos pixels vale uma. A altura do diorama é sempre 5,5 unidades.
+
+| Onde          | 1 unidade em 1440 | 1 unidade em 390 |
+| ------------- | ----------------- | ---------------- |
+| Faixa         | 24 px             | 13 px            |
+| Janela grande | 44 px             | 26 px            |
+| Tela final    | 34 px             | 20 px            |
+
+- **Construção:** a altura desenhada é `tamanho` unidades (1 a 4); a largura segue a proporção do `viewBox`. Então `tamanho: 2` tem 48 px de altura na faixa de 1440 e 26 px na de 390. A âncora é o **centro da borda de baixo** do `viewBox`: desenhe o pé encostado na borda de baixo, sem margem. `viewBox` recomendado: `0 0 100 100` para coisas quadradas; mais estreito para torres (`0 0 50 100`) e mais largo para coisas baixas (`0 0 140 60`). A proporção aceita vai de 1:4 a 4:1. Em `fundo` a construção sai 14% menor.
+- **Morador:** sempre 1,4 unidade de altura e de largura (34 px na faixa de 1440, 18 px na de 390). `viewBox` recomendado `0 0 100 100`, com os pés na borda de baixo e **olhando para a direita** (o motor espelha quando ele anda para a esquerda). `arteFeliz` usa a mesma caixa.
+- **Seletor:** a arte do objeto é desenhada em 58 px, pousada sobre o mascote; `viewBox` quadrado, com a base do objeto na borda de baixo.
+- As artes passam pelo mesmo saneamento das outras (ver "Arte SVG").
+
+## Seletor da casa (o ritual da abertura)
+
+Peça opcional (`abertura.seletor`); sem o bloco, a abertura mostra as casas como botões, como sempre. A tela fica em `calibrar/temporada/seletor.tsx` e a conta dos votos em `temporada/mundo.ts` (`casaDoSeletor`).
+
+1. **Perguntas:** o objeto do tema pousa no mascote e faz as perguntas, uma por vez. Cada opção vota numa casa.
+2. **Pensando:** o objeto se mexe e diz as falas de `pensando`, uma por vez (a tela mostra até 3).
+3. **Anúncio:** a casa mais votada. O objeto para, a cor da casa toma o palco, o nome entra grande, com o lema e confete.
+4. **Decisão:** `aceitar` marca a casa anunciada; `outra` abre os botões de sempre; `pular` está visível o tempo todo e também leva aos botões.
+
+- **Empate:** ganha a casa do `desempate`, se ela estiver entre as empatadas; senão, a primeira das empatadas na ordem de `casas`.
+- **Nada é gravado no ritual.** Aceitar só marca a casa nos botões (dá para trocar) e leva o foco ao botão de começar; a casa é gravada quando ela começa.
+- **Teclado:** tudo por Tab e Enter; o foco fica preso na janela da abertura e as teclas não chegam aos atalhos do Calibrador. Com `prefers-reduced-motion`, sem animação e com uma fala só de `pensando`.
+- **Validação:** o seletor precisa de `casas`; opção ou `desempate` apontando para casa que não existe recusa o tema.
 
 ## Roteiro (cenas e diário)
 
@@ -435,30 +615,121 @@ Um objeto com **exatamente um** gatilho. Dois gatilhos juntos, ou um campo a mai
 - Na tela final, a mesma lista é uma seção recolhível com o `titulo`, antes do jornal. Sem cena vista e sem `vazio`, a seção não aparece.
 - O diário mostra a fala como apareceu, com os números daquele momento.
 
+## 3D low poly: modelos, vila e cinema
+
+Três blocos opcionais e independentes do resto: `modelos` (peças 3D declaradas no tema), os campos 3D do `mundo` e `cinema` (cutscenes). Tudo roda no navegador com Three.js, **baixado à parte e só quando o tema tem `modelos` ou `cinema`**: quem não tem os blocos não baixa nada de 3D. Sem textura, modelo externo, fonte 3D ou rede: tudo é primitiva facetada, luz e cor.
+
+### Convenções (valem para tudo)
+
+- **Unidade:** livre; pense em **metros**. **y é para cima.** O chão é y = 0.
+- **Origem do modelo:** o centro da base, no chão. Um modelo que começa em y = 0,3 fica flutuando (o validador avisa).
+- **Frente:** o modelo olha para **+z**. Na vila, o motor gira cada construção para a frente dela olhar para a praça.
+- **`pos`** de uma peça é o **centro** dela. **`rot`** é em graus, aplicado na ordem X, depois Y, depois Z.
+- **Escala típica:** uma casa tem de 3 a 4 de largura e de 3,5 a 4,5 de altura (parede de uns 2,2 mais o telhado); uma torre, de 7 a 9; uma árvore, de 4 a 5; **um morador, perto de 1** (de 0,8 a 1,3). A praça tem uns 5 de raio com o `terreno.raio` padrão (12).
+- **Cores** em hex de 6 dígitos. O motor varia uns 3% a luminosidade de cada face (sempre igual), para o low poly não ficar com cara de plástico.
+
+### Peças (`modelos.<id>.pecas[]`)
+
+| `forma`    | Medidas                                            | Como nasce                                                                                                |
+| ---------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `caixa`    | `tamanho: [x, y, z]`                               | centrada em `pos`                                                                                         |
+| `plano`    | `tamanho: [x, 0, z]` (o y é ignorado)              | deitado no chão (use para tapete, lago, calçada), olhando para cima                                       |
+| `prisma`   | `tamanho: [x, y, z]`, `parede` opcional (0 a 0,95) | **telhado de duas águas**: a cumeeira corre ao longo de **z**, a empena triangular fica na frente e atrás |
+| `cilindro` | `raio`, `altura`, `raioTopo` e `lados` opcionais   | de pé (eixo y); `raioTopo` menor faz um tronco de cone; `lados` padrão 8                                  |
+| `cone`     | `raio`, `altura`, `lados` opcional                 | de pé, ponta para cima                                                                                    |
+| `piramide` | `raio`, `altura`, `lados` de 3 a 12 (padrão 4)     | como o cone; com 4 lados, os **cantos** ficam nos eixos (veja abaixo)                                     |
+| `esfera`   | `raio`, `lados` opcional (o detalhe; padrão 8)     | centrada em `pos`                                                                                         |
+| `toro`     | `raio`, `tubo`, `lados` opcional                   | um anel **de pé**, com o furo olhando para z; `rot: [90, 0, 0]` deita o anel                              |
+
+- **`prisma`:** por padrão é só o telhado (um triângulo estendido). Para a cumeeira correr de lado a lado (a fachada mostra a água do telhado, não a empena), gire a peça: `rot: [0, 90, 0]` (e troque x por z no `tamanho`). Com `parede: 0.6`, os primeiros 60% da altura sobem retos antes das águas: é a **casa inteira numa peça só**.
+- **`piramide` de 4 lados:** o `raio` é do centro até o canto; o lado da base mede `raio × 1,41`. Para as faces ficarem alinhadas com as paredes de uma caixa, use `rot: [0, 45, 0]`.
+- **`emissivo`:** a peça acende. De dia quase não aparece; de tarde e de noite ela brilha, ganha um halo em volta e, para as seis primeiras construções com peça acesa de bom tamanho (0,25 ou mais), uma luz quente de lampião que ilumina a parede e o chão (as outras ficam só com o brilho e o halo). O halo é proporcional à peça (umas três vezes a medida do meio dela): uma janela ganha um halo de janela; um olho de 0,1, um brilho de 0,3.
+- **`opacidade`** (0 a 1): vidro, facho de luz, água.
+- **`anima`:** movimento leve e contínuo de UMA peça: `girar` (em volta do `eixo`), `balancar` (vai e volta; `amplitude` em radianos), `flutuar` (sobe e desce; `amplitude` em unidades) ou `pulsar` (cresce e encolhe; `amplitude` é a fração). `periodoMs` padrão 2400. Com movimento reduzido, a peça fica na pose de descanso.
+
+Exemplo de um modelo simples (uma árvore): `{ "pecas": [ { "forma": "cilindro", "raio": 0.25, "altura": 1.6, "lados": 6, "pos": [0, 0.8, 0], "cor": "#7a5230" }, { "forma": "cone", "raio": 1.4, "altura": 2.4, "lados": 7, "pos": [0, 2.6, 0], "cor": "#3f8f3a" } ] }`.
+
+### A vila em 3D
+
+- **Lotes:** sem `lote`, o motor distribui as construções em anéis em volta da praça, de forma determinística pela ordem do tema e pelo tamanho de cada modelo: `frente` mais perto do centro, `meio` depois, `fundo` num anel próprio, mais longe. Poucas formam um arco no fundo da praça, de frente para a câmera; muitas fecham a volta. O lugar de cada uma **não muda** quando outra fica pronta. Com `terreno.forma: "rua"`, elas ficam dos dois lados de uma rua. `lote: [x, z]` fixa o lugar (o motor não confere sobreposição de lote fixo).
+- **A ilha cresce com a vila:** o chão é uma ilha flutuante do tamanho do que ela já construiu (com uma construção, uma ilha pequena; com trinta, a ilha inteira). Grama em dois tons, praça de lajotas, um anel de pedras em volta dela e um caminho de pedras até cada construção pronta.
+- **O que não foi construído não aparece** (sem spoiler). Construção ou morador **sem `modelo`** aparece como um totem: a arte 2D num plano de pé, virado para a câmera.
+- **`decoracao`:** `dentro` = na beira da praça, do lado de dentro, repartidos pela volta e de frente para o meio (banco, poste); `fora` = no gramado (árvore, arbusto, flor); `borda` = na beirada da ilha. Nunca cai em cima de um lote (pronto ou não), de um caminho ou de outro enfeite; na praça, a passagem até a porta de cada construção fica livre; e enfeite alto (mais de 1,8) não nasce na frente, do lado da câmera geral. Enfeite que ficar colado na câmera encolhe e sai da frente. Quem não acha lugar fica de fora, sem erro. Sem `decoracao`, o motor espalha tufos de grama e pedrinhas neutros.
+- **Céu e luz** seguem a hora real: dia (06h a 16h), tarde (16h a 19h), noite. `mundo.ceu` e `mundo.chao` tingem o céu e a grama.
+- **Moradores** com `tipo: "anda"` passeiam pela praça com um pulinho, viram para onde vão e, de tempos em tempos, param e olham em volta; `voa` dá voltas no alto batendo asa; `parado` fica num canto da praça.
+- **A janela grande** ("Ver o mundo") abre em 3D quando o tema tem `modelos` e o navegador tem WebGL: arrastar gira, rolar ou pinçar aproxima, dois cliques numa construção chegam perto dela e mostram o nome. No teclado: setas giram e inclinam, `+` e `-` aproximam, `0` volta para a vista geral, e a lista "Já construído" leva a câmera a cada construção (é também o caminho do leitor de tela). O botão "Ver em 2D" volta para a vista de sempre (é nela que se cuida dos moradores). A faixa viva continua em 2D.
+- **Sem WebGL**, a janela mostra a vista 2D. Com `prefers-reduced-motion`, o 3D abre parado: sem giro automático nem passeio, e só redesenha quando ela mexe.
+
+### Cinema (cutscenes)
+
+Um filme curto em 3D, em tela cheia, com barras de cinema, cartão de título, legendas e **pular sempre à vista** (botão, Esc; Enter com o foco no botão). Nunca bloqueia nem altera nota. Aberta ou pulada, conta como vista.
+
+- **`quando`:** os gatilhos do mundo (`cartas`, `evento` com `vez`, `charada`, `figurinha`, `abertura`, `fim`) e mais `{ "casa": true }` (logo depois de a casa ser confirmada). A cena só toca quando o gatilho **passa a valer**: tema novo com o lote no meio não despeja cutscene atrasada.
+- **Tempo:** `t`, `de` e `ate` são frações de 0 a 1 da `duracaoMs`.
+- **`cenario`:** `mundo` mostra a vila com o que ela **já** construiu naquele momento (e a decoração); `vazio`, só o chão da praça e o elenco (mais quem tiver ação na cena).
+- **`elenco`:** objetos extras só desta cena. `visivel: false` começa escondido, até um `surgir` ou `cair`.
+- **Dublê:** se o elenco usa o mesmo `modelo` de um morador presente, é ele mesmo em cena: o morador que passeia pela praça **não aparece nesta cena** (não ficam dois iguais). Para ter os dois, dê uma ação qualquer ao morador (`quem: "<id do morador>"`); para tirar da cena um morador que não tem dublê, use `{ "quem": "<id>", "de": 0, "ate": 0.02, "tipo": "sumir" }`.
+- **`camera`** (2 a 12 quadros, em ordem de `t`), três formas, sem misturar campos:
+  - `{ "t", "pos", "olha" }`: posição e mira em coordenadas do mundo;
+  - `{ "t", "alvo", "distancia", "altura", "angulo" }`: órbita em volta de uma construção, de um morador ou de alguém do elenco (padrões 9, 4 e 30). **O ângulo conta a partir da frente do alvo:** 0 = de frente para a fachada, 90 = pelo lado +x dele, 180 = por trás, negativo = pelo outro lado. Assim a cena não depende de onde o motor pôs o lote. (Para morador, que anda e vira, o ângulo conta a partir de +z.) A câmera olha para o meio da altura do alvo. **Alvo que ainda não existe cai para a vista geral**; alvo que nasce na própria cena (com `construir`, `surgir` ou `cair`) já pode ser mirado antes;
+  - `{ "t", "geral": true }`: a ilha inteira no quadro, de três quartos.
+  - A câmera passa por todos os quadros numa curva contínua (sem tranco), sai parada do primeiro e chega parada ao último. `mao` põe um balanço leve de câmera na mão (0 = trilho firme).
+- **`acoes`** (`quem` é elenco, construção ou morador): `mover` (`para`: posição no mundo), `girar` (`valor`: graus em y, ou `para`: graus em [x, y, z]), `escalar` (`valor`), `surgir` (cresce com mola), `sumir`, `pular` (`valor`: altura), `flutuar` (`valor`: altura do vai e vem), `cair` (`valor`: de que altura; quica ao pousar) e **`construir`**: a construção nasce peça por peça, de baixo para cima, com andaime, poeira e as luzes acendendo no fim. `suave`: `entra`, `sai`, `ambos` (padrão) ou `linear`. Quem tem `surgir`, `cair` ou `construir` fica escondido até a ação começar.
+- **`efeitos`:** `confete` (nas cores da casa quando não há `cor`), `fogos` (sem `em`, sobem acima do telhado mais alto e clareiam a vila a cada estouro), `estrelas`, `coracoes`, `folhas`, `brilho` e `poeira`. `em` é um id ou um ponto `[x, y, z]`; sem ele, o centro da praça.
+- **`trilha`** (sem áudio): `calma` deixa as partículas e a mão mais mansas; `tensa` e `festa`, mais ligeiras.
+- **`legendas`:** uma por vez (se as janelas se cruzam, vale a que começou por último); aceitam os marcadores da fala do roteiro. O cartão de título fica nos primeiros 2,6 s (no máximo 30% do filme) e a legenda espera ele sair.
+
+**Ordem na tela** (uma coisa por vez): reação do clique → **cutscene** → selo → bastão → cena própria do roteiro → charada → paraquedas. Uma cutscene por ação: se duas casam, a segunda toca na ação seguinte. A de `casa` toca logo depois da escolha, mesmo com a apresentação aberta; a de `abertura` espera a apresentação acabar e toca antes da primeira carta; a de `fim` abre a tela final. Se ela estiver escrevendo num campo, a cutscene espera.
+
+**Diário:** com `roteiro` no tema, cada cutscene vista aparece no topo do diário (janela e tela final), na ordem em que ela viu, com o botão `rever`. Rever não grava nada.
+
+**Sem movimento ou sem WebGL:** com `prefers-reduced-motion`, a cena vira uma sequência parada: o cartão de título sobre o quadro do meio da cena e depois uma legenda por vez (cada uma com o quadro do meio da janela dela), com o botão "Continuar". Sem WebGL, o mesmo, sobre um céu em degradê. Se o motor 3D não chegar em 1,5 s, o filme começa só com o cartão e as legendas, e a imagem entra quando chegar.
+
+**O que fica salvo** no documento da temporada: `cinema: { [id]: { em } }` (leitura tolerante). **Validação:** modelo, casa, charada, figurinha, alvo, `quem` ou `em` que não existem recusam o tema com o caminho do erro; o validador avisa de modelo sem uso, de quem vai virar totem, de modelo fora do chão e de duas cenas no mesmo gatilho.
+
+### Ferramenta de autor
+
+`pnpm exec tsx scripts/dev/temporada-modelos-shots.ts <avaliador>` grava em `.outbound/qa/modelos/<avaliador>/`, sem precisar do servidor:
+
+- `modelos-dia.png` e `modelos-noite.png`: a folha de contato, cada modelo sozinho, com o quadriculado de 1 unidade, um boneco de 1 de altura e as medidas;
+- `cena-<id>-000.png` a `-100.png` e a tira `cena-<id>.png`: cinco quadros de cada cutscene, com as barras, o cartão e a legenda;
+- `--modelo <id> --gira`: quatro vistas do mesmo modelo; `--cena <id> --t 0.42`: um quadro exato; `--vila 1,8,20`: o diorama com as N primeiras construções, de dia, de tarde e de noite, e os quadros por segundo;
+- `--tela 390x844` (celular), `--ceu`, `--casa`, `--gpu` (placa de vídeo da máquina);
+- a ferramenta não conhece o lote dela: em cada cena aparecem só as construções e os moradores que o gatilho da cena garante (no `fim`, tudo; `cartas` compara com as cartas do gatilho; `evento`, `charada` e `figurinha` só valem se forem o gatilho da própria cena; morador com `ate` já satisfeito fica de fora). `--mundo tudo` mostra a vila inteira e todos os moradores.
+
+`scripts/dev/temporada-cinema-shots.ts <1440|390> <avaliador>` percorre o lote demo inteiro e confere as cutscenes e o diorama na tela de verdade.
+
 ## Marcadores por campo
 
-| Campo                                                                               | Marcadores                                                                                                                                              |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `abertura.*`                                                                        | `{nome}`, `{total}`                                                                                                                                     |
-| `eventos.*.falas`, `marcos[].titulo`, `marcos[].reacao.falas`, `pausa.reacao.falas` | `{nome}`, `{total}`, `{casa}`, `{bichos}`, `{bicho1}`, `{bicho2}`, `{bicho3}`                                                                           |
-| `roteiro.cenas[].fala` e `capitulo`                                                 | `{nome}`, `{casa}`, `{n}`, `{total}`, `{kg}`, `{bichos}` (e `{bicho1}`...), `{charadasCertas}`, `{charadasTotal}`, `{figurinhas}`, `{cenas}`            |
-| `roteiro.titulo`, `rotuloBotao`, `vazio`                                            | os mesmos da fala, menos `{n}`                                                                                                                          |
-| `final.*` (`eyebrow`, títulos, `recadoTitulo`, `recado`) e `doacao.fraseFinal`      | `{nome}`, `{total}`, `{kg}`, `{casa}`, `{bichos}` (e `{bicho1}`...), `{charadasCertas}`, `{charadasTotal}`, `{figurinhas}`, `{cenas}`                   |
-| `paraquedas.abertura`, `paraquedas.fim`                                             | `{nome}`, `{total}`, `{kg}` (total da doação), `{casa}`, `{bichos}` (e `{bicho1}`...), `{charadasCertas}`, `{charadasTotal}`, `{figurinhas}`, `{cenas}` |
-| `paraquedas.bilhetes[]`                                                             | os mesmos, mais `{n}` (o número do bilhete na sequência)                                                                                                |
-| `paraquedas.kg`                                                                     | os mesmos, mas `{kg}` é o que ESTA reescrita soma (o `kgPorReescrita`), não o total                                                                     |
-| `paraquedas.rotulo`                                                                 | `{nome}`                                                                                                                                                |
-| `charadas.*` (rótulos, pergunta, opções, falas, comentário)                         | `{nome}`, `{casa}`                                                                                                                                      |
-| `jornal.*`                                                                          | a tabela de "Jornal", acima                                                                                                                             |
-| `doacao.comoFunciona`                                                               | `{kgAvaliacao}`, `{kgReescrita}`                                                                                                                        |
-| `selo.titulo`, `instrucao`, `falas`                                                 | `{nome}`, `{n}` (página do álbum)                                                                                                                       |
-| `quadro.episodio`                                                                   | `{n}`, `{empresa}`, `{assunto}`                                                                                                                         |
-| `bichinhos.nomes.certificado.texto`                                                 | `{nome}`, `{bichos}`, `{kg}`, `{ong}`, `{data}`                                                                                                         |
-| `onboarding.*`                                                                      | `{nome}`, `{total}`, `{kgAvaliacao}`, `{kgReescrita}`, `{casa}`                                                                                         |
+| Campo                                                                               | Marcadores                                                                                                                                                               |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `abertura.*`                                                                        | `{nome}`, `{total}`                                                                                                                                                      |
+| `eventos.*.falas`, `marcos[].titulo`, `marcos[].reacao.falas`, `pausa.reacao.falas` | `{nome}`, `{total}`, `{casa}`, `{bichos}`, `{bicho1}`, `{bicho2}`, `{bicho3}`                                                                                            |
+| `roteiro.cenas[].fala` e `capitulo`                                                 | `{nome}`, `{casa}`, `{n}`, `{total}`, `{kg}`, `{bichos}` (e `{bicho1}`...), `{charadasCertas}`, `{charadasTotal}`, `{figurinhas}`, `{cenas}`, `{construcoes}`, `{mundo}` |
+| `roteiro.titulo`, `rotuloBotao`, `vazio`                                            | os mesmos da fala, menos `{n}`                                                                                                                                           |
+| `final.*` (`eyebrow`, títulos, `recadoTitulo`, `recado`) e `doacao.fraseFinal`      | `{nome}`, `{total}`, `{kg}`, `{casa}`, `{bichos}` (e `{bicho1}`...), `{charadasCertas}`, `{charadasTotal}`, `{figurinhas}`, `{cenas}`                                    |
+| `paraquedas.abertura`, `paraquedas.fim`                                             | `{nome}`, `{total}`, `{kg}` (total da doação), `{casa}`, `{bichos}` (e `{bicho1}`...), `{charadasCertas}`, `{charadasTotal}`, `{figurinhas}`, `{cenas}`                  |
+| `paraquedas.bilhetes[]`                                                             | os mesmos, mais `{n}` (o número do bilhete na sequência)                                                                                                                 |
+| `paraquedas.kg`                                                                     | os mesmos, mas `{kg}` é o que ESTA reescrita soma (o `kgPorReescrita`), não o total                                                                                      |
+| `paraquedas.rotulo`                                                                 | `{nome}`                                                                                                                                                                 |
+| `mundo.construcoes[].fala`                                                          | os da fala do roteiro (menos `{n}`), mais `{construcao}` (o nome dela)                                                                                                   |
+| `mundo.nome`, `rotuloBotao`, `vazio`, `festa`                                       | os da fala do roteiro, menos `{n}` e `{kg}`                                                                                                                              |
+| `mundo.moradores[].nome`                                                            | `{bicho1}`, `{bicho2}`, `{bicho3}`, `{nome}` (e os outros da temporada)                                                                                                  |
+| `mundo.necessidades.carinhoFeito`, `comFome`                                        | `{morador}`                                                                                                                                                              |
+| `cinema.cenas[].titulo`, `subtitulo`, `legendas[].quem` e `texto`                   | os da fala do roteiro; `{n}` é o número de cartas do gatilho (no `fim`, o lote inteiro)                                                                                  |
+| `abertura.seletor.*`                                                                | `{nome}`; em `veredito`, `aceitar` e `outra`, também `{casa}` (a casa anunciada)                                                                                         |
+| `charadas.*` (rótulos, pergunta, opções, falas, comentário)                         | `{nome}`, `{casa}`                                                                                                                                                       |
+| `jornal.*`                                                                          | a tabela de "Jornal", acima                                                                                                                                              |
+| `doacao.comoFunciona`                                                               | `{kgAvaliacao}`, `{kgReescrita}`                                                                                                                                         |
+| `selo.titulo`, `instrucao`, `falas`                                                 | `{nome}`, `{n}` (página do álbum)                                                                                                                                        |
+| `quadro.episodio`                                                                   | `{n}`, `{empresa}`, `{assunto}`                                                                                                                                          |
+| `bichinhos.nomes.certificado.texto`                                                 | `{nome}`, `{bichos}`, `{kg}`, `{ong}`, `{data}`                                                                                                                          |
+| `onboarding.*`                                                                      | `{nome}`, `{total}`, `{kgAvaliacao}`, `{kgReescrita}`, `{casa}`                                                                                                          |
 
 Como cada um trata marcador sem valor:
 
-- **Roteiro e jornal:** o marcador some e o que sobraria em volta é arrumado; nunca `{chave}` cru na tela.
+- **Roteiro, mundo, cinema, seletor e jornal:** o marcador some e o que sobraria em volta é arrumado; nunca `{chave}` cru na tela.
+- **`{construcoes}` e `{mundo}`** também valem no final e no paraquedas (são marcadores da temporada inteira).
 - **Final e paraquedas:** todo marcador da lista tem valor (número vira "0", `{casa}` sem casa escolhida e `{bichos}` sem bichinhos viram texto vazio). Marcador fora da lista fica como foi escrito.
 - **Falas dos eventos e dos marcos:** `{casa}` sem casa escolhida fica como foi escrito (use só em tema com casas).
 
