@@ -2,7 +2,7 @@
 
 Uma temporada é uma camada de experiência por cima do Calibrador. Ela vale para qualquer avaliador que não seja o Luigi:
 
-- **Modo carta única:** reações, figurinhas, marcos, pausa, bichinhos, doação, charadas, jornal e recado final.
+- **Modo carta única:** reações, figurinhas, marcos, pausa, bichinhos, doação, charadas, roteiro (cenas e diário), jornal e recado final.
 - **Modo por pares:** piscadelas, nomes de carimbo, colofão, bilhete e recado.
 
 Ela **não muda a coleta de dados**:
@@ -32,7 +32,7 @@ Ela **não muda a coleta de dados**:
 
 1. Crie `.outbound/temporadas/<avaliador>/tema.json`. O avaliador é o mesmo nome do `?avaliador=` do Calibrador, em minúsculas.
 2. Ponha as artes em `.outbound/temporadas/<avaliador>/arte/<nome>.svg`. O nome usa só letras minúsculas, números e hífen.
-3. Confira com `pnpm exec tsx scripts/dev/temporada-tema.ts validar <avaliador>`. O comando mostra erros e avisos (arte que falta, figurinha citada e não definida, `certa` de charada fora do intervalo, marcador que o jornal não conhece, SVG recusado) e não grava nada.
+3. Confira com `pnpm exec tsx scripts/dev/temporada-tema.ts validar <avaliador>`. O comando mostra erros e avisos (arte que falta, figurinha citada e não definida, `certa` de charada fora do intervalo, casa ou charada citada pelo roteiro e não definida, marcador que o jornal não conhece, SVG recusado) e não grava nada. Ele também resume o roteiro: quantas cenas por tipo de gatilho.
 4. Abra `/interno/outbound/calibrar?lote=<lote>&avaliador=<avaliador>`.
 
 Prints de demonstração:
@@ -40,11 +40,12 @@ Prints de demonstração:
 - `pnpm outbound:demo`
 - `pnpm exec tsx scripts/dev/temporada-2-shots.ts <1440|390> <avaliador>`: grava em `.outbound/qa/`.
 - `pnpm exec tsx scripts/dev/temporada-charadas-shots.ts <1440|390> <avaliador>`: charadas e jornal (o tema precisa dos dois blocos); confere foco, teclas, ordem na tela e impressão.
+- `pnpm exec tsx scripts/dev/temporada-roteiro-shots.ts <1440|390> <avaliador>`: as cenas do roteiro e o diário (o tema precisa do bloco `roteiro`); confere a ordem na tela, a volta ao recarregar, o diário sem spoiler e a ordem dos bilhetes. Aguenta um tema com todas as peças.
 - `pnpm outbound:demo` de novo, para zerar.
 
 ## Formato do `tema.json`
 
-Textos aceitam marcadores:
+Textos aceitam marcadores. Os mais comuns:
 
 | Marcador  | Valor            |
 | --------- | ---------------- |
@@ -53,6 +54,8 @@ Textos aceitam marcadores:
 | `{kg}`    | quilos da doação |
 | `{casa}`  | casa escolhida   |
 | `{n}`     | contagem         |
+
+Nem todo campo aceita todos: a lista por campo está em "Marcadores por campo", no fim.
 
 As artes citadas por nome vêm de `arte/` ou, sem arquivo, das neutras embutidas: `envelope`, `alvo`, `pasta`, `traco`, `lupa`, `lapis`, `estrela`, `pote`, `coracao`, `xicara`.
 
@@ -183,6 +186,24 @@ As artes citadas por nome vêm de `arte/` ou, sem arquivo, das neutras embutidas
       },
     ],
   },
+  // Opcional: cenas que contam uma história ao longo do lote, e o diário delas (ver "Roteiro").
+  "roteiro": {
+    "rotuloBotao": "Diário", // opcional: o botão do cantinho que abre o diário (sem ele, só na tela final)
+    "titulo": "O diário do lote", // título do diário (janela) e da seção na tela final
+    "vazio": "...", // opcional: texto do diário ainda sem cena
+    // 1 a 48 cenas. `quando` tem exatamente UM gatilho (as seis formas estão em "Roteiro").
+    "cenas": [
+      {
+        "id": "id-simples",
+        "quando": { "cartas": 3 },
+        "casa": "id-da-casa", // opcional: a cena só vale para quem escolheu esta casa
+        "capitulo": "Capítulo 1", // opcional: rótulo acima da fala; agrupa as cenas no diário
+        "fala": "Três cartas, {nome}. Já são {kg}.",
+        "arte": "lupa", // opcional
+        "efeito": "surge", // opcional: um dos efeitos da tabela "Efeitos"
+      },
+    ],
+  },
   // Opcional: a primeira página do fim do lote (ver "Charadas e jornal").
   "jornal": {
     "rotuloBotao": "Abrir a primeira página",
@@ -262,7 +283,7 @@ Prints: `pnpm outbound:demo`, depois `pnpm exec tsx scripts/dev/onboarding-shots
 | `pausa`                    | aceita ou recusa a pausa                                   | junto do botão                                          |
 | `fim`                      | todas as cartas com nota                                   | a tela final: doação, ONG, recado, álbum e concordância |
 
-O "Próxima" (`avancou`) também traz a charada da vez, se o tema tiver (ver "Charadas e jornal").
+O "Próxima" (`avancou`) também traz a charada da vez, se o tema tiver (ver "Charadas e jornal"). Cada evento pode trazer, no máximo, uma cena do roteiro (ver "Roteiro").
 
 ### Falas com piscadela do modo por pares
 
@@ -311,7 +332,7 @@ Cada peça só existe se o tema tiver o bloco dela. Nenhuma cobre a carta: o map
 | `traco-livre` | `selo`       | depois que a reescrita JÁ foi salva, um traço livre (mouse ou dedo) brilha e queima no papel e vira página do álbum de selos; qualquer traço com comprimento mínimo vale                                                                         | "selar sem desenhar" usa a `arte`; "pular" sempre visível                                      |
 | `paraquedas`  | `paraquedas` | na abertura, nos marcos, na figurinha rara e no fim, um paraquedas desce devagar com um presente que ela abre com um toque: bilhete, a figurinha extra (uma vez) ou o kg que a reescrita JÁ soma pela regra da doação                            | botão "abrir"; o texto do presente vai para o leitor de tela                                   |
 
-Ordem na tela: uma coisa por vez. Primeiro a reação do clique; depois o selo; por fim o paraquedas (no máximo 3 esperando). Com as peças das seções seguintes, a ordem completa é: reação, selo, bastão, charada, paraquedas. No desktop o paraquedas pousa no topo da coluna lateral; no celular, na faixa da barra fixa; na tela final, num cartão no canto de baixo.
+Ordem na tela: uma coisa por vez. Primeiro a reação do clique; depois o selo; por fim o paraquedas (no máximo 3 esperando). Com as peças das seções seguintes, a ordem completa é: reação (com ou sem cena), selo, bastão, cena de cartas, charada, cena de charada, paraquedas. No desktop o paraquedas pousa no topo da coluna lateral; no celular, na faixa da barra fixa; na tela final, num cartão no canto de baixo.
 
 ## Peças da fase 3
 
@@ -326,7 +347,7 @@ Também opcionais, uma por bloco do tema. Nenhuma lê ou grava veredito, assunto
 | `caneca`          | `caneca`          | a caneca enche a cada `aCada` cartas (das notas reais); a `conquista` exige as figurinhas listadas e as canecas cheias, e dá a figurinha dela                                                                                      |
 | `caneta-vermelha` | `caneta`          | no editor, o "modo editora" mostra o original com as palavras cortadas riscadas (diff por palavra, só visual); as palavras salvas somam na temporada e passar do `limiar` dá a figurinha do `selo`                                 |
 
-Ordem na tela continua uma coisa por vez: reação, selo, bastão, charada, paraquedas. O certificado imprime só ele mesmo (o resto da página some na impressão).
+Ordem na tela continua uma coisa por vez: reação (com ou sem cena), selo, bastão, cena de cartas, charada, cena de charada, paraquedas. O certificado imprime só ele mesmo (o resto da página some na impressão).
 
 ## Charadas e jornal
 
@@ -351,25 +372,101 @@ Duas peças opcionais, uma por bloco do tema; sem o bloco, nada muda na tela. S�
 
 Todos os textos aceitam estes marcadores:
 
-| Marcador        | Valor                                                                       |
-| --------------- | --------------------------------------------------------------------------- |
-| `{nome}`        | quem avalia                                                                 |
-| `{casa}`        | casa escolhida (vazio sem casa)                                             |
-| `{data}`        | a data em que ela abre o jornal, por extenso                                |
-| `{total}`       | cartas do lote                                                              |
-| `{avaliadas}`   | cartas com nota                                                             |
-| `{enviaria}`    | cartas com "enviaria"                                                       |
-| `{naoEnviaria}` | cartas com "não enviaria"                                                   |
-| `{reescritas}`  | cartas com "eu escreveria assim" (a mesma conta da doação)                  |
-| `{kg}`          | o total da doação, formatado como no resto da temporada ("0 kg" sem doação) |
-| `{figurinhas}`  | quantas figurinhas distintas ela tem                                        |
-| `{bichos}`      | os nomes dos bichinhos, como no certificado ("os bichinhos" sem o bloco)    |
-| `{ong}`         | a ONG escolhida ("a ONG escolhida" enquanto não houver)                     |
+| Marcador           | Valor                                                                       |
+| ------------------ | --------------------------------------------------------------------------- |
+| `{nome}`           | quem avalia                                                                 |
+| `{casa}`           | casa escolhida (vazio sem casa)                                             |
+| `{data}`           | a data em que ela abre o jornal, por extenso                                |
+| `{total}`          | cartas do lote                                                              |
+| `{avaliadas}`      | cartas com nota                                                             |
+| `{enviaria}`       | cartas com "enviaria"                                                       |
+| `{naoEnviaria}`    | cartas com "não enviaria"                                                   |
+| `{reescritas}`     | cartas com "eu escreveria assim" (a mesma conta da doação)                  |
+| `{kg}`             | o total da doação, formatado como no resto da temporada ("0 kg" sem doação) |
+| `{figurinhas}`     | quantas figurinhas distintas ela tem                                        |
+| `{bichos}`         | os nomes dos bichinhos, como no certificado ("os bichinhos" sem o bloco)    |
+| `{ong}`            | a ONG escolhida ("a ONG escolhida" enquanto não houver)                     |
+| `{charadasCertas}` | charadas respondidas certo ("0" sem charadas no tema)                       |
+| `{charadasTotal}`  | quantas charadas o tema tem ("0" sem o bloco)                               |
+| `{cenas}`          | quantas cenas do roteiro ela viu ("0" sem roteiro no tema)                  |
 
 - Marcador sem valor vira texto vazio ou o padrão acima, nunca `{chave}` cru na tela; o espaço, o parêntese vazio ou o separador que sobrariam em volta são arrumados. Marcador que o jornal não conhece some (o validador avisa).
 - O jornal recebe só contagens prontas, calculadas pelo Calibrador a partir das notas reais. Nome digitado por ela (ONG, bichinhos) nunca vira marcador.
 - A faixa de números ("16 de 16 cartas", "11 enviaria", ...) é do motor e só diz fatos do lote; `"placar": false` tira.
 - O layout segue a largura do papel: uma coluna no celular; no papel largo, matérias em colunas e as notas na coluna da direita. Na impressão em A4 sai o papel largo, em fundo branco, e o resto da página some.
+
+## Roteiro (cenas e diário)
+
+Peça opcional (`roteiro`); sem o bloco, nada muda na tela e nada a mais é contado. O motor é puro (`temporada/roteiro.ts`); a cena aparece pela camada das reações (`calibrar/temporada/motor-cliente.tsx`) e o diário fica em `calibrar/temporada/roteiro.tsx`.
+
+Uma **cena** é uma fala do MORK, com capítulo, arte e efeito opcionais, que aparece **uma vez**, quando o `quando` dela acontece. Ela não bloqueia nada: aparece no mesmo lugar e do mesmo jeito das reações (o cartão junto do botão tocado, com o capítulo acima da fala). É decoração: não lê nem grava veredito, assunto, ideia ou edição.
+
+### Gatilhos (`quando`)
+
+Um objeto com **exatamente um** gatilho. Dois gatilhos juntos, ou um campo a mais, recusam o tema.
+
+| Forma                                                       | Quando a cena acontece                                                                                                                      | `{n}` na fala                       |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `{ "cartas": N }`                                           | ao chegar a N cartas avaliadas, no "Próxima" (nunca no clique do veredito)                                                                  | cartas avaliadas                    |
+| `{ "evento": "...", "vez": N }`                             | na N-ésima vez do evento na temporada (`vez` opcional, padrão 1): `enviaria`, `nao_enviaria`, `assunto`, `ideia`, `reescreveu`, `alimentou` | quantas vezes o evento já aconteceu |
+| `{ "seguidas": N, "veredito": "enviaria\|nao_enviaria" }`   | o mesmo veredito em N cartas seguidas (N de 2 a 100)                                                                                        | tamanho da sequência                |
+| `{ "charada": "id", "resultado": "certa\|errada\|pulada" }` | logo depois de fechar aquela charada com aquele resultado (`resultado` opcional = qualquer um)                                              | cartas avaliadas                    |
+| `{ "volta": true }`                                         | ao abrir (ou recarregar) a página com o lote começado e não terminado                                                                       | a carta em que ela está             |
+| `{ "fim": true }`                                           | quando todas as cartas têm nota, no último "Próxima", antes do paraquedas do fim                                                            | cartas avaliadas                    |
+
+### Regras
+
+- **No máximo uma cena por ação.** Se duas casam, vale a primeira na ordem do tema. A que perdeu a vez espera a condição dela valer de novo: a de `evento` e a de `seguidas`, na próxima vez do evento; as de `cartas`, `charada` e `fim` não se perdem e saem na ação seguinte (qualquer que seja).
+- **Cena de `evento` ou `seguidas`:** a fala da cena entra **no lugar** da fala em rodízio da reação daquele evento. O efeito e a arte da reação continuam, a não ser que a cena traga `arte` ou `efeito` próprios. Assim não vira mais uma coisa na fila. Se o tema não tem reação para o evento (`alimentou` sem bloco), a cena vira a própria reação.
+- **Cena de `cartas`:** sem marco naquele "Próxima", ela é a reação do "Próxima" (efeito padrão `surge`). Com marco, o marco vem primeiro e a cena sai depois dele e do bastão, antes da charada e do paraquedas.
+- **Cena atrasada:** tema novo com o lote no meio faz as cenas de `cartas` já passadas saírem uma por ação, na ordem do tema, até alcançar.
+- **`seguidas`:** conta cartas, não cliques. Trocar o veredito da mesma carta não soma uma carta (a conta volta para antes dela); o veredito contrário zera. Desfazer uma nota e refazer conta como carta nova.
+- **`volta`:** é a única que repete, no máximo **uma vez por dia** (somando todas as cenas de volta do tema). Primeiro as que ela ainda não viu, na ordem do tema; depois, a vista há mais tempo.
+- **`casa`:** a cena só vale para quem escolheu aquela casa. As outras nem aparecem no diário.
+- **Tempo na tela:** a cena fica o tempo de ler a fala (cresce com o texto, até 9 s) e cede a vez a qualquer reação que chegar: a ação dela vem primeiro, e o texto continua no diário.
+- **Onde aparece:** na margem lateral (desktop) ou na faixa da barra fixa (celular), como toda reação; na tela final, que não tem nenhuma das duas, num cartão fixo no canto de baixo.
+- **Acessível:** o capítulo e a fala vão para a mesma região de anúncio das reações; com `prefers-reduced-motion`, nada se mexe.
+- **O que fica salvo** no documento da temporada: `cenas` (por id: `em`, a fala como apareceu e, na de volta, `ultima`), `vezes` (quantas vezes cada evento aconteceu), `sequencia` (o evento de veredito repetido e o tamanho da sequência) e `avancadas` (cartas no último "Próxima"). São contagens de eventos da temporada, nunca a nota de uma carta. Estado antigo sem os campos continua válido. Sem `roteiro` no tema, nada disso é contado.
+- **Validação:** `quando` com dois gatilhos, `casa` que não existe em `casas`, `charada` que não existe em `charadas.itens` e ids repetidos recusam o tema (a tela cai no neutro e o validador mostra o caminho do erro). Arte que falta é aviso. O validador não sabe o tamanho do lote: `cartas` maior que o lote simplesmente não acontece.
+
+### Diário
+
+- Com `rotuloBotao`, um botão no cantinho abre uma janela com as cenas **já vistas**, na ordem em que ela viu, agrupadas por `capitulo` (cena sem capítulo entra no grupo da anterior). Cena ainda não vista não aparece: sem spoiler.
+- Na tela final, a mesma lista é uma seção recolhível com o `titulo`, antes do jornal. Sem cena vista e sem `vazio`, a seção não aparece.
+- O diário mostra a fala como apareceu, com os números daquele momento.
+
+## Marcadores por campo
+
+| Campo                                                                               | Marcadores                                                                                                                                              |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `abertura.*`                                                                        | `{nome}`, `{total}`                                                                                                                                     |
+| `eventos.*.falas`, `marcos[].titulo`, `marcos[].reacao.falas`, `pausa.reacao.falas` | `{nome}`, `{total}`, `{casa}`, `{bichos}`, `{bicho1}`, `{bicho2}`, `{bicho3}`                                                                           |
+| `roteiro.cenas[].fala` e `capitulo`                                                 | `{nome}`, `{casa}`, `{n}`, `{total}`, `{kg}`, `{bichos}` (e `{bicho1}`...), `{charadasCertas}`, `{charadasTotal}`, `{figurinhas}`, `{cenas}`            |
+| `roteiro.titulo`, `rotuloBotao`, `vazio`                                            | os mesmos da fala, menos `{n}`                                                                                                                          |
+| `final.*` (`eyebrow`, títulos, `recadoTitulo`, `recado`) e `doacao.fraseFinal`      | `{nome}`, `{total}`, `{kg}`, `{casa}`, `{bichos}` (e `{bicho1}`...), `{charadasCertas}`, `{charadasTotal}`, `{figurinhas}`, `{cenas}`                   |
+| `paraquedas.abertura`, `paraquedas.fim`                                             | `{nome}`, `{total}`, `{kg}` (total da doação), `{casa}`, `{bichos}` (e `{bicho1}`...), `{charadasCertas}`, `{charadasTotal}`, `{figurinhas}`, `{cenas}` |
+| `paraquedas.bilhetes[]`                                                             | os mesmos, mais `{n}` (o número do bilhete na sequência)                                                                                                |
+| `paraquedas.kg`                                                                     | os mesmos, mas `{kg}` é o que ESTA reescrita soma (o `kgPorReescrita`), não o total                                                                     |
+| `paraquedas.rotulo`                                                                 | `{nome}`                                                                                                                                                |
+| `charadas.*` (rótulos, pergunta, opções, falas, comentário)                         | `{nome}`, `{casa}`                                                                                                                                      |
+| `jornal.*`                                                                          | a tabela de "Jornal", acima                                                                                                                             |
+| `doacao.comoFunciona`                                                               | `{kgAvaliacao}`, `{kgReescrita}`                                                                                                                        |
+| `selo.titulo`, `instrucao`, `falas`                                                 | `{nome}`, `{n}` (página do álbum)                                                                                                                       |
+| `quadro.episodio`                                                                   | `{n}`, `{empresa}`, `{assunto}`                                                                                                                         |
+| `bichinhos.nomes.certificado.texto`                                                 | `{nome}`, `{bichos}`, `{kg}`, `{ong}`, `{data}`                                                                                                         |
+| `onboarding.*`                                                                      | `{nome}`, `{total}`, `{kgAvaliacao}`, `{kgReescrita}`, `{casa}`                                                                                         |
+
+Como cada um trata marcador sem valor:
+
+- **Roteiro e jornal:** o marcador some e o que sobraria em volta é arrumado; nunca `{chave}` cru na tela.
+- **Final e paraquedas:** todo marcador da lista tem valor (número vira "0", `{casa}` sem casa escolhida e `{bichos}` sem bichinhos viram texto vazio). Marcador fora da lista fica como foi escrito.
+- **Falas dos eventos e dos marcos:** `{casa}` sem casa escolhida fica como foi escrito (use só em tema com casas).
+
+`{bichos}` é sempre o nome dado ou, enquanto não houver, o jeito padrão do tema (`bichinhos.nomes.padrao`), como no certificado.
+
+### Bilhetes do paraquedas
+
+`paraquedas.bilhetes` saem **em ordem** (1º, 2º, 3º... e, acabada a lista, de volta ao 1º), nunca ao acaso, contados só por eles: a figurinha extra, o presente de kg da reescrita e os textos próprios `abertura` e `fim` **não gastam** um bilhete da lista. `{n}` é o número do bilhete na sequência e segue contando depois da volta (o 4º de uma lista de 3 repete o texto do 1º com `{n}` = 4). Sem `abertura` ou `fim` no tema, esses dois momentos usam o próximo da lista (e aí gastam um). O que fica salvo: `bilhetesLidos`.
 
 ## Arte SVG: o que passa no saneamento
 

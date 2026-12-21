@@ -1397,6 +1397,16 @@ export function Calibrador({
       }
     : undefined;
 
+  // A temporada guarda as contagens de agora (para o que acontece sem clique na carta: charada, volta).
+  const contarNaTemporada = temporada.contar;
+  useEffect(() => {
+    contarNaTemporada({
+      avaliadas: doacao.avaliadas,
+      reescritas: doacao.reescritas,
+      posicao: Math.min(posicao, total),
+    });
+  }, [contarNaTemporada, doacao.avaliadas, doacao.reescritas, posicao, total]);
+
   const tituloRef = useRef<HTMLHeadingElement>(null);
   const proximaRef = useRef<HTMLButtonElement>(null);
   const comentarioRef = useRef<HTMLTextAreaElement>(null);
@@ -1498,9 +1508,19 @@ export function Calibrador({
   const avisando = Boolean(atual && avisoNaCarta === atual.id && pendencias.length > 0);
 
   /** A contagem honesta logo depois de uma ação (o fluxo é puro: dá para calcular antes). */
-  const avaliadasDepois = (depois: Fluxo): number => {
+  const avaliadasDepois = (depois: Fluxo): { avaliadas: number; reescritas: number } => {
     const id = depois.fila[0];
-    return dadosDaDoacao(depois.avaliacoes, id ? { id, veredito: depois.rascunho.veredito } : null).avaliadas;
+    return dadosDaDoacao(
+      depois.avaliacoes,
+      id
+        ? {
+            id,
+            veredito: depois.rascunho.veredito,
+            versao: depois.rascunho.versao,
+            versoesDosToques: depois.rascunho.versoesDosToques,
+          }
+        : null,
+    );
   };
 
   const decidir = (veredito: LetterVeredito) => {
@@ -1511,7 +1531,11 @@ export function Calibrador({
       setAviso(`Marcado: ${VEREDITO[veredito].rotulo.toLowerCase()}. Escolha os motivos ou siga para a próxima.`);
       if (temporadaAtiva) {
         temporada.reagir(
-          { tipo: veredito === "enviaria" ? "enviaria" : "nao_enviaria" },
+          {
+            tipo: veredito === "enviaria" ? "enviaria" : "nao_enviaria",
+            // Trocar o veredito da mesma carta não conta uma carta a mais nas "seguidas" do roteiro.
+            ...(rascunho.veredito ? { troca: true } : {}),
+          },
           ancora,
           avaliadasDepois(depois),
         );

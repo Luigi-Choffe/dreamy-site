@@ -572,6 +572,33 @@
   box-shadow: none;
   background: rgb(250 250 248);
 }
+/*
+ * Roteiro: a cena sem margem nem barra na tela (a tela final) pousa num cartão
+ * fixo no canto de baixo, deitado como na faixa. Nunca sobre uma janela.
+ */
+.cantoDaCena {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1rem;
+  z-index: 50;
+  width: min(22rem, calc(100vw - 1.5rem));
+  pointer-events: none;
+}
+.cartaoCanto {
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.85rem 0.6rem 0.5rem;
+}
+@media (max-width: 40rem) {
+  .cantoDaCena {
+    right: 0.75rem;
+    left: 0.75rem;
+    width: auto;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   /* Entra com mola e sai sozinho no fim da vida dele (--vida), tudo junto. */
   .cartao {

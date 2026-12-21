@@ -53,6 +53,142 @@ export const reacaoSchema = z.object({
 });
 export type ReacaoDoTema = z.infer<typeof reacaoSchema>;
 
+/** Os dois vereditos, como eventos da avaliação. */
+export const VEREDITOS = ["enviaria", "nao_enviaria"] as const;
+/** Como uma charada pode ter terminado (para as cenas do roteiro). */
+export const RESULTADOS_DA_CHARADA = ["certa", "errada", "pulada"] as const;
+
+/**
+ * QUANDO uma cena do roteiro acontece: um objeto com exatamente UM gatilho
+ * (objetos estritos: dois gatilhos juntos não casam com nenhuma forma).
+ */
+export const quandoSchema = z.union(
+  [
+    /** Ao chegar a N cartas avaliadas, no "Próxima". */
+    z.strictObject({ cartas: z.number().int().min(1).max(500) }),
+    /** Na N-ésima vez que o evento acontece na temporada (padrão: a primeira). */
+    z.strictObject({ evento: z.enum(EVENTOS), vez: z.number().int().min(1).max(500).optional() }),
+    /** O mesmo veredito em N cartas seguidas. */
+    z.strictObject({ seguidas: z.number().int().min(2).max(100), veredito: z.enum(VEREDITOS) }),
+    /** Depois de fechar aquela charada (com aquele resultado, ou com qualquer um). */
+    z.strictObject({ charada: idSimples, resultado: z.enum(RESULTADOS_DA_CHARADA).optional() }),
+    /** Ao abrir a página com o lote começado e não terminado (no máximo uma vez por dia). */
+    z.strictObject({ volta: z.literal(true) }),
+    /** Quando todas as cartas têm nota. */
+    z.strictObject({ fim: z.literal(true) }),
+  ],
+  { error: "quando: exatamente um gatilho (cartas, evento, seguidas, charada, volta ou fim), sem campo a mais" },
+);
+export type QuandoDaCena = z.infer<typeof quandoSchema>;
+
+/**
+ * QUANDO uma construção do mundo fica pronta (ou um morador chega ou vai
+ * embora): os gatilhos de estado do roteiro, mais a figurinha e a abertura.
+ * Também exatamente UM gatilho por objeto.
+ */
+export const quandoDoMundoSchema = z.union(
+  [
+    z.strictObject({ cartas: z.number().int().min(1).max(500) }),
+    z.strictObject({ evento: z.enum(EVENTOS), vez: z.number().int().min(1).max(500).optional() }),
+    z.strictObject({ charada: idSimples, resultado: z.enum(RESULTADOS_DA_CHARADA).optional() }),
+    /** Ao ganhar a figurinha (id de `figurinhas`). */
+    z.strictObject({ figurinha: idSimples }),
+    /** Ao começar a temporada. */
+    z.strictObject({ abertura: z.literal(true) }),
+    z.strictObject({ fim: z.literal(true) }),
+  ],
+  { error: "quando: exatamente um gatilho (cartas, evento, charada, figurinha, abertura ou fim), sem campo a mais" },
+);
+export type QuandoDoMundo = z.infer<typeof quandoDoMundoSchema>;
+
+export const CAMADAS_DO_MUNDO = ["fundo", "meio", "frente"] as const;
+export const TIPOS_DE_MORADOR = ["anda", "voa", "parado"] as const;
+
+export const construcaoSchema = z.object({
+  id: idSimples,
+  nome: texto(40),
+  /** SVG do tema, ancorado embaixo (o pé do desenho fica no chão). */
+  arte: nomeDeArte,
+  /** Altura relativa, de 1 a 4. */
+  tamanho: z.number().int().min(1).max(4).default(2),
+  /** "frente" passa na frente dos moradores; "fundo" fica atrás e um pouco menor. */
+  camada: z.enum(CAMADAS_DO_MUNDO).default("meio"),
+  quando: quandoDoMundoSchema,
+  /** Só existe se esta for a casa escolhida (id de `casas`). */
+  casa: idSimples.optional(),
+  /** O que o MORK diz quando ela fica pronta (só se ele estiver livre). */
+  fala: texto(160).optional(),
+});
+export type ConstrucaoDoTema = z.infer<typeof construcaoSchema>;
+
+export const moradorSchema = z.object({
+  id: idSimples,
+  /** Aceita {bicho1}, {bicho2}, {bicho3} e {nome}. */
+  nome: texto(30),
+  arte: nomeDeArte,
+  /** Por alguns segundos depois de carinho, comida ou festa. */
+  arteFeliz: nomeDeArte.optional(),
+  tipo: z.enum(TIPOS_DE_MORADOR).default("anda"),
+  /** Quando chega ao mundo (ausente = desde o começo). */
+  quando: quandoDoMundoSchema.optional(),
+  /** Quando vai embora (para trocar um morador por outro). */
+  ate: quandoDoMundoSchema.optional(),
+  /** Tem as barras de fome e carinho e aceita carinho. */
+  necessidades: z.boolean().optional(),
+  /** Índice em `bichinhos.artes`: liga o morador ao bichinho (nome de batismo e a porção servida). */
+  bichinho: z.number().int().min(0).max(2).optional(),
+  /** Balõezinhos de pensamento, de vez em quando. */
+  falas: z.array(texto(60)).max(6).optional(),
+});
+export type MoradorDoTema = z.infer<typeof moradorSchema>;
+
+/** O ritual da escolha da casa, antes dos botões de sempre (abertura). */
+export const seletorSchema = z.object({
+  /** O objeto que escolhe: pousa no mascote e se mexe enquanto pensa. */
+  arte: nomeDeArte,
+  /** Fala antes das perguntas. */
+  convite: texto(140),
+  perguntas: z
+    .array(
+      z.object({
+        pergunta: texto(140),
+        opcoes: z
+          .array(z.object({ texto: texto(80), casa: idSimples }))
+          .min(2)
+          .max(6),
+      }),
+    )
+    .min(1)
+    .max(4),
+  /** Falas enquanto pensa, uma por vez. */
+  pensando: z.array(texto(80)).min(1).max(6),
+  /** O anúncio. Marcador: {casa}. */
+  veredito: texto(80),
+  /** Fica com a casa anunciada. */
+  aceitar: texto(30),
+  /** Abre os botões de sempre, para escolher à mão. */
+  outra: texto(30),
+  /** Quem ganha em empate (padrão: a primeira casa do tema entre as empatadas). */
+  desempate: idSimples.optional(),
+  /** Sempre visível: vai direto aos botões. */
+  pular: texto(30),
+});
+export type SeletorDoTema = z.infer<typeof seletorSchema>;
+
+export const cenaSchema = z.object({
+  id: idSimples,
+  quando: quandoSchema,
+  /** A cena só vale se esta for a casa escolhida (id de `casas`). */
+  casa: idSimples.optional(),
+  /** Rótulo curto acima da fala; agrupa as cenas no diário. */
+  capitulo: texto(40).optional(),
+  fala: texto(240),
+  arte: nomeDeArte.optional(),
+  /** Padrão "surge" quando a cena é a própria reação; numa cena de evento, o da reação do evento. */
+  efeito: z.enum(EFEITOS).optional(),
+});
+export type CenaDoTema = z.infer<typeof cenaSchema>;
+
 export const figurinhaSchema = z.object({
   id: idSimples,
   nome: texto(40),
@@ -120,363 +256,499 @@ const temporada1Schema = z
   })
   .optional();
 
-export const temaSchema = z.object({
-  versao: z.literal(1),
-  /** Nome curto da temporada ("Temporada 2"). */
-  nome: texto(40),
-  paleta: z.object({ acento: cor, suave: cor }),
-  casas: z.array(casaSchema).max(6).optional(),
-  abertura: z.object({
-    envelope: texto(60),
-    /** Uma ou duas letras no selo de cera. */
-    selo: z.string().trim().min(1).max(2),
-    botaoSelo: texto(30),
-    eyebrow: texto(50),
-    titulo: texto(140),
-    texto: texto(700),
-    legendaCasas: texto(40).optional(),
-    botao: texto(40),
-    rodape: texto(140),
-  }),
-  eventos: z.object({
-    enviaria: reacaoSchema,
-    nao_enviaria: reacaoSchema,
-    assunto: reacaoSchema,
-    ideia: reacaoSchema,
-    reescreveu: reacaoSchema,
-    alimentou: reacaoSchema.optional(),
-  }),
-  figurinhas: z.array(figurinhaSchema).max(30),
-  marcos: z.array(marcoSchema).max(12).default([]),
-  pausa: z
-    .object({
-      titulo: texto(60),
-      texto: texto(200),
-      aceitar: texto(30),
-      recusar: texto(30),
-      arte: nomeDeArte.optional(),
-      reacao: reacaoSchema.optional(),
-    })
-    .optional(),
-  bichinhos: z
-    .object({
-      artes: z
-        .array(z.object({ arte: nomeDeArte, feliz: nomeDeArte.optional() }))
-        .min(1)
-        .max(3),
-      botao: texto(24),
-      porcao: z.object({ singular: texto(20), plural: texto(20) }),
-      /** Figurinha ganha na N-ésima porção servida. */
-      figurinhas: z
-        .array(z.object({ servidas: z.number().int().min(1).max(99), figurinha: idSimples }))
-        .max(6)
-        .default([]),
-      adotados: texto(80),
-      rotuloAdotados: texto(24),
-      /**
-       * Fase 3. Batizar os bichinhos na primeira interação: um campo por arte,
-       * com sugestões. Os nomes entram nas falas ({bicho1}, {bicho2}, {bichos})
-       * e no certificado de adoção da tela final.
-       */
-      nomes: z
-        .object({
-          titulo: texto(60),
-          texto: texto(160),
-          botao: texto(24),
-          depois: texto(24),
-          /** Como chamar cada um enquanto não tem nome (na ordem das artes). */
-          padrao: z.array(texto(30)).min(1).max(3),
-          /** Rótulo do campo de cada um (na ordem das artes). */
-          rotulos: z.array(texto(30)).min(1).max(3),
-          sugestoes: z
-            .array(z.array(texto(20)).max(6))
-            .max(3)
-            .default([]),
-          certificado: z.object({
+export const temaSchema = z
+  .object({
+    versao: z.literal(1),
+    /** Nome curto da temporada ("Temporada 2"). */
+    nome: texto(40),
+    paleta: z.object({ acento: cor, suave: cor }),
+    casas: z.array(casaSchema).max(6).optional(),
+    abertura: z.object({
+      envelope: texto(60),
+      /** Uma ou duas letras no selo de cera. */
+      selo: z.string().trim().min(1).max(2),
+      botaoSelo: texto(30),
+      eyebrow: texto(50),
+      titulo: texto(140),
+      texto: texto(700),
+      legendaCasas: texto(40).optional(),
+      botao: texto(40),
+      rodape: texto(140),
+      /** Opcional: a casa escolhida por um ritual animado (precisa de `casas`). */
+      seletor: seletorSchema.optional(),
+    }),
+    eventos: z.object({
+      enviaria: reacaoSchema,
+      nao_enviaria: reacaoSchema,
+      assunto: reacaoSchema,
+      ideia: reacaoSchema,
+      reescreveu: reacaoSchema,
+      alimentou: reacaoSchema.optional(),
+    }),
+    figurinhas: z.array(figurinhaSchema).max(30),
+    marcos: z.array(marcoSchema).max(12).default([]),
+    pausa: z
+      .object({
+        titulo: texto(60),
+        texto: texto(200),
+        aceitar: texto(30),
+        recusar: texto(30),
+        arte: nomeDeArte.optional(),
+        reacao: reacaoSchema.optional(),
+      })
+      .optional(),
+    bichinhos: z
+      .object({
+        artes: z
+          .array(z.object({ arte: nomeDeArte, feliz: nomeDeArte.optional() }))
+          .min(1)
+          .max(3),
+        botao: texto(24),
+        porcao: z.object({ singular: texto(20), plural: texto(20) }),
+        /** Figurinha ganha na N-ésima porção servida. */
+        figurinhas: z
+          .array(z.object({ servidas: z.number().int().min(1).max(99), figurinha: idSimples }))
+          .max(6)
+          .default([]),
+        adotados: texto(80),
+        rotuloAdotados: texto(24),
+        /**
+         * Fase 3. Batizar os bichinhos na primeira interação: um campo por arte,
+         * com sugestões. Os nomes entram nas falas ({bicho1}, {bicho2}, {bichos})
+         * e no certificado de adoção da tela final.
+         */
+        nomes: z
+          .object({
             titulo: texto(60),
-            /** Marcadores: {nome}, {bichos}, {kg}, {ong}, {data}. */
-            texto: texto(320),
-            semOng: texto(60),
-            assinatura: texto(80),
-            botao: texto(40),
-          }),
-        })
-        .optional(),
-    })
-    .optional(),
-  doacao: z
-    .object({
-      kgPorAvaliacao: z.number().min(0).max(10),
-      kgPorReescrita: z.number().min(0).max(10),
-      rotuloContador: texto(40),
-      comoFunciona: texto(400),
-      fraseFinal: texto(200),
-      campoOng: z.object({ rotulo: texto(30), placeholder: texto(60) }),
-    })
-    .optional(),
-  /**
-   * Fase 2. MAPA das cartas (efeito `mapa`): o lote como um pergaminho que se
-   * desenha, pegadas até a carta atual. Frases de abrir e fechar do tema.
-   */
-  mapa: z
-    .object({
-      rotuloBotao: texto(24),
-      titulo: texto(60),
-      abrir: texto(120),
-      fechar: texto(120),
-      /** Rótulo do botão de rever uma carta já avaliada. */
-      rever: texto(30).default("Rever esta carta"),
-    })
-    .optional(),
-  /**
-   * Fase 2. QUADRO de investigação (efeito `quadro`): uma ficha por carta
-   * avaliada, pistas ligadas por fio, carimbo final. Marcadores do episódio:
-   * {n} (ordem), {empresa}, {assunto}.
-   */
-  quadro: z
-    .object({
-      rotuloBotao: texto(24),
-      titulo: texto(60),
-      episodio: texto(80),
-      pistas: z.object({ gatilho: texto(24), ideia: texto(24), assunto: texto(24) }),
-      carimboFinal: texto(30),
-      vazio: texto(140),
-    })
-    .optional(),
-  /**
-   * Fase 2. SELO desenhado (efeito `traco-livre`): depois de salvar uma
-   * reescrita, um traço livre sela a edição e vira página do álbum de selos.
-   */
-  selo: z
-    .object({
-      titulo: texto(60),
-      instrucao: texto(160),
-      selar: texto(30),
-      selarSemDesenhar: texto(40),
-      pular: texto(30),
-      nomeDoAlbum: texto(30),
-      /** Arte usada quando ela sela sem desenhar. */
-      arte: nomeDeArte.optional(),
-      falas: z.array(texto(180)).max(8).default([]),
-    })
-    .optional(),
-  /**
-   * Fase 2. PARAQUEDAS (efeito `paraquedas`): nos momentos fortes, um presente
-   * desce devagar e ela abre com um toque. O kg mostrado é o que JÁ conta pela
-   * regra da doação, nunca bônus inventado.
-   */
-  paraquedas: z
-    .object({
-      rotulo: texto(40),
-      abrir: texto(24),
-      /** Bilhete da abertura da temporada (o primeiro paraquedas). */
-      abertura: texto(160).optional(),
-      /** Bilhetes do MORK, em rodízio. Marcadores: {nome}, {n}. */
-      bilhetes: z.array(texto(180)).min(1).max(12),
-      /** Bilhete do fim do lote. */
-      fim: texto(180).optional(),
-      /** Figurinha extra que o paraquedas pode trazer (id de `figurinhas`). */
-      figurinha: idSimples.optional(),
-      /** Texto do presente de kg, quando a origem é uma reescrita. Marcador: {kg}. */
-      kg: texto(140).optional(),
-      quando: z
-        .object({ marco: z.boolean(), rara: z.boolean(), fim: z.boolean(), abertura: z.boolean() })
-        .default({ marco: true, rara: true, fim: true, abertura: true }),
-    })
-    .optional(),
-  /**
-   * Fase 3. BASTÃO DE LUZ (efeito `bastao-de-luz`): nos marcos ela balança um
-   * bastão e um mar de luzes acende; no fim, o mar completo com `fraseFinal`.
-   * Estrelas colecionáveis: uma a cada `aCada` cartas, até `total`.
-   */
-  bastao: z
-    .object({
-      titulo: texto(60),
-      instrucao: texto(140),
-      pronto: texto(24),
-      cor: cor,
-      fraseFinal: texto(120),
-      balancos: z.number().int().min(2).max(20).default(6),
-      estrelas: z
-        .object({ total: z.number().int().min(1).max(12), aCada: z.number().int().min(1).max(10), nome: texto(30) })
-        .optional(),
-    })
-    .optional(),
-  /**
-   * Fase 3. CLOSET do MORK (efeito `closet`): cada item destrava com uma
-   * figurinha; o escolhido aparece no MORK dos balões e da tela final.
-   * `chibi`: o MORK pequeno com linhas de velocidade, e a `interjeicao` na reescrita.
-   */
-  closet: z
-    .object({
-      rotuloBotao: texto(24),
-      titulo: texto(60),
-      interjeicao: texto(20).optional(),
-      itens: z
-        .array(
-          z.object({
-            id: idSimples,
-            nome: texto(30),
-            figurinha: idSimples,
-            arte: nomeDeArte.optional(),
-            posicao: z.enum(["canto", "topo"]).default("canto"),
-            chibi: z.boolean().default(false),
-          }),
-        )
-        .min(1)
-        .max(8),
-    })
-    .optional(),
-  /**
-   * Fase 3. CANTEIRO (efeito `canteiro`): cada carta avaliada planta uma muda
-   * em pixel art; reescrita vira planta dourada; colheita no fim. Calendário de
-   * estações com a `atual` destacada.
-   */
-  canteiro: z
-    .object({
-      titulo: texto(40),
-      colheita: texto(140),
-      estacoes: z
-        .array(z.object({ nome: texto(20), texto: texto(60) }))
-        .min(2)
-        .max(6),
-      atual: z.number().int().min(0).max(5).default(0),
-    })
-    .optional(),
-  /**
-   * Fase 3. CANECA (efeito `caneca`): enche a cada `aCada` cartas. A conquista
-   * exige as figurinhas listadas e `canecasCheias` canecas; dá a `figurinha`.
-   */
-  caneca: z
-    .object({
-      rotulo: texto(30),
-      aCada: z.number().int().min(1).max(10).default(4),
-      conquista: z
-        .object({
-          titulo: texto(60),
-          figurinha: idSimples,
-          exige: z.object({
-            figurinhas: z.array(idSimples).max(4).default([]),
-            canecasCheias: z.number().int().min(0).max(10).default(1),
-          }),
-          /** Rótulo de cada exigência, para a lista de "falta". */
-          itens: z.array(texto(40)).max(5).default([]),
-        })
-        .optional(),
-    })
-    .optional(),
-  /**
-   * Fase 3. CANETA VERMELHA (efeito `caneta-vermelha`): no editor, o modo
-   * editora risca o que ela cortou do original (só visual). Palavras salvas
-   * somam na temporada; passar do `limiar` dá a figurinha do selo.
-   */
-  caneta: z
-    .object({
-      rotulo: texto(30),
-      contador: texto(30),
-      limiar: z.number().int().min(1).max(2000).default(30),
-      selo: z.object({ titulo: texto(60), figurinha: idSimples }),
-    })
-    .optional(),
-  /**
-   * CHARADAS (temporada/charadas.ts): uma pergunta rápida de múltipla escolha
-   * em pontos do lote. Decoração: nunca bloqueia (pular está sempre à mão) e
-   * não toca na calibragem. Textos aceitam {nome} e {casa}.
-   */
-  charadas: z
-    .object({
-      /** Título da janela. */
-      rotulo: texto(60),
-      /** Uma linha antes da pergunta. */
-      convite: texto(160).optional(),
-      /** Botão de confirmar (padrão "Responder"). */
-      responder: texto(24).optional(),
-      /** Botão de pular (padrão "Agora não"). */
-      pular: texto(24).optional(),
-      /** Botão que fecha depois da resposta (padrão "Continuar"). */
-      continuar: texto(24).optional(),
-      /** Fala quando acerta e quando erra (a certa é mostrada). */
-      acertou: texto(140),
-      errou: texto(140),
-      /** Desenho no topo da janela. */
-      arte: nomeDeArte.optional(),
-      /** Figurinha do PRIMEIRO acerto (id de `figurinhas`). */
-      figurinha: idSimples.optional(),
-      /** Figurinha de quando TODAS foram respondidas certo. */
-      figurinhaTodas: idSimples.optional(),
-      itens: z
-        .array(
-          z
-            .object({
-              id: idSimples,
-              /** Quantas cartas avaliadas trazem esta charada (no "Próxima"). */
-              depoisDe: z.number().int().min(1).max(500),
-              pergunta: texto(220),
-              opcoes: z.array(texto(90)).min(2).max(4),
-              /** Índice da opção certa. */
-              certa: z.number().int().min(0),
-              /** Mostrado depois da resposta. */
-              comentario: texto(220).optional(),
-            })
-            .refine((c) => c.certa < c.opcoes.length, {
-              path: ["certa"],
-              message: "fora do intervalo: é o índice da opção certa, a partir de 0",
+            texto: texto(160),
+            botao: texto(24),
+            depois: texto(24),
+            /** Como chamar cada um enquanto não tem nome (na ordem das artes). */
+            padrao: z.array(texto(30)).min(1).max(3),
+            /** Rótulo do campo de cada um (na ordem das artes). */
+            rotulos: z.array(texto(30)).min(1).max(3),
+            sugestoes: z
+              .array(z.array(texto(20)).max(6))
+              .max(3)
+              .default([]),
+            certificado: z.object({
+              titulo: texto(60),
+              /** Marcadores: {nome}, {bichos}, {kg}, {ong}, {data}. */
+              texto: texto(320),
+              semOng: texto(60),
+              assinatura: texto(80),
+              botao: texto(40),
             }),
-        )
-        .min(1)
-        .max(12)
-        .refine((itens) => new Set(itens.map((c) => c.id)).size === itens.length, "ids repetidos"),
-    })
-    .optional(),
-  /**
-   * JORNAL (temporada/jornal.ts): a primeira página do fim do lote, um jornal
-   * de mentira com os números reais da calibragem; abre numa janela e imprime
-   * sozinho. Todos os textos aceitam {nome}, {casa}, {data}, {total},
-   * {avaliadas}, {enviaria}, {naoEnviaria}, {reescritas}, {kg}, {figurinhas},
-   * {bichos} e {ong}.
-   */
-  jornal: z
-    .object({
-      rotuloBotao: texto(40),
-      /** O nome do jornal, no cabeçalho. */
-      nome: texto(40),
-      /** Linha sob o nome. */
-      lema: texto(90).optional(),
-      /** Linha de data e edição. */
-      edicao: texto(80),
-      manchete: texto(140),
-      linhaFina: texto(240).optional(),
-      materias: z
-        .array(z.object({ chapeu: texto(30), titulo: texto(110), texto: texto(480) }))
-        .min(1)
-        .max(6),
-      /** Coluna de notas curtas. */
-      notas: z.array(texto(160)).max(8).optional(),
-      /** Título da coluna de notas (padrão "Notas"). */
-      rotuloNotas: texto(30).optional(),
-      /** A faixa com os números do lote sob a linha de edição (padrão: aparece). */
-      placar: z.boolean().optional(),
-      /** Rodapé. */
-      expediente: texto(120).optional(),
-      /** Padrão "Imprimir ou salvar em PDF". */
-      botaoImprimir: texto(40).optional(),
-    })
-    .optional(),
-  /**
-   * O onboarding (temporada/onboarding.ts): boas-vindas, "você falou, a gente
-   * mudou", falas do tour, carta de treino e atalhos. Tudo opcional; sem ele,
-   * vale o tour neutro e o cartão de atalhos.
-   */
-  onboarding: onboardingSchema.optional(),
-  final: z.object({
-    eyebrow: texto(60),
-    tituloFechou: texto(100),
-    tituloAberto: texto(100),
-    recadoTitulo: texto(60),
-    recado: z.array(texto(240)).max(10),
-  }),
-  temporada1: temporada1Schema,
-});
+          })
+          .optional(),
+      })
+      .optional(),
+    doacao: z
+      .object({
+        kgPorAvaliacao: z.number().min(0).max(10),
+        kgPorReescrita: z.number().min(0).max(10),
+        rotuloContador: texto(40),
+        comoFunciona: texto(400),
+        fraseFinal: texto(200),
+        campoOng: z.object({ rotulo: texto(30), placeholder: texto(60) }),
+      })
+      .optional(),
+    /**
+     * Fase 2. MAPA das cartas (efeito `mapa`): o lote como um pergaminho que se
+     * desenha, pegadas até a carta atual. Frases de abrir e fechar do tema.
+     */
+    mapa: z
+      .object({
+        rotuloBotao: texto(24),
+        titulo: texto(60),
+        abrir: texto(120),
+        fechar: texto(120),
+        /** Rótulo do botão de rever uma carta já avaliada. */
+        rever: texto(30).default("Rever esta carta"),
+      })
+      .optional(),
+    /**
+     * Fase 2. QUADRO de investigação (efeito `quadro`): uma ficha por carta
+     * avaliada, pistas ligadas por fio, carimbo final. Marcadores do episódio:
+     * {n} (ordem), {empresa}, {assunto}.
+     */
+    quadro: z
+      .object({
+        rotuloBotao: texto(24),
+        titulo: texto(60),
+        episodio: texto(80),
+        pistas: z.object({ gatilho: texto(24), ideia: texto(24), assunto: texto(24) }),
+        carimboFinal: texto(30),
+        vazio: texto(140),
+      })
+      .optional(),
+    /**
+     * Fase 2. SELO desenhado (efeito `traco-livre`): depois de salvar uma
+     * reescrita, um traço livre sela a edição e vira página do álbum de selos.
+     */
+    selo: z
+      .object({
+        titulo: texto(60),
+        instrucao: texto(160),
+        selar: texto(30),
+        selarSemDesenhar: texto(40),
+        pular: texto(30),
+        nomeDoAlbum: texto(30),
+        /** Arte usada quando ela sela sem desenhar. */
+        arte: nomeDeArte.optional(),
+        falas: z.array(texto(180)).max(8).default([]),
+      })
+      .optional(),
+    /**
+     * Fase 2. PARAQUEDAS (efeito `paraquedas`): nos momentos fortes, um presente
+     * desce devagar e ela abre com um toque. O kg mostrado é o que JÁ conta pela
+     * regra da doação, nunca bônus inventado.
+     */
+    paraquedas: z
+      .object({
+        rotulo: texto(40),
+        abrir: texto(24),
+        /** Bilhete da abertura da temporada (o primeiro paraquedas). */
+        abertura: texto(160).optional(),
+        /** Bilhetes do MORK, em rodízio. Marcadores: {nome}, {n}. */
+        bilhetes: z.array(texto(180)).min(1).max(12),
+        /** Bilhete do fim do lote. */
+        fim: texto(180).optional(),
+        /** Figurinha extra que o paraquedas pode trazer (id de `figurinhas`). */
+        figurinha: idSimples.optional(),
+        /** Texto do presente de kg, quando a origem é uma reescrita. Marcador: {kg}. */
+        kg: texto(140).optional(),
+        quando: z
+          .object({ marco: z.boolean(), rara: z.boolean(), fim: z.boolean(), abertura: z.boolean() })
+          .default({ marco: true, rara: true, fim: true, abertura: true }),
+      })
+      .optional(),
+    /**
+     * Fase 3. BASTÃO DE LUZ (efeito `bastao-de-luz`): nos marcos ela balança um
+     * bastão e um mar de luzes acende; no fim, o mar completo com `fraseFinal`.
+     * Estrelas colecionáveis: uma a cada `aCada` cartas, até `total`.
+     */
+    bastao: z
+      .object({
+        titulo: texto(60),
+        instrucao: texto(140),
+        pronto: texto(24),
+        cor: cor,
+        fraseFinal: texto(120),
+        balancos: z.number().int().min(2).max(20).default(6),
+        estrelas: z
+          .object({ total: z.number().int().min(1).max(12), aCada: z.number().int().min(1).max(10), nome: texto(30) })
+          .optional(),
+      })
+      .optional(),
+    /**
+     * Fase 3. CLOSET do MORK (efeito `closet`): cada item destrava com uma
+     * figurinha; o escolhido aparece no MORK dos balões e da tela final.
+     * `chibi`: o MORK pequeno com linhas de velocidade, e a `interjeicao` na reescrita.
+     */
+    closet: z
+      .object({
+        rotuloBotao: texto(24),
+        titulo: texto(60),
+        interjeicao: texto(20).optional(),
+        itens: z
+          .array(
+            z.object({
+              id: idSimples,
+              nome: texto(30),
+              figurinha: idSimples,
+              arte: nomeDeArte.optional(),
+              posicao: z.enum(["canto", "topo"]).default("canto"),
+              chibi: z.boolean().default(false),
+            }),
+          )
+          .min(1)
+          .max(8),
+      })
+      .optional(),
+    /**
+     * Fase 3. CANTEIRO (efeito `canteiro`): cada carta avaliada planta uma muda
+     * em pixel art; reescrita vira planta dourada; colheita no fim. Calendário de
+     * estações com a `atual` destacada.
+     */
+    canteiro: z
+      .object({
+        titulo: texto(40),
+        colheita: texto(140),
+        estacoes: z
+          .array(z.object({ nome: texto(20), texto: texto(60) }))
+          .min(2)
+          .max(6),
+        atual: z.number().int().min(0).max(5).default(0),
+      })
+      .optional(),
+    /**
+     * Fase 3. CANECA (efeito `caneca`): enche a cada `aCada` cartas. A conquista
+     * exige as figurinhas listadas e `canecasCheias` canecas; dá a `figurinha`.
+     */
+    caneca: z
+      .object({
+        rotulo: texto(30),
+        aCada: z.number().int().min(1).max(10).default(4),
+        conquista: z
+          .object({
+            titulo: texto(60),
+            figurinha: idSimples,
+            exige: z.object({
+              figurinhas: z.array(idSimples).max(4).default([]),
+              canecasCheias: z.number().int().min(0).max(10).default(1),
+            }),
+            /** Rótulo de cada exigência, para a lista de "falta". */
+            itens: z.array(texto(40)).max(5).default([]),
+          })
+          .optional(),
+      })
+      .optional(),
+    /**
+     * Fase 3. CANETA VERMELHA (efeito `caneta-vermelha`): no editor, o modo
+     * editora risca o que ela cortou do original (só visual). Palavras salvas
+     * somam na temporada; passar do `limiar` dá a figurinha do selo.
+     */
+    caneta: z
+      .object({
+        rotulo: texto(30),
+        contador: texto(30),
+        limiar: z.number().int().min(1).max(2000).default(30),
+        selo: z.object({ titulo: texto(60), figurinha: idSimples }),
+      })
+      .optional(),
+    /**
+     * CHARADAS (temporada/charadas.ts): uma pergunta rápida de múltipla escolha
+     * em pontos do lote. Decoração: nunca bloqueia (pular está sempre à mão) e
+     * não toca na calibragem. Textos aceitam {nome} e {casa}.
+     */
+    charadas: z
+      .object({
+        /** Título da janela. */
+        rotulo: texto(60),
+        /** Uma linha antes da pergunta. */
+        convite: texto(160).optional(),
+        /** Botão de confirmar (padrão "Responder"). */
+        responder: texto(24).optional(),
+        /** Botão de pular (padrão "Agora não"). */
+        pular: texto(24).optional(),
+        /** Botão que fecha depois da resposta (padrão "Continuar"). */
+        continuar: texto(24).optional(),
+        /** Fala quando acerta e quando erra (a certa é mostrada). */
+        acertou: texto(140),
+        errou: texto(140),
+        /** Desenho no topo da janela. */
+        arte: nomeDeArte.optional(),
+        /** Figurinha do PRIMEIRO acerto (id de `figurinhas`). */
+        figurinha: idSimples.optional(),
+        /** Figurinha de quando TODAS foram respondidas certo. */
+        figurinhaTodas: idSimples.optional(),
+        itens: z
+          .array(
+            z
+              .object({
+                id: idSimples,
+                /** Quantas cartas avaliadas trazem esta charada (no "Próxima"). */
+                depoisDe: z.number().int().min(1).max(500),
+                pergunta: texto(220),
+                opcoes: z.array(texto(90)).min(2).max(4),
+                /** Índice da opção certa. */
+                certa: z.number().int().min(0),
+                /** Mostrado depois da resposta. */
+                comentario: texto(220).optional(),
+              })
+              .refine((c) => c.certa < c.opcoes.length, {
+                path: ["certa"],
+                message: "fora do intervalo: é o índice da opção certa, a partir de 0",
+              }),
+          )
+          .min(1)
+          .max(12)
+          .refine((itens) => new Set(itens.map((c) => c.id)).size === itens.length, "ids repetidos"),
+      })
+      .optional(),
+    /**
+     * JORNAL (temporada/jornal.ts): a primeira página do fim do lote, um jornal
+     * de mentira com os números reais da calibragem; abre numa janela e imprime
+     * sozinho. Todos os textos aceitam {nome}, {casa}, {data}, {total},
+     * {avaliadas}, {enviaria}, {naoEnviaria}, {reescritas}, {kg}, {figurinhas},
+     * {bichos} e {ong}.
+     */
+    jornal: z
+      .object({
+        rotuloBotao: texto(40),
+        /** O nome do jornal, no cabeçalho. */
+        nome: texto(40),
+        /** Linha sob o nome. */
+        lema: texto(90).optional(),
+        /** Linha de data e edição. */
+        edicao: texto(80),
+        manchete: texto(140),
+        linhaFina: texto(240).optional(),
+        materias: z
+          .array(z.object({ chapeu: texto(30), titulo: texto(110), texto: texto(480) }))
+          .min(1)
+          .max(6),
+        /** Coluna de notas curtas. */
+        notas: z.array(texto(160)).max(8).optional(),
+        /** Título da coluna de notas (padrão "Notas"). */
+        rotuloNotas: texto(30).optional(),
+        /** A faixa com os números do lote sob a linha de edição (padrão: aparece). */
+        placar: z.boolean().optional(),
+        /** Rodapé. */
+        expediente: texto(120).optional(),
+        /** Padrão "Imprimir ou salvar em PDF". */
+        botaoImprimir: texto(40).optional(),
+      })
+      .optional(),
+    /**
+     * MUNDO (temporada/mundo.ts): um mini mundo simulado que cresce com o
+     * trabalho. Cada construção fica pronta quando o `quando` dela acontece; os
+     * moradores andam sozinhos e, com `necessidades`, têm fome e carinho (sem
+     * castigo). Fica sempre à vista numa faixa, abre numa janela grande e
+     * comemora no fim do lote. Decoração: não toca na calibragem.
+     */
+    mundo: z
+      .object({
+        /** Nome do mundo, na faixa e na janela. */
+        nome: texto(40),
+        /** Abre a janela grande (padrão "Ver o mundo"). */
+        rotuloBotao: texto(24).optional(),
+        /** Texto antes da primeira construção. */
+        vazio: texto(140).optional(),
+        /** O céu segue a hora real do navegador. */
+        ceu: z.object({ dia: cor, tarde: cor, noite: cor }).optional(),
+        chao: cor.optional(),
+        /** Na ordem em que ocupam o terreno. */
+        construcoes: z
+          .array(construcaoSchema)
+          .min(1)
+          .max(48)
+          .refine((l) => new Set(l.map((c) => c.id)).size === l.length, "ids repetidos"),
+        moradores: z
+          .array(moradorSchema)
+          .max(10)
+          .default([])
+          .refine((l) => new Set(l.map((m) => m.id)).size === l.length, "ids repetidos"),
+        /** Sem o bloco, ninguém tem barra. */
+        necessidades: z
+          .object({
+            /** Rótulos das duas barras. */
+            fome: texto(20),
+            carinho: texto(20),
+            /** Frases quando ela faz carinho. Marcador: {morador}. */
+            carinhoFeito: z.array(texto(60)).max(6).default([]),
+            /** Frase discreta quando a fome de alguém está baixa. Marcador: {morador}. */
+            comFome: texto(80).optional(),
+          })
+          .optional(),
+        /** O losango flutuante sobre o morador selecionado (e sobre o mascote), na cor do humor. */
+        marcador: z.boolean().optional(),
+        /** Frase do fim do lote, quando o mundo inteiro comemora. */
+        festa: texto(120).optional(),
+      })
+      .optional(),
+    /**
+     * ROTEIRO (temporada/roteiro.ts): cenas que contam uma história ao longo do
+     * lote. Cada cena é uma fala do MORK que aparece uma vez, quando o `quando`
+     * dela acontece, no mesmo lugar das reações; no máximo uma cena por ação. As
+     * já vistas ficam no diário. Marcadores da fala: {nome}, {casa}, {n},
+     * {total}, {kg}, {bichos}, {charadasCertas}, {charadasTotal}, {figurinhas}.
+     */
+    roteiro: z
+      .object({
+        /** Botão do cantinho que abre o diário (sem ele, o diário só aparece na tela final). */
+        rotuloBotao: texto(24).optional(),
+        /** Título do diário (janela) e da seção na tela final. */
+        titulo: texto(60),
+        /** Texto do diário ainda sem cena. */
+        vazio: texto(140).optional(),
+        cenas: z
+          .array(cenaSchema)
+          .min(1)
+          .max(48)
+          .refine((cenas) => new Set(cenas.map((c) => c.id)).size === cenas.length, "ids repetidos"),
+      })
+      .optional(),
+    /**
+     * O onboarding (temporada/onboarding.ts): boas-vindas, "você falou, a gente
+     * mudou", falas do tour, carta de treino e atalhos. Tudo opcional; sem ele,
+     * vale o tour neutro e o cartão de atalhos.
+     */
+    onboarding: onboardingSchema.optional(),
+    final: z.object({
+      eyebrow: texto(60),
+      tituloFechou: texto(100),
+      tituloAberto: texto(100),
+      recadoTitulo: texto(60),
+      recado: z.array(texto(240)).max(10),
+    }),
+    temporada1: temporada1Schema,
+  })
+  // Referências do roteiro a outros blocos: casa e charada citadas precisam existir.
+  .superRefine((tema, ctx) => {
+    const casas = new Set((tema.casas ?? []).map((c) => c.id));
+    const charadas = new Set((tema.charadas?.itens ?? []).map((c) => c.id));
+    const figurinhas = new Set(tema.figurinhas.map((f) => f.id));
+    const erro = (path: Array<string | number>, message: string) => ctx.addIssue({ code: "custom", path, message });
+    /** As referências de um `quando` do mundo: charada e figurinha citadas precisam existir. */
+    const conferirQuando = (q: QuandoDoMundo | undefined, path: Array<string | number>) => {
+      if (!q) return;
+      if ("charada" in q && !charadas.has(q.charada)) {
+        erro([...path, "charada"], `charada "${q.charada}" não existe em "charadas.itens"`);
+      }
+      if ("figurinha" in q && !figurinhas.has(q.figurinha)) {
+        erro([...path, "figurinha"], `figurinha "${q.figurinha}" não existe em "figurinhas"`);
+      }
+    };
+    (tema.mundo?.construcoes ?? []).forEach((c, i) => {
+      if (c.casa && !casas.has(c.casa)) {
+        erro(["mundo", "construcoes", i, "casa"], `casa "${c.casa}" não existe em "casas"`);
+      }
+      conferirQuando(c.quando, ["mundo", "construcoes", i, "quando"]);
+    });
+    const bichinhos = tema.bichinhos?.artes.length ?? 0;
+    (tema.mundo?.moradores ?? []).forEach((m, i) => {
+      conferirQuando(m.quando, ["mundo", "moradores", i, "quando"]);
+      conferirQuando(m.ate, ["mundo", "moradores", i, "ate"]);
+      if (m.bichinho !== undefined && m.bichinho >= bichinhos) {
+        erro(["mundo", "moradores", i, "bichinho"], `não há bichinho ${m.bichinho} em "bichinhos.artes"`);
+      }
+    });
+    const seletor = tema.abertura.seletor;
+    if (seletor) {
+      if (casas.size === 0) erro(["abertura", "seletor"], 'o seletor precisa de "casas" no tema');
+      seletor.perguntas.forEach((p, i) =>
+        p.opcoes.forEach((o, j) => {
+          if (casas.size > 0 && !casas.has(o.casa)) {
+            erro(
+              ["abertura", "seletor", "perguntas", i, "opcoes", j, "casa"],
+              `casa "${o.casa}" não existe em "casas"`,
+            );
+          }
+        }),
+      );
+      if (seletor.desempate && casas.size > 0 && !casas.has(seletor.desempate)) {
+        erro(["abertura", "seletor", "desempate"], `casa "${seletor.desempate}" não existe em "casas"`);
+      }
+    }
+    (tema.roteiro?.cenas ?? []).forEach((cena, i) => {
+      if (cena.casa && !casas.has(cena.casa)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["roteiro", "cenas", i, "casa"],
+          message: `casa "${cena.casa}" não existe em "casas"`,
+        });
+      }
+      if ("charada" in cena.quando && !charadas.has(cena.quando.charada)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["roteiro", "cenas", i, "quando", "charada"],
+          message: `charada "${cena.quando.charada}" não existe em "charadas.itens"`,
+        });
+      }
+    });
+  });
 
 export type Tema = z.infer<typeof temaSchema>;
 export type TemaDaTemporada1 = NonNullable<Tema["temporada1"]>;
@@ -496,6 +768,34 @@ export function preencher(modelo: string, valores: Record<string, string | numbe
     const v = valores[chave];
     return v === undefined ? inteiro : String(v);
   });
+}
+
+/**
+ * Como `preencher`, mas sem sobra: marcador desconhecido ou sem valor SOME, e o
+ * que ficaria pendurado em volta dele é arrumado (espaço dobrado, parêntese
+ * vazio, vírgula repetida, separador na ponta). Texto sem marcador vazio fica exatamente como o
+ * tema escreveu. Nunca deixa "{chave}" cru na tela.
+ */
+export function preencherSemSobra(
+  modelo: string,
+  valores: Readonly<Record<string, string | number | undefined>>,
+): string {
+  let sumiu = false;
+  const texto = modelo.replace(/\{(\w*)\}/g, (_, chave: string) => {
+    const v = valores[chave];
+    const t = v === undefined ? "" : String(v);
+    if (t === "") sumiu = true;
+    return t;
+  });
+  if (!sumiu) return texto.trim();
+  return texto
+    .replace(/\(\s*\)/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+([.,;:!?])/g, "$1")
+    .replace(/,(\s*,)+/g, ",")
+    .replace(/,\s*([.;:!?])/g, "$1")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/^[\s·•|–-]+|[\s·•|–-]+$/g, "");
 }
 
 /* ─── O tema neutro (vale para qualquer avaliador sem tema local) ─────────── */

@@ -1,4 +1,4 @@
-import type { Tema } from "./tema";
+import { preencherSemSobra, type Tema } from "./tema";
 
 /**
  * JORNAL (docs/TEMPORADAS.md): a primeira página do fim do lote. Um jornal de
@@ -32,6 +32,14 @@ export interface DadosDoJornal {
   bichos?: string;
   /** A ONG escolhida. */
   ong?: string;
+  /** Charadas respondidas certo e quantas o tema tem (ausente = tema sem charadas = 0). */
+  charadasCertas?: number;
+  charadasTotal?: number;
+  /** Quantas cenas do roteiro ela já viu (ausente = tema sem roteiro = 0). */
+  cenas?: number;
+  /** Quantas construções do mundo ficaram prontas (ausente = tema sem mundo = 0) e o nome do mundo. */
+  construcoes?: number;
+  mundo?: string;
 }
 
 export interface MateriaMontada {
@@ -70,6 +78,11 @@ export const MARCADORES_DO_JORNAL = [
   "figurinhas",
   "bichos",
   "ong",
+  "charadasCertas",
+  "charadasTotal",
+  "cenas",
+  "construcoes",
+  "mundo",
 ] as const;
 
 /** Marcadores escritos no tema que o jornal não conhece (na tela eles somem; o validador avisa). */
@@ -131,6 +144,11 @@ export function valoresDoJornal(dados: DadosDoJornal): Record<string, string> {
     figurinhas: inteiro(dados.figurinhas),
     bichos: limpo(dados.bichos) || PADRAO.bichos,
     ong: limpo(dados.ong) || PADRAO.ong,
+    charadasCertas: inteiro(dados.charadasCertas ?? 0),
+    charadasTotal: inteiro(dados.charadasTotal ?? 0),
+    cenas: inteiro(dados.cenas ?? 0),
+    construcoes: inteiro(dados.construcoes ?? 0),
+    mundo: limpo(dados.mundo),
   };
 }
 
@@ -141,19 +159,7 @@ export function valoresDoJornal(dados: DadosDoJornal): Record<string, string> {
  * exatamente como o tema escreveu).
  */
 export function preencherJornal(modelo: string, valores: Readonly<Record<string, string>>): string {
-  let sumiu = false;
-  const texto = modelo.replace(/\{(\w*)\}/g, (_, chave: string) => {
-    const v = valores[chave] ?? "";
-    if (v === "") sumiu = true;
-    return v;
-  });
-  if (!sumiu) return texto.trim();
-  return texto
-    .replace(/\(\s*\)/g, "")
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/[ \t]+([.,;:!?])/g, "$1")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/^[\s·•|–-]+|[\s·•|–-]+$/g, "");
+  return preencherSemSobra(modelo, valores);
 }
 
 const plural = (n: number, um: string, varios: string) => `${inteiro(n)} ${Math.floor(n) === 1 ? um : varios}`;

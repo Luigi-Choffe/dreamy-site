@@ -9,11 +9,42 @@ import {
   totalCortado,
   visualDoMork,
 } from "./fase3";
+import {
+  alimentarMoradores,
+  fazerCarinho,
+  lerMundo,
+  passarCarta,
+  registrarConstrucoes,
+  type EstadoDoMundo,
+} from "./mundo";
 import { lerOnboarding, type EstadoDoOnboarding } from "./onboarding";
 import type { OrigemDoPresente } from "./paraquedas";
 import { lerPosicoes, type PosicaoNoQuadro } from "./quadro";
+import {
+  cenaDaVez,
+  cenaPropria,
+  contarAcao,
+  falaDaCena,
+  gatilhoDe,
+  lerCenas,
+  lerSequencia,
+  lerVezes,
+  valoresDaTemporada,
+  verCena,
+  type AcaoDoRoteiro,
+  type CenaVista,
+  type SequenciaDeVereditos,
+} from "./roteiro";
 import { lerSelos, type SeloDesenhado } from "./traco";
-import { preencher, type FigurinhaDoTema, type MarcoDoTema, type ReacaoDoTema, type Tema } from "./tema";
+import {
+  preencher,
+  preencherSemSobra,
+  type EventoDoTema,
+  type FigurinhaDoTema,
+  type MarcoDoTema,
+  type ReacaoDoTema,
+  type Tema,
+} from "./tema";
 
 /**
  * O MOTOR de uma temporada do Calibrador (docs/TEMPORADAS.md): camada de
@@ -63,6 +94,18 @@ export interface EstadoDaTemporada {
   cortes: Record<string, number>;
   /** Charadas já vistas, por id: a escolha (nula = pulou) e se acertou. */
   charadas: Record<string, RespostaDaCharada>;
+  /** Roteiro: as cenas já vistas, por id (quando e a fala como apareceu). */
+  cenas: Record<string, CenaVista>;
+  /** Roteiro: quantas vezes cada evento aconteceu na temporada. */
+  vezes: Partial<Record<EventoDoTema, number>>;
+  /** Roteiro: o mesmo veredito em cartas seguidas (só a contagem do evento). */
+  sequencia?: SequenciaDeVereditos;
+  /** Roteiro: cartas avaliadas no último "Próxima". */
+  avancadas: number;
+  /** Paraquedas: bilhetes da lista já lidos (a lista sai em ordem). */
+  bilhetesLidos: number;
+  /** Mundo: a ordem em que as construções ficaram prontas, as barras dos moradores e a faixa recolhida. */
+  mundo: EstadoDoMundo;
   /** A apresentação (onboarding.ts): onde parou, se concluiu ou pulou. Ausente = ainda não começou. */
   onboarding?: EstadoDoOnboarding;
 }
@@ -82,6 +125,11 @@ export const TEMPORADA_VAZIA: EstadoDaTemporada = Object.freeze({
   bichos: [],
   cortes: {},
   charadas: {},
+  cenas: {},
+  vezes: {},
+  avancadas: 0,
+  bilhetesLidos: 0,
+  mundo: Object.freeze({ feitas: [], barras: {} }),
 }) as EstadoDaTemporada;
 
 const ID_RE = /^[a-z0-9-]{1,40}$/;
@@ -107,6 +155,9 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     bichos: [],
     cortes: {},
     charadas: {},
+    cenas: {},
+    vezes: {},
+    mundo: { feitas: [], barras: {} },
   };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return vazio;
   const r = raw as Record<string, unknown>;
@@ -126,6 +177,7 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     : [];
   const ong = limparOng(r.ong);
   const onboarding = lerOnboarding(r.onboarding);
+  const sequencia = lerSequencia(r.sequencia);
   return {
     versao: 1,
     aberturaVista: r.aberturaVista === true,
@@ -144,6 +196,12 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     bichos: lerBichos(r.bichos),
     cortes: lerCortes(r.cortes),
     charadas: lerCharadas(r.charadas),
+    cenas: lerCenas(r.cenas),
+    vezes: lerVezes(r.vezes),
+    ...(sequencia ? { sequencia } : {}),
+    avancadas: contagem(r.avancadas, 500),
+    bilhetesLidos: contagem(r.bilhetesLidos),
+    mundo: lerMundo(r.mundo),
     ...(onboarding ? { onboarding } : {}),
   };
 }
@@ -245,8 +303,9 @@ export function horaDaPausa(
 
 export type EventoDaAvaliacao =
   | { tipo: "abriu"; casa?: string }
-  | { tipo: "enviaria" }
-  | { tipo: "nao_enviaria" }
+  /** `troca`: ela trocou o veredito da MESMA carta (não conta uma carta a mais nas seguidas). */
+  | { tipo: "enviaria"; troca?: boolean }
+  | { tipo: "nao_enviaria"; troca?: boolean }
   | { tipo: "assunto" }
   | { tipo: "ideia" }
   | { tipo: "reescreveu"; cortes?: { letterId: string; palavras: number } }
@@ -254,7 +313,13 @@ export type EventoDaAvaliacao =
   | { tipo: "alimentou" }
   | { tipo: "pausa"; aceitou: boolean }
   | { tipo: "som"; ligado: boolean }
-  | { tipo: "ong"; nome: string };
+  | { tipo: "ong"; nome: string }
+  /** Fechou uma charada (respondida ou pulada): a vez das cenas ligadas a ela. */
+  | { tipo: "charada"; id: string }
+  /** Abriu a página com o lote já começado e não terminado. */
+  | { tipo: "voltou" }
+  /** Mundo: carinho num morador (id de `mundo.moradores`). */
+  | { tipo: "carinho"; morador: string };
 
 export interface Contexto {
   /** Cartas com nota DEPOIS do evento. */
@@ -262,6 +327,30 @@ export interface Contexto {
   total: number;
   /** Quem avalia (para {nome}). */
   nome: string;
+  /** Cartas reescritas DEPOIS do evento (para o {kg} das cenas; ausente = 0). */
+  reescritas?: number;
+  /** A carta em que ela está (para o {n} da cena de volta; ausente = a seguinte às avaliadas). */
+  posicao?: number;
+  /** Mundo: cartas já FECHADAS pela conta da tela (no "Próxima", são as avaliadas; ausente = 0). */
+  fechadas?: number;
+  /** O momento do evento (padrão: agora). Carimba a cena vista e decide o "uma vez por dia" da volta. */
+  agora?: Date;
+}
+
+/** A cena do roteiro que este evento trouxe. */
+export interface CenaDoResultado {
+  id: string;
+  capitulo?: string;
+  fala: string;
+  /** Para o leitor de tela. */
+  anuncio: string;
+  /**
+   * Cena própria: aparece como uma reação só dela (`reacao`), depois da reação
+   * do evento, do selo e do bastão. Sem `propria`, a fala já entrou no lugar da
+   * fala da reação do evento (`Resultado.fala`).
+   */
+  propria: boolean;
+  reacao?: ReacaoDoTema;
 }
 
 export interface Resultado {
@@ -282,6 +371,10 @@ export interface Resultado {
   bastao?: boolean;
   /** Charada (id) que entra na fila neste "Próxima": depois da reação, do selo e do bastão. */
   charada?: string;
+  /** Roteiro: a cena desta ação (no máximo uma). */
+  cena?: CenaDoResultado;
+  /** Mundo: o que ficou pronto com este evento (a fala já com os marcadores). */
+  construiu?: Array<{ id: string; nome: string; fala?: string }>;
 }
 
 /** Fala em rodízio: a 1ª na 1ª vez, depois as outras (determinístico, sem sorteio). */
@@ -341,6 +434,11 @@ function aplicarEventoBase(estado: EstadoDaTemporada, evento: EventoDaAvaliacao,
     }
     case "som":
       return { estado: { ...atual, som: evento.ligado }, ...vazio, novas };
+    case "charada":
+    case "voltou":
+    case "carinho":
+      // Só o roteiro e o mundo respondem a estes (a camada de cima).
+      return { estado: atual, ...vazio, novas };
     case "ong": {
       const ong = limparOng(evento.nome);
       const proximo: EstadoDaTemporada = { ...atual };
@@ -420,10 +518,33 @@ function aplicarEventoBase(estado: EstadoDaTemporada, evento: EventoDaAvaliacao,
   }
 }
 
+/** O evento visto pelo roteiro. Servir com a bolsa vazia não é um evento (nada aconteceu). */
+function acaoDoRoteiro(evento: EventoDaAvaliacao, antes: EstadoDaTemporada, depois: EstadoDaTemporada): AcaoDoRoteiro {
+  switch (evento.tipo) {
+    case "enviaria":
+    case "nao_enviaria":
+      return { tipo: evento.tipo, ...(evento.troca ? { troca: true } : {}) };
+    case "assunto":
+    case "ideia":
+    case "reescreveu":
+      return { tipo: evento.tipo };
+    case "alimentou":
+      return depois.servidas > antes.servidas ? { tipo: "alimentou" } : { tipo: "outra" };
+    case "avancou":
+      return { tipo: "avancou" };
+    case "charada":
+      return { tipo: "charada" };
+    case "voltou":
+      return { tipo: "volta" };
+    default:
+      return { tipo: "outra" };
+  }
+}
+
 /**
  * O evento, com as camadas da fase 3 por cima da base: palavras salvas e selo
  * da caneta, interjeição do visual chibi, estrelas, bastão nos marcos, a
- * conquista da caneca e a charada da vez. Continua PURO e sem nenhum dado de calibragem.
+ * conquista da caneca, a charada da vez e a cena do roteiro. Continua PURO e sem nenhum dado de calibragem.
  */
 export function aplicarEvento(
   estado: EstadoDaTemporada,
@@ -486,14 +607,93 @@ export function aplicarEvento(
   const bastao = evento.tipo === "avancou" && Boolean(r.marco) && Boolean(tema.bastao);
   // Charada: no mesmo momento do marco (o "Próxima"); se coincidir, o marco aparece antes.
   const charada = evento.tipo === "avancou" ? charadaDaVez(atual, ctx.avaliadas, tema)?.id : undefined;
+
+  // Roteiro e mundo: a ação entra na conta da temporada (vezes de cada evento, cartas fechadas).
+  let reacao = r.reacao;
+  let anuncio = [r.anuncio, ...extras].filter(Boolean).join(" ");
+  let cenaDoEvento: CenaDoResultado | undefined;
+  let construiu: Resultado["construiu"];
+  const acao = acaoDoRoteiro(evento, estado, r.estado);
+  const fechadasAntes = atual.avancadas;
+  if (tema.roteiro || tema.mundo) atual = contarAcao(atual, acao, ctx.avaliadas);
+  const kgDoLote = tema.doacao
+    ? formatarKg(kgDoados({ avaliadas: ctx.avaliadas, reescritas: ctx.reescritas ?? 0 }, tema))
+    : undefined;
+  const valoresDeAgora = () =>
+    valoresDaTemporada(atual, tema, { nome: ctx.nome, total: ctx.total, ...(kgDoLote ? { kg: kgDoLote } : {}) });
+
+  // Mundo: as barras mexem com a carta fechada, a porção e o carinho; o que ficou pronto entra no registro.
+  if (tema.mundo) {
+    const base = { fechadas: acao.tipo === "avancou" ? ctx.avaliadas : (ctx.fechadas ?? 0), total: ctx.total };
+    if (acao.tipo === "avancou" && atual.avancadas > fechadasAntes) atual = passarCarta(atual, base, tema);
+    if (acao.tipo === "alimentou") atual = alimentarMoradores(atual, base, tema);
+    if (evento.tipo === "carinho") atual = fazerCarinho(atual, evento.morador, tema);
+    const registro = registrarConstrucoes(atual, base, tema);
+    atual = registro.estado;
+    if (registro.novas.length > 0) {
+      const valores = valoresDeAgora();
+      construiu = registro.novas.map((c) => {
+        const dita = c.fala ? preencherSemSobra(c.fala, { ...valores, construcao: c.nome }) : "";
+        return { id: c.id, nome: c.nome, ...(dita ? { fala: dita } : {}) };
+      });
+      anuncio = [anuncio, ...construiu.map((c) => `Nova construção no mundo: ${c.nome}.`)].filter(Boolean).join(" ");
+    }
+  }
+
+  // Roteiro: a ação traz, no máximo, UMA cena.
+  if (tema.roteiro) {
+    const agora = ctx.agora ?? new Date();
+    const cena = cenaDaVez(atual, acao, { avaliadas: ctx.avaliadas, total: ctx.total, agora }, tema);
+    if (cena) {
+      const q = cena.quando;
+      const g = gatilhoDe(q);
+      const n =
+        "evento" in q
+          ? (atual.vezes[q.evento] ?? 1)
+          : g === "seguidas"
+            ? (atual.sequencia?.n ?? 1)
+            : g === "volta"
+              ? (ctx.posicao ?? Math.min(ctx.total, ctx.avaliadas + 1))
+              : ctx.avaliadas;
+      const valores = { ...valoresDeAgora(), n };
+      const falaCena = falaDaCena(cena, valores);
+      const capitulo = cena.capitulo ? preencherSemSobra(cena.capitulo, valores) : "";
+      atual = verCena(atual, cena, falaCena, agora);
+      const dita = [capitulo, falaCena].filter(Boolean).join(": ");
+      // Cena de evento: a fala entra NO LUGAR da fala da reação daquele evento (não vira mais uma na fila).
+      const carona = !cenaPropria(cena) && Boolean(r.reacao);
+      if (carona && r.reacao) {
+        fala = falaCena;
+        reacao = {
+          ...r.reacao,
+          ...(cena.arte ? { arte: cena.arte } : {}),
+          ...(cena.efeito ? { efeito: cena.efeito } : {}),
+        };
+        anuncio = [anuncio, dita].filter(Boolean).join(" ");
+      }
+      cenaDoEvento = {
+        id: cena.id,
+        ...(capitulo ? { capitulo } : {}),
+        fala: falaCena,
+        anuncio: dita,
+        propria: !carona,
+        ...(carona
+          ? {}
+          : { reacao: { efeito: cena.efeito ?? "surge", falas: [], ...(cena.arte ? { arte: cena.arte } : {}) } }),
+      };
+    }
+  }
   return {
     ...r,
     estado: atual,
+    ...(reacao ? { reacao } : {}),
     novas,
     fala,
-    anuncio: [r.anuncio, ...extras].filter(Boolean).join(" "),
+    anuncio,
     ...(bastao ? { bastao: true } : {}),
     ...(charada ? { charada } : {}),
+    ...(cenaDoEvento ? { cena: cenaDoEvento } : {}),
+    ...(construiu ? { construiu } : {}),
   };
 }
 

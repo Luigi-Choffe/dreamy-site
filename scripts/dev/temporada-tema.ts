@@ -2,12 +2,13 @@
  * Confere o tema LOCAL de uma temporada (docs/TEMPORADAS.md):
  * `.outbound/temporadas/<avaliador>/tema.json` e `arte/*.svg`.
  * Valida o JSON (zod), as referências (figurinhas, artes, a opção `certa` de
- * cada charada, marcadores do jornal) e saneia cada SVG do mesmo jeito que a
- * tela faz. Não grava nada.
+ * cada charada, marcadores do jornal, casa e charada citadas pelo roteiro) e
+ * saneia cada SVG do mesmo jeito que a tela faz. Não grava nada.
  *
  * Uso: `pnpm exec tsx scripts/dev/temporada-tema.ts validar <avaliador>`
  */
 import { artesUsadas, validarTemaLocal } from "../../src/lib/outbound/temporada/local";
+import { GATILHOS_DA_CENA, gatilhoDe } from "../../src/lib/outbound/temporada/roteiro";
 
 async function main() {
   const [comando, avaliador] = process.argv.slice(2);
@@ -52,6 +53,20 @@ async function main() {
           ? `  jornal: "${j.nome}", ${j.materias.length} ${j.materias.length === 1 ? "matéria" : "matérias"}, ${j.notas?.length ?? 0} notas, faixa de números ${j.placar === false ? "desligada" : "ligada"}.`
           : "  jornal: não.",
       );
+      const ro = tema.roteiro;
+      if (ro) {
+        const porGatilho = GATILHOS_DA_CENA.map(
+          (g) => [g, ro.cenas.filter((c) => gatilhoDe(c.quando) === g).length] as const,
+        )
+          .filter(([, n]) => n > 0)
+          .map(([g, n]) => `${g} ${n}`)
+          .join(", ");
+        const capitulos = new Set(ro.cenas.map((c) => c.capitulo).filter(Boolean)).size;
+        const porCasa = ro.cenas.filter((c) => c.casa).length;
+        console.log(
+          `  roteiro: ${ro.cenas.length} ${ro.cenas.length === 1 ? "cena" : "cenas"} (${porGatilho}), ${capitulos} ${capitulos === 1 ? "capítulo" : "capítulos"}, ${porCasa} só de uma casa; diário ${ro.rotuloBotao ? `pelo botão "${ro.rotuloBotao}" e na tela final` : "só na tela final (sem rotuloBotao)"}.`,
+        );
+      } else console.log("  roteiro: não.");
     }
   }
   for (const e of v.erros) console.log(`  erro: ${e}`);

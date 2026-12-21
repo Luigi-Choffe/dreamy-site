@@ -50,6 +50,13 @@ export function artesUsadas(tema: Tema): string[] {
   if (tema.pausa?.arte) nomes.add(tema.pausa.arte);
   if (tema.selo?.arte) nomes.add(tema.selo.arte);
   if (tema.charadas?.arte) nomes.add(tema.charadas.arte);
+  for (const c of tema.roteiro?.cenas ?? []) if (c.arte) nomes.add(c.arte);
+  for (const c of tema.mundo?.construcoes ?? []) nomes.add(c.arte);
+  for (const m of tema.mundo?.moradores ?? []) {
+    nomes.add(m.arte);
+    if (m.arteFeliz) nomes.add(m.arteFeliz);
+  }
+  if (tema.abertura.seletor) nomes.add(tema.abertura.seletor.arte);
   for (const i of tema.closet?.itens ?? []) if (i.arte) nomes.add(i.arte);
   for (const b of tema.bichinhos?.artes ?? []) {
     nomes.add(b.arte);

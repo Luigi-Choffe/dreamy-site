@@ -2,10 +2,12 @@
 
 import { useId, useState, type CSSProperties } from "react";
 import {
+  cenasVistas,
   dataPorExtenso,
   formatarKg,
   montarJornal,
   nomesDosBichos,
+  placarDasCharadas,
   progressoDoAlbum,
   type DadosDoJornal,
   type JornalMontado,
@@ -145,6 +147,7 @@ export function ConviteDoJornal({
   const { carregado, estado, cores, nome } = temporada;
   const { tema } = carregado;
   if (!tema.jornal) return null;
+  const charadas = placarDasCharadas(estado, tema);
   const dados: DadosDoJornal = {
     nome,
     ...(cores.nomeDaCasa ? { casa: cores.nomeDaCasa } : {}),
@@ -156,6 +159,8 @@ export function ConviteDoJornal({
     figurinhas: progressoDoAlbum(estado, tema).tem,
     ...(tema.bichinhos ? { bichos: nomesDosBichos(estado, tema).bichos } : {}),
     ...(estado.ong ? { ong: estado.ong } : {}),
+    ...(tema.charadas ? { charadasCertas: charadas.certas, charadasTotal: charadas.total } : {}),
+    cenas: cenasVistas(estado, tema),
   };
   const jornal = montarJornal(tema.jornal, dados);
   const fechar = () => setAbertoEm(null);

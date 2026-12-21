@@ -89,6 +89,8 @@ export function CharadaNaTela({
   const fechar = () => {
     if (!resultado) temporada.mudar((e) => pularCharada(e, item.id, carregado.tema));
     aoFechar();
+    // Roteiro: a charada fechou (certa, errada ou pulada); é a vez da cena ligada a ela, se houver.
+    temporada.reagir({ tipo: "charada", id: item.id }, null);
   };
 
   return (

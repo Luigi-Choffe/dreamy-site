@@ -15,4 +15,7 @@ export * from "./paraquedas";
 export * from "./fase3";
 export * from "./charadas";
 export * from "./jornal";
+export * from "./roteiro";
+export * from "./gatilhos";
+export * from "./mundo";
 export * from "./onboarding";

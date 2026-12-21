@@ -5,20 +5,24 @@ import { createPortal } from "react-dom";
 import {
   abrirPresente,
   aplicarEvento,
+  duracaoDaLeitura,
   duracaoDe,
   entrarNaFila,
   formatarKg,
   guardarSelo,
+  kgDoados,
   nivelDoPote,
   ONG_MAX,
   placarDasCharadas,
   porcoesNaBolsa,
   preencher,
   presenteDe,
+  PRIORIDADE,
   prioridadeDe,
   progressoDoAlbum,
   restanteAoChegar,
   temporadaFechada,
+  valoresDaTemporada,
   type CartaParaQuadro,
   type EstadoDaTemporada,
   type EventoDaAvaliacao,
@@ -49,6 +53,7 @@ import { ConviteDoJornal, type NumerosDoLote } from "./jornal";
 import { MapaDasCartas, type ItemDoMapa } from "./mapa";
 import { ParaquedasNaTela } from "./paraquedas";
 import { QuadroDeInvestigacao } from "./quadro";
+import { BotaoDoDiario, DiarioNaTelaFinal } from "./roteiro";
 import { AlbumDeSelos, SeloDesenhadoNaTela } from "./selo";
 import s from "./temporada.module.css";
 
@@ -106,6 +111,8 @@ export function coresDe(carregado: TemaCarregado, estado: Pick<EstadoDaTemporada
 
 /** Quanto a charada espera depois do "Próxima" antes de abrir a janela. */
 const ESPERA_DA_CHARADA_MS = 450;
+/** Quanto a cena de volta espera depois de a página abrir. */
+const ESPERA_DA_VOLTA_MS = 900;
 
 /** Fase 2: o lote visto pela temporada (mapa e quadro). Só nomes de empresa; nunca e-mail. */
 export interface LoteDaTemporada {
@@ -127,6 +134,21 @@ export interface ReacaoNaTela {
   lugar: LugarDaReacao;
   fala: string;
   novas: FigurinhaDoTema[];
+  /** Roteiro: a reação carrega uma cena (id), com o capítulo acima da fala. */
+  cena?: string;
+  capitulo?: string;
+  /** Cena: fica o tempo de ler e cede a vez a qualquer reação que chegar (temporada/fila.ts). */
+  ms?: number;
+  cede?: boolean;
+}
+
+/** As contagens do lote na hora do evento (para o {kg} e o {n} das cenas). */
+export interface ContagemDoLote {
+  avaliadas: number;
+  /** Cartas com "eu escreveria assim" (a conta da doação). */
+  reescritas: number;
+  /** A carta em que ela está. */
+  posicao?: number;
 }
 
 export interface Temporada {
@@ -134,8 +156,14 @@ export interface Temporada {
   estado: EstadoDaTemporada;
   cores: Cores;
   nome: string;
-  /** O evento aconteceu: reação junto de `ancora`, figurinha, fala, anúncio. */
-  reagir: (evento: EventoDaAvaliacao, ancora: Element | null, avaliadas: number) => void;
+  /**
+   * O evento aconteceu: reação junto de `ancora`, figurinha, fala, anúncio. A
+   * contagem é a de DEPOIS do evento; sem ela (ou só com as avaliadas), vale a
+   * última que a tela informou em `contar`.
+   */
+  reagir: (evento: EventoDaAvaliacao, ancora: Element | null, contagem?: number | ContagemDoLote) => void;
+  /** A tela informa as contagens do lote como estão agora (não redesenha nada). */
+  contar: (contagem: ContagemDoLote) => void;
   pausa: boolean;
   fecharPausa: () => void;
   felizAte: number;
@@ -162,6 +190,8 @@ export interface Temporada {
   /** Charada (id) esperando a vez: depois da reação, do selo e do bastão (null = nenhuma). */
   charada: string | null;
   fecharCharada: () => void;
+  /** Roteiro: há cena própria esperando a vez (depois da reação, do selo e do bastão). */
+  cenaPendente: boolean;
 }
 
 export function useTemporada({
@@ -197,6 +227,11 @@ export function useTemporada({
   const [bastao, setBastao] = useState(false);
   const [charada, setCharada] = useState<string | null>(null);
   const relogioDaCharada = useRef<number | null>(null);
+  // Roteiro: cenas próprias esperando a vez, e o que as faz esperar (lido fora do render, em cliques e relógios).
+  const cenasPendentes = useRef<Array<{ item: ReacaoNaTela; anuncio: string }>>([]);
+  const [cenaPendente, setCenaPendente] = useState(false);
+  const espera = useRef({ selo: false, bastao: false });
+  const contagemRef = useRef<ContagemDoLote>({ avaliadas: 0, reescritas: 0 });
 
   // Grava em segundo plano, agrupando cliques seguidos (nada recarrega).
   const salvar = useCallback(
@@ -227,12 +262,15 @@ export function useTemporada({
 
   /** Põe o próximo da fila na tela (ou esvazia) e agenda a saída dele (o reagendamento passa por ref). */
   const proximoRef = useRef<() => void>(() => {});
+  const soltarRef = useRef<() => void>(() => {});
   const proximo = useCallback(() => {
     if (saida.current !== null) window.clearTimeout(saida.current);
     const item = fila.current.shift() ?? null;
     atualRef.current = item ? { item, inicio: Date.now() } : null;
     setAtual(item);
     if (item) saida.current = window.setTimeout(() => proximoRef.current(), duracaoDe(item));
+    // A tela ficou livre: é a vez da cena que esperava (se o selo e o bastão já saíram).
+    else soltarRef.current();
   }, []);
   useEffect(() => {
     proximoRef.current = proximo;
@@ -256,16 +294,60 @@ export function useTemporada({
     [proximo],
   );
 
+  /** Solta a próxima cena própria, se nada mais estiver na vez (reação, selo, bastão). */
+  const soltar = useCallback(() => {
+    if (atualRef.current || espera.current.selo || espera.current.bastao) return;
+    const proxima = cenasPendentes.current.shift();
+    setCenaPendente(cenasPendentes.current.length > 0);
+    if (!proxima) return;
+    if (proxima.anuncio) setAnuncio(proxima.anuncio);
+    mostrar(proxima.item);
+  }, [mostrar]);
+  useEffect(() => {
+    soltarRef.current = soltar;
+  }, [soltar]);
+
   const reagir = useCallback(
-    (evento: EventoDaAvaliacao, ancora: Element | null, avaliadas: number) => {
-      const r = aplicarEvento(estadoRef.current, evento, { avaliadas, total, nome }, carregado.tema);
-      estadoRef.current = r.estado;
-      setEstado(r.estado);
-      salvar(r.estado);
-      if (r.anuncio) setAnuncio(r.anuncio);
+    (evento: EventoDaAvaliacao, ancora: Element | null, contagem?: number | ContagemDoLote) => {
+      const ultima = contagemRef.current;
+      const c: ContagemDoLote =
+        contagem === undefined
+          ? ultima
+          : typeof contagem === "number"
+            ? { ...ultima, avaliadas: contagem }
+            : { ...ultima, ...contagem };
+      const { avaliadas } = c;
+      const r = aplicarEvento(
+        estadoRef.current,
+        evento,
+        {
+          avaliadas,
+          total,
+          nome,
+          reescritas: c.reescritas,
+          ...(c.posicao ? { posicao: c.posicao } : {}),
+          agora: new Date(),
+        },
+        carregado.tema,
+      );
+      // Evento que não mudou nada (a volta sem cena, por exemplo) não grava.
+      if (r.estado !== estadoRef.current) {
+        estadoRef.current = r.estado;
+        setEstado(r.estado);
+        salvar(r.estado);
+      }
+      const cena = r.cena;
+      const temReacao = Boolean(r.reacao || r.fala);
+      // A cena própria que já aparece agora é anunciada junto; a que espera, quando chegar a vez dela.
+      const cenaJa = Boolean(cena?.propria) && !temReacao && !espera.current.selo && !espera.current.bastao;
+      const dito = [r.anuncio, cenaJa ? cena?.anuncio : ""].filter(Boolean).join(" ");
+      if (dito) setAnuncio(dito);
       if (r.oferecerPausa) setPausa(true);
       if (evento.tipo === "alimentou" && r.reacao) setFelizAte(Date.now() + 1500);
-      if (r.bastao) setBastao(true);
+      if (r.bastao) {
+        espera.current.bastao = true;
+        setBastao(true);
+      }
       // Charada: entra um instante depois do "Próxima" (a carta nova assenta e recebe o foco primeiro).
       if (r.charada && relogioDaCharada.current === null) {
         const id = r.charada;
@@ -280,21 +362,75 @@ export function useTemporada({
         const n = (chave.current += 1);
         setPresentes((l) => (l.length >= 3 ? l : [...l, { chave: n, origem }]));
       }
-      if (!r.reacao && !r.fala) return;
-      if (r.estado.som && r.reacao?.som) tocar(r.reacao.som);
-      mostrar({
-        chave: (chave.current += 1),
-        prioridade: prioridadeDe(r),
-        ...(r.reacao ? { reacao: r.reacao } : {}),
-        mork: Boolean(r.marco?.acessorio && r.marco.acessorio === r.marco.reacao.arte),
-        // A posição é lida NA HORA do clique, antes de a tela trocar de fase.
-        lugar: lugarSeguro(ancora),
-        fala: r.fala,
-        novas: r.novas,
-      });
+      // A posição é lida NA HORA do clique, antes de a tela trocar de fase.
+      // Cena sem botão tocado (a volta, a da charada): pousa junto dos botões do veredito, no pé da
+      // margem, e não no meio da coluna de apoio que ela está lendo.
+      const lugar = lugarSeguro(ancora ?? (cena ? document.querySelector("[data-veredito]") : null));
+      if (temReacao) {
+        if (r.estado.som && r.reacao?.som) tocar(r.reacao.som);
+        // Cena de evento: a fala dela já veio no lugar da fala da reação (uma coisa só na fila).
+        const carona = cena && !cena.propria ? cena : undefined;
+        mostrar({
+          chave: (chave.current += 1),
+          prioridade: prioridadeDe(r),
+          ...(r.reacao ? { reacao: r.reacao } : {}),
+          mork: Boolean(r.marco?.acessorio && r.marco.acessorio === r.marco.reacao.arte),
+          lugar,
+          fala: r.fala,
+          novas: r.novas,
+          ...(carona
+            ? {
+                cena: carona.id,
+                ...(carona.capitulo ? { capitulo: carona.capitulo } : {}),
+                ms: duracaoDaLeitura(r.fala),
+                cede: true,
+              }
+            : {}),
+        });
+      }
+      if (cena?.propria) {
+        const item: ReacaoNaTela = {
+          chave: (chave.current += 1),
+          prioridade: PRIORIDADE.rara,
+          ...(cena.reacao ? { reacao: cena.reacao } : {}),
+          mork: false,
+          lugar,
+          fala: cena.fala,
+          novas: [],
+          cena: cena.id,
+          ...(cena.capitulo ? { capitulo: cena.capitulo } : {}),
+          ms: duracaoDaLeitura(cena.fala),
+          cede: true,
+        };
+        // Sem reação neste clique, a cena É a reação; com reação (um marco), ela espera a vez: depois do bastão.
+        if (cenaJa) mostrar(item);
+        else {
+          cenasPendentes.current.push({ item, anuncio: cena.anuncio });
+          setCenaPendente(true);
+        }
+      }
     },
     [salvar, total, nome, carregado.tema, mostrar],
   );
+
+  const contar = useCallback((contagem: ContagemDoLote) => {
+    contagemRef.current = contagem;
+  }, []);
+
+  // Roteiro, cena de VOLTA: um instante depois de abrir a página (o motor decide se é o caso: lote
+  // começado e não terminado, no máximo uma vez por dia).
+  const reagirRef = useRef(reagir);
+  useEffect(() => {
+    reagirRef.current = reagir;
+  }, [reagir]);
+  const temRoteiro = Boolean(carregado.tema.roteiro);
+  useEffect(() => {
+    if (!temRoteiro) return;
+    const t = window.setTimeout(() => {
+      if (estadoRef.current.aberturaVista) reagirRef.current({ tipo: "voltou" }, null);
+    }, ESPERA_DA_VOLTA_MS);
+    return () => window.clearTimeout(t);
+  }, [temRoteiro]);
 
   const mudar = useCallback(
     (fn: (e: EstadoDaTemporada) => EstadoDaTemporada, aviso?: string) => {
@@ -311,7 +447,11 @@ export function useTemporada({
   const abrirOPresente = useCallback((): Presente | null => {
     const origem = presentes[0]?.origem;
     if (!origem) return null;
-    const p = presenteDe(origem, estadoRef.current, carregado.tema, { nome, total });
+    const tema = carregado.tema;
+    // Os bilhetes aceitam os marcadores da temporada: {casa}, {bichos}, {charadasCertas}, {charadasTotal}...
+    const kg = tema.doacao ? formatarKg(kgDoados(contagemRef.current, tema)) : undefined;
+    const valores = valoresDaTemporada(estadoRef.current, tema, { nome, total, ...(kg ? { kg } : {}) });
+    const p = presenteDe(origem, estadoRef.current, tema, valores);
     if (!p) return null;
     mudar((e) => abrirPresente(e, p), `Presente aberto. ${p.texto}`);
     if (estadoRef.current.som) tocar([784, 988, 1175], 0.1);
@@ -337,6 +477,7 @@ export function useTemporada({
     cores: coresDe(carregado, estado),
     nome,
     reagir,
+    contar,
     pausa,
     fecharPausa: () => setPausa(false),
     felizAte,
@@ -347,15 +488,26 @@ export function useTemporada({
     dispensarPresente: () => setPresentes((l) => l.slice(1)),
     seloPara,
     pedirSelo: (letterId) => {
-      if (carregado.tema.selo) setSeloPara(letterId);
+      if (!carregado.tema.selo) return;
+      espera.current.selo = true;
+      setSeloPara(letterId);
     },
     selar,
-    fecharSelo: () => setSeloPara(null),
+    fecharSelo: () => {
+      espera.current.selo = false;
+      setSeloPara(null);
+      soltar();
+    },
     bastao,
-    fecharBastao: () => setBastao(false),
+    fecharBastao: () => {
+      espera.current.bastao = false;
+      setBastao(false);
+      soltar();
+    },
     anunciar: setAnuncio,
     charada,
     fecharCharada: () => setCharada(null),
+    cenaPendente,
   };
   return { temporada, atual, anuncio, reduzido };
 }
@@ -395,7 +547,6 @@ export function CamadaDaTemporada({
     () => true,
     () => false,
   );
-  const { cores, carregado } = temporada;
   // A charada abre sozinha: se ela está escrevendo (comentário, reescrita), espera o campo perder o foco.
   const digitando = useDigitando();
   return (
@@ -403,28 +554,22 @@ export function CamadaDaTemporada({
       <p aria-live="polite" className="sr-only">
         {anuncio}
       </p>
-      {montado && atual && !(semLateral && atual.lugar.modo === "lateral")
-        ? createPortal(
-            <div aria-hidden data-reacao="" className={atual.lugar.modo === "base" ? undefined : s.camada}>
-              <CartaoDaReacao
-                key={atual.chave}
-                r={atual}
-                temporada={temporada}
-                reduzido={reduzido}
-                cores={cores}
-                artes={carregado.artes}
-              />
-            </div>,
-            // Estreito: uma faixa DENTRO da barra fixa, acima dos botões (empurra a barra, não cobre a carta).
-            (atual.lugar.modo === "base" ? document.querySelector("[data-faixa-temporada]") : null) ?? document.body,
-          )
-        : null}
-      {/* Uma coisa por vez: a reação, o selo, o bastão, a charada e, por fim, o paraquedas. */}
+      {montado && atual ? (
+        <ReacaoNaCamada atual={atual} temporada={temporada} reduzido={reduzido} semLateral={semLateral} />
+      ) : null}
+      {/* Uma coisa por vez: a reação, o selo, o bastão, a cena que esperava, a charada e, por fim, o paraquedas. */}
       {montado && !emEspera && !atual && temporada.seloPara ? <SeloDesenhadoNaTela temporada={temporada} /> : null}
       {montado && !emEspera && !atual && !temporada.seloPara && temporada.bastao ? (
         <BastaoNaTela temporada={temporada} />
       ) : null}
-      {montado && !emEspera && !atual && !temporada.seloPara && !temporada.bastao && !digitando && temporada.charada ? (
+      {montado &&
+      !emEspera &&
+      !atual &&
+      !temporada.seloPara &&
+      !temporada.bastao &&
+      !temporada.cenaPendente &&
+      !digitando &&
+      temporada.charada ? (
         <CharadaNaTela
           key={temporada.charada}
           temporada={temporada}
@@ -437,11 +582,55 @@ export function CamadaDaTemporada({
       !atual &&
       !temporada.seloPara &&
       !temporada.bastao &&
+      !temporada.cenaPendente &&
       !temporada.charada &&
       temporada.presentes.length > 0 ? (
         <ParaquedasNaTela key={temporada.presenteChave} temporada={temporada} reduzido={reduzido} />
       ) : null}
     </>
+  );
+}
+
+/**
+ * Onde a reação da vez é desenhada: na margem lateral (desktop), na faixa da
+ * barra fixa (estreito) ou, se for uma CENA e não houver nenhum dos dois (a
+ * tela final, sem a coluna da carta nem a barra), num cartão fixo no canto de
+ * baixo. Reação comum sem lugar continua só no anúncio do leitor de tela.
+ */
+function ReacaoNaCamada({
+  atual,
+  temporada,
+  reduzido,
+  semLateral,
+}: {
+  atual: ReacaoNaTela;
+  temporada: Temporada;
+  reduzido: boolean;
+  semLateral: boolean;
+}) {
+  const { cores, carregado } = temporada;
+  const lateral = atual.lugar.modo === "lateral";
+  // Estreito: uma faixa DENTRO da barra fixa, acima dos botões (empurra a barra, não cobre a carta).
+  const faixa = lateral ? null : document.querySelector("[data-faixa-temporada]");
+  // Cena sem margem nem barra (a tela final): o cartão fixo no canto.
+  const noCanto = Boolean(atual.cena) && (lateral ? semLateral : !faixa);
+  if (lateral && semLateral && !noCanto) return null;
+  const cartao = (
+    <CartaoDaReacao
+      key={atual.chave}
+      r={atual}
+      temporada={temporada}
+      reduzido={reduzido}
+      cores={cores}
+      artes={carregado.artes}
+      noCanto={noCanto}
+    />
+  );
+  return createPortal(
+    <div aria-hidden data-reacao="" className={noCanto ? s.cantoDaCena : lateral ? s.camada : undefined}>
+      {cartao}
+    </div>,
+    noCanto ? document.body : (faixa ?? document.body),
   );
 }
 
@@ -455,14 +644,24 @@ function CartaoDaReacao({
   reduzido,
   cores,
   artes,
+  noCanto = false,
 }: {
   r: ReacaoNaTela;
   temporada: Temporada;
   reduzido: boolean;
   cores: Cores;
   artes: TemaCarregado["artes"];
+  /** Cena sem margem nem barra na tela: cartão fixo no canto de baixo, deitado como na faixa. */
+  noCanto?: boolean;
 }) {
-  const lateral = r.lugar.modo === "lateral";
+  const lateral = r.lugar.modo === "lateral" && !noCanto;
+  // A cena tem fala longa e o cartão cresce: perto do pé da janela ele é preso por baixo (cresce para
+  // cima) em vez de pelo topo, para nunca passar da borda.
+  const topo = r.lugar.top ?? 16;
+  const alturaLateral =
+    r.cena && topo > window.innerHeight * 0.45
+      ? { bottom: Math.max(16, window.innerHeight - topo - 280) }
+      : { top: topo };
   const desenho = r.reacao ? (
     <DesenhoDoEfeito
       reacao={r.reacao}
@@ -475,9 +674,10 @@ function CartaoDaReacao({
   ) : null;
   return (
     <div
-      className={cn(s.cartao, lateral ? s.cartaoLateral : s.cartaoFaixa)}
+      {...(r.cena ? { "data-cena": r.cena } : {})}
+      className={cn(s.cartao, noCanto ? s.cartaoCanto : lateral ? s.cartaoLateral : s.cartaoFaixa)}
       style={{
-        ...(lateral ? { left: r.lugar.left, width: r.lugar.largura, top: r.lugar.top } : {}),
+        ...(lateral ? { left: r.lugar.left, width: r.lugar.largura, ...alturaLateral } : {}),
         borderColor: `${cores.acento}33`,
         ["--vida" as string]: `${duracaoDe(r)}ms`,
       }}
@@ -492,6 +692,14 @@ function CartaoDaReacao({
         )
       ) : null}
       <div className={cn("flex min-w-0 flex-col gap-1.5", lateral ? "items-center text-center" : "flex-1")}>
+        {r.capitulo ? (
+          <span
+            className="text-[0.62rem] leading-tight font-bold tracking-[0.16em] uppercase"
+            style={{ color: cores.acento }}
+          >
+            {r.capitulo}
+          </span>
+        ) : null}
         {r.fala ? (
           <div
             className={cn(
@@ -822,6 +1030,7 @@ export function CantinhoDaTemporada({
               {tema.closet.rotuloBotao}
             </button>
           ) : null}
+          {tema.roteiro?.rotuloBotao ? <BotaoDoDiario temporada={temporada} total={total} kg={kg} /> : null}
           {tema.figurinhas.length > 0 ? (
             <button
               type="button"
@@ -1107,7 +1316,8 @@ export function FinalDaTemporada({
   const [charadaAberta, setCharadaAberta] = useState<string | null>(null);
   const d = tema.doacao;
   const b = tema.bichinhos;
-  const valores = { nome, total, kg: formatarKg(kg), casa: cores.nomeDaCasa };
+  // Os marcadores da temporada: {nome}, {total}, {kg}, {casa}, {bichos}, {charadasCertas}, {charadasTotal}...
+  const valores = valoresDaTemporada(estado, tema, { nome, total, kg: formatarKg(kg) });
   const [ong, setOng] = useState(estado.ong ?? "");
   const [verAlbum, setVerAlbum] = useState(true);
   const album = progressoDoAlbum(estado, tema);
@@ -1239,6 +1449,7 @@ export function FinalDaTemporada({
 
       {tema.bastao && fechou ? <MarCompleto temporada={temporada} /> : null}
       {fechou && tema.bichinhos?.nomes ? <CertificadoDeAdocao temporada={temporada} kg={kg} /> : null}
+      {tema.roteiro ? <DiarioNaTelaFinal temporada={temporada} total={total} kg={kg} /> : null}
       {fechou && tema.jornal && numeros ? (
         <ConviteDoJornal temporada={temporada} avaliadas={avaliadas} total={total} kg={kg} numeros={numeros} />
       ) : null}

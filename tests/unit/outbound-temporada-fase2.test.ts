@@ -214,14 +214,65 @@ describe("paraquedas: presentes dos momentos fortes", () => {
     expect(presenteDe("rara", vazio(), semDoacao)?.tipo).not.toBe("kg");
   });
 
-  it("marco: a figurinha extra uma vez só; depois, bilhetes em rodízio", () => {
+  it("marco: a figurinha extra uma vez só; depois, os bilhetes da lista EM ORDEM", () => {
     const p1 = presenteDe("marco", vazio(), TEMA);
     expect(p1?.tipo).toBe("figurinha");
-    const depois = abrirPresente(vazio(), p1 ?? { origem: "marco", tipo: "bilhete", texto: "" });
-    expect(depois.figurinhas.extra).toBe(1);
-    expect(depois.presentesAbertos).toBe(1);
-    const p2 = presenteDe("marco", depois, TEMA);
-    expect(p2).toMatchObject({ tipo: "bilhete", texto: "Bilhete B 2." });
+    let e = abrirPresente(vazio(), p1 ?? { origem: "marco", tipo: "bilhete", texto: "" });
+    expect(e.figurinhas.extra).toBe(1);
+    expect(e.presentesAbertos).toBe(1);
+    // A figurinha extra não gastou bilhete: o primeiro da lista é o 1.
+    expect(e.bilhetesLidos).toBe(0);
+    const lidos: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const p = presenteDe("marco", e, TEMA);
+      expect(p).toMatchObject({ tipo: "bilhete", daLista: true });
+      lidos.push(p!.texto);
+      e = abrirPresente(e, p!);
+    }
+    // 1º, 2º e, acabada a lista, de volta ao 1º (o {n} segue contando).
+    expect(lidos).toEqual(["Bilhete A 1.", "Bilhete B 2.", "Bilhete A 3."]);
+    expect(e.bilhetesLidos).toBe(3);
+    expect(e.presentesAbertos).toBe(4);
+  });
+
+  it("o presente de kg, a abertura e o fim com texto próprio não gastam bilhete da lista", () => {
+    let e = vazio();
+    for (const origem of ["abertura", "rara", "fim"] as const) {
+      const p = presenteDe(origem, e, TEMA, { nome: "Marina" });
+      expect(p?.daLista).toBeUndefined();
+      e = abrirPresente(e, p!);
+    }
+    expect(e.presentesAbertos).toBe(3);
+    expect(e.bilhetesLidos).toBe(0);
+    // Reescrita depois disso (com a figurinha extra já colada): ainda o kg; marco: o PRIMEIRO bilhete.
+    e = { ...e, figurinhas: { extra: 1 } };
+    expect(presenteDe("rara", e, TEMA)?.tipo).toBe("kg");
+    expect(presenteDe("marco", e, TEMA)?.texto).toBe("Bilhete A 1.");
+    // Sem texto próprio, a abertura e o fim usam a lista (e aí gastam um).
+    const semProprios = temaSchema.parse({
+      ...TEMA,
+      paraquedas: { ...TEMA.paraquedas, abertura: undefined, fim: undefined },
+    });
+    const abertura = presenteDe("abertura", vazio(), semProprios);
+    expect(abertura).toMatchObject({ texto: "Bilhete A 1.", daLista: true });
+    expect(presenteDe("fim", abrirPresente(vazio(), abertura!), semProprios)?.texto).toBe("Bilhete B 2.");
+  });
+
+  it("os bilhetes aceitam os marcadores da temporada (casa, bichos, charadas)", () => {
+    const tema = temaSchema.parse({
+      ...TEMA,
+      paraquedas: {
+        ...TEMA.paraquedas,
+        abertura: "{nome} da {casa}.",
+        bilhetes: ["Pista {n}: {charadasCertas} de {charadasTotal}, com {bichos}."],
+        fim: "Fim: {charadasCertas} de {charadasTotal}.",
+      },
+    });
+    const valores = { nome: "Marina", casa: "Casa Azul", bichos: "Mel e Paçoca", charadasCertas: 2, charadasTotal: 3 };
+    const e = { ...vazio(), figurinhas: { extra: 1 } };
+    expect(presenteDe("abertura", e, tema, valores)?.texto).toBe("Marina da Casa Azul.");
+    expect(presenteDe("marco", e, tema, valores)?.texto).toBe("Pista 1: 2 de 3, com Mel e Paçoca.");
+    expect(presenteDe("fim", e, tema, valores)?.texto).toBe("Fim: 2 de 3.");
   });
 
   it("tema sem paraquedas, ou momento desligado: nada desce", () => {
