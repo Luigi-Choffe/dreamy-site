@@ -18,6 +18,7 @@ import {
 import type { ContactStatus, SuppressionReason, VerificationStatus } from "@/lib/outbound/types";
 import { disarmAction } from "./actions";
 import { BriefingCard } from "./briefing-card";
+import { Numero } from "./central/placar-client";
 import { consoleHref, demoRequested, loadDashboardData, type SearchParams } from "./data";
 import { ConsoleShell } from "./shell";
 import {
@@ -270,7 +271,7 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
             <dl className="flex flex-wrap gap-x-10 gap-y-5">
               <Stat
                 label="Interessados"
-                value={fmtInt(interested)}
+                value={<Numero valor={interested} />}
                 tone={interested > 0 ? "success" : "default"}
                 hint={
                   <Link
@@ -283,7 +284,7 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
               />
               <Stat
                 label="Reuniões"
-                value={fmtInt(reunioes.geradas)}
+                value={<Numero valor={reunioes.geradas} />}
                 tone={reunioes.geradas > 0 ? "success" : "default"}
                 hint={
                   <Link
@@ -294,18 +295,27 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
                   </Link>
                 }
               />
-              <Stat
-                label="Amanhã na cadência"
-                value={fmtInt(proximoDia?.items.length ?? 0)}
-                hint={
-                  <Link
-                    href={consoleHref("/interno/outbound/agenda", isDemo)}
-                    className="font-semibold text-brand-strong underline underline-offset-2"
-                  >
-                    e-mails previstos · ver Agenda
-                  </Link>
-                }
-              />
+              {isDemo ? (
+                // No demo quem manda na cena é a carta única: a fila dela se move ao vivo.
+                <Stat
+                  label="Cartas aprovadas"
+                  value={<Numero valor={data.letters.filter((l) => l.status === "aprovada").length} />}
+                  hint="prontas, na fila para sair"
+                />
+              ) : (
+                <Stat
+                  label="Amanhã na cadência"
+                  value={<Numero valor={proximoDia?.items.length ?? 0} />}
+                  hint={
+                    <Link
+                      href={consoleHref("/interno/outbound/agenda", isDemo)}
+                      className="font-semibold text-brand-strong underline underline-offset-2"
+                    >
+                      e-mails previstos · ver Agenda
+                    </Link>
+                  }
+                />
+              )}
               <Stat
                 label="Taxa de resposta"
                 value={replyRate === null ? "n/d" : fmtPct(replyRate)}
@@ -317,10 +327,10 @@ export default async function OutboundOverviewPage({ searchParams }: { searchPar
               />
             </dl>
             <dl className="grid grid-cols-2 gap-x-8 gap-y-3 border-border sm:grid-cols-4 lg:border-l lg:pl-10">
-              <Metric label="Enviados" value={fmtInt(rails.sent)} />
-              <Metric label="Entregues" value={fmtInt(delivered)} />
-              <Metric label="Na fila" value={fmtInt(scheduled)} />
-              <Metric label="Respostas" value={fmtInt(data.replies.length)} />
+              <Metric label="Enviados" value={<Numero valor={rails.sent} />} />
+              <Metric label="Entregues" value={<Numero valor={delivered} />} />
+              <Metric label="Na fila" value={<Numero valor={scheduled} />} />
+              <Metric label="Respostas" value={<Numero valor={data.replies.length} />} />
             </dl>
           </Card>
         </section>

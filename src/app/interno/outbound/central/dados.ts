@@ -1,7 +1,6 @@
 import { campaigns } from "@/content/outbound";
-import { logger } from "@/lib/observability/logger";
-import { criarCacheSwr, type CacheSwr } from "@/lib/outbound/cache-swr";
 import { databaseUrl, getSqlClient, openStore } from "@/lib/outbound/store";
+import { abrirLeitura } from "@/lib/outbound/store-leitura";
 import type {
   AgentActivity,
   CaixaEstado,
@@ -33,9 +32,11 @@ import { defaultWorkspaceSettings, demoDir, type DashboardData } from "../data";
  * 2. Três consultas em paralelo, com o `custom` dos contatos sem os campos
  *    de perfil (a Central nunca mostra; a prévia do e-mail usa só abertura, gancho
  *    e colegas). Os eventos vêm só os mais recentes (a linha do tempo mostra 400 no máximo).
- * 3. No banco, cache em memória "serve o velho e revalida" (cache-swr.ts): a
- *    auto-atualização de 30 s responde da memória e a leitura nova corre por trás.
- *    No store em arquivo (demo, dev sem banco) a leitura é local e não tem cache.
+ * 3. No banco, o resultado fica em memória e só é lido de novo quando a versão
+ *    da leitura muda (store-leitura.ts): a auto-atualização de 30 s confere um
+ *    arquivo local e, sem novidade, não faz consulta nenhuma. Até 2026-12-16 ela
+ *    relia o banco a cada 20 s com a tela aberta, o que ajudou a estourar a cota.
+ *    No store em arquivo (demo, dev sem banco) a leitura é local e não tem memória.
  */
 
 /** Campos do `custom` do contato que só servem para escrever carta, nunca para a Central. */
@@ -249,32 +250,42 @@ export async function lerCentralSemCache(isDemo: boolean): Promise<Lido> {
   return databaseUrl() ? lerDoBanco() : lerDeArquivos();
 }
 
-const FRESCO_MS = 20_000;
-const VELHO_MAX_MS = 10 * 60_000;
-
-// No globalThis: o `next dev` recarrega módulos a cada edição e o cache sobrevive a isso.
-const guardado = globalThis as typeof globalThis & { __centralCache?: CacheSwr<{ lido: Lido; ms: number }> };
-
-function cacheDoBanco(): CacheSwr<{ lido: Lido; ms: number }> {
-  guardado.__centralCache ??= criarCacheSwr(
-    async () => {
-      const t0 = performance.now();
-      const lido = await lerDoBanco();
-      return { lido, ms: Math.round(performance.now() - t0) };
-    },
-    {
-      frescoMs: FRESCO_MS,
-      velhoMaxMs: VELHO_MAX_MS,
-      onErro: (err) =>
-        logger.warn("central: leitura de fundo falhou, mantendo o dado anterior", {
-          erro: err instanceof Error ? err.message : String(err),
-        }),
-    },
-  );
-  return guardado.__centralCache;
+interface Guardado {
+  versao: number;
+  lido: Lido;
+  ms: number;
 }
 
-/** Dados da Central: do cache quando há banco, direto do arquivo na demo e sem banco. */
+// No globalThis: o `next dev` recarrega módulos a cada edição e a memória sobrevive a isso.
+const guardado = globalThis as typeof globalThis & {
+  __centralLido?: Guardado | null;
+  __centralLendo?: { versao: number; promessa: Promise<Guardado> } | null;
+};
+
+/** Do banco só quando a versão mudou; pedidos simultâneos da mesma versão dividem uma leitura. */
+async function lerComMemoria(): Promise<{ lido: Lido; ms: number | null }> {
+  const versao = await abrirLeitura().versao();
+  const tem = guardado.__centralLido;
+  if (tem?.versao === versao) return { lido: tem.lido, ms: null };
+  if (guardado.__centralLendo?.versao !== versao) {
+    const t0 = performance.now();
+    const promessa = lerDoBanco()
+      .then((lido) => {
+        const novo = { versao, lido, ms: Math.round(performance.now() - t0) };
+        // Invalidação no meio (gravação pela própria Central) descarta esta leitura.
+        if (guardado.__centralLendo?.promessa === promessa) guardado.__centralLido = novo;
+        return novo;
+      })
+      .finally(() => {
+        if (guardado.__centralLendo?.promessa === promessa) guardado.__centralLendo = null;
+      });
+    guardado.__centralLendo = { versao, promessa };
+  }
+  const lido = await guardado.__centralLendo.promessa;
+  return { lido: lido.lido, ms: lido.ms };
+}
+
+/** Dados da Central: da memória quando há banco e nada mudou, direto do arquivo na demo e sem banco. */
 export async function carregarCentral(isDemo: boolean): Promise<CentralData> {
   if (isDemo || !databaseUrl()) {
     const t0 = performance.now();
@@ -287,17 +298,20 @@ export async function carregarCentral(isDemo: boolean): Promise<CentralData> {
       leituraMs: Math.round(performance.now() - t0),
     };
   }
-  const r = await cacheDoBanco().ler();
+  const r = await lerComMemoria();
   return {
-    ...r.valor.lido,
+    // Cópia: a página pode ordenar ou mexer sem estragar o que está guardado.
+    ...structuredClone(r.lido),
     isDemo: false,
-    lidoEm: new Date(r.lidoEm).toISOString(),
-    deCache: r.deCache,
-    leituraMs: r.deCache ? null : r.valor.ms,
+    // Conferido agora: a versão acabou de ser checada, então o dado está em dia.
+    lidoEm: new Date().toISOString(),
+    deCache: r.ms === null,
+    leituraMs: r.ms,
   };
 }
 
 /** Depois de gravar pela Central: a próxima leitura vai ao banco. */
 export function invalidarCentral(): void {
-  guardado.__centralCache?.invalidar();
+  guardado.__centralLido = null;
+  guardado.__centralLendo = null;
 }

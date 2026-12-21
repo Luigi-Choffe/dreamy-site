@@ -80,13 +80,15 @@ export default async function MorkPage({ searchParams }: { searchParams: Promise
             Como o time trabalha
           </h2>
           <p className="mt-1 max-w-2xl text-small text-foreground-muted">
-            Dados entram, a rede decide, ações saem. Passe o mouse ou o foco num agente para a ficha; a legenda no pé da
-            rede cita o que ficou registrado no diário.
+            {data.isDemo
+              ? "Acompanhe uma carta: o THAO pesquisa, o NIX escreve, a MIRA dá nota, o MORK aprova e o TAY cuida da resposta. Clique em qualquer agente para abrir a ficha."
+              : "Dados entram, a rede decide, ações saem. Passe o mouse ou o foco num agente para a ficha; a legenda no pé da rede cita o que ficou registrado no diário."}
           </p>
           <div className="mt-5">
             <FluxoDoAgente
               entrada={{ contatos: data.contacts.length, respostas: data.replies.length }}
               acoes={{ enviados, reunioes, tarefas: tarefasConcluidas }}
+              demo={data.isDemo}
             >
               <Aquario data={data} />
             </FluxoDoAgente>

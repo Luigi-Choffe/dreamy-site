@@ -222,6 +222,30 @@ const NODE_POS: Record<SeatSlug, { x: number; y: number }> = {
 };
 
 /**
+ * Sala lateral: baixa e estreita, então são TRÊS fileiras (a MIRA desce para o
+ * meio da última), com a faixa de 1.25rem do pé livre para a legenda. Conferido
+ * em teste: com o palco mínimo de 260 px nenhum crachá encosta no corpo de baixo.
+ */
+export const POSICOES_DA_SALA: Record<SeatSlug, { x: number; y: number }> = {
+  mork: { x: 50, y: 12 },
+  verbo: { x: 17, y: 42 },
+  garimpo: { x: 83, y: 42 },
+  trato: { x: 17, y: 71 },
+  mira: { x: 50, y: 71 },
+  forja: { x: 83, y: 71 },
+};
+
+/** Palco grande no demo: mais vão entre as fileiras, para os balões de fala caberem acima de cada corpo. */
+export const POSICOES_DO_DEMO: Record<SeatSlug, { x: number; y: number }> = {
+  mork: { x: 50, y: 12 },
+  verbo: { x: 22, y: 37 },
+  garimpo: { x: 78, y: 37 },
+  trato: { x: 22, y: 61.5 },
+  forja: { x: 78, y: 61.5 },
+  mira: { x: 50, y: 87 },
+};
+
+/**
  * Relações de trabalho reais: copy depende de leads, leads alimentam respostas,
  * CRM pede plataforma, e a MIRA lê as cartas do NIX.
  */

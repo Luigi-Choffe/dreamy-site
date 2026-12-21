@@ -3,7 +3,9 @@
  * (`/interno/outbound?demo=1`). Serve para ver a plataforma funcionando antes da
  * primeira lista real. NADA aqui é métrica real: contatos "Ana Demo 01", empresas
  * "Empresa Demo 01", e-mails no TLD reservado `.example` (nunca entrega), notas de
- * resposta genéricas. O banner de demo do console deixa isso explícito.
+ * resposta genéricas. O selo DEMO do console deixa isso explícito. Com o console
+ * aberto em `?demo=1`, o simulador do demo vivo (src/lib/outbound/demo-vivo.ts)
+ * continua a história sozinho; rodar este comando de novo zera tudo.
  *
  * Idempotente: apaga e recria o conteúdo do diretório a cada execução.
  * Determinístico: PRNG próprio com seed fixa (LCG) — nada de Math.random — para o
@@ -192,6 +194,8 @@ async function main(): Promise<void> {
     "pesquisas.json",
     "ensinamentos.json",
     "temporadas.json",
+    // Estado do demo vivo (src/lib/outbound/demo-vivo.ts): o reset volta o simulador ao começo.
+    "vivo.json",
   ];
   for (const file of STORE_FILES) {
     await fs.rm(path.join(DEMO_DIR, file), { force: true });

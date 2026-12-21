@@ -14,6 +14,7 @@ import {
   serializarLayout,
   type LayoutDoPalco,
 } from "@/lib/outbound/palco-core";
+import { useDiretor } from "./palco-demo";
 
 /**
  * AO VIVO (etapa 6 do Aquário interativo): o palco acende com eventos REAIS.
@@ -91,6 +92,12 @@ function gestoDoEvento(e: EventoAoVivo): Array<{ slug: string; gesto: string }> 
       return [{ slug: "garimpo", gesto: "pesquisa" }];
     case "resposta_nova":
       return [{ slug: "trato", gesto: "resposta" }];
+    case "conversa":
+      // Só no demo vivo: quem fala pulsa, quem ouve recebe.
+      return [
+        { slug: e.agente, gesto: "pulso" },
+        ...(e.para && e.para !== "acoes" ? [{ slug: e.para, gesto: "recebe" }] : []),
+      ];
     case "demanda_criada":
       return [
         { slug: "mork", gesto: "pulso" },
@@ -118,6 +125,7 @@ export function PalcoAoVivo({
   isDemo,
   padrao,
   nomes,
+  compacto = false,
 }: {
   /** Id do palco ("coluna"): os ouvintes filtram por ele (pode haver dois Aquários na página). */
   palco: string;
@@ -125,16 +133,18 @@ export function PalcoAoVivo({
   /** Posições padrão (teamGraph), em %. */
   padrao: LayoutDoPalco;
   nomes: Record<string, string>;
+  /** Sala lateral (só no demo): sem o botão "Editar palco". */
+  compacto?: boolean;
 }) {
   const ancora = useRef<HTMLSpanElement>(null);
   const [stage, setStage] = useState<HTMLElement | null>(null);
-  const [estado, setEstado] = useState<Estado>("iniciando");
+  const [estado, setEstado] = useState<Estado>(isDemo ? "ao vivo" : "iniciando");
   const [editando, setEditando] = useState(false);
   const [foco, setFoco] = useState<string | null>(null);
   const [aviso, setAviso] = useState<EventoAoVivo | null>(null);
   const [falado, setFalado] = useState("");
   const [historico, setHistorico] = useState<EventoAoVivo[]>([]);
-  const [quem, setQuem] = useState<string | null>(null);
+  const [quem, setQuem] = useState<string | null>(isDemo ? "demo" : null);
   const reduzido = useReducedMotion();
   const reduzidoRef = useRef(reduzido);
   const layoutRef = useRef<LayoutDoPalco>(padrao);
@@ -186,7 +196,8 @@ export function PalcoAoVivo({
 
   // Ao saber quem é (primeira leitura) e a cada troca de faixa de largura: aplica o salvo.
   useEffect(() => {
-    if (!stage || !quem) return;
+    // A sala lateral tem grade própria: o layout salvo é do palco grande.
+    if (!stage || !quem || compacto) return;
     let faixa = "";
     const carregar = () => {
       const agora = faixaDaLargura(window.innerWidth);
@@ -203,7 +214,7 @@ export function PalcoAoVivo({
     carregar();
     window.addEventListener("resize", carregar);
     return () => window.removeEventListener("resize", carregar);
-  }, [stage, quem, padrao, aplicar]);
+  }, [stage, quem, padrao, aplicar, compacto]);
 
   const restaurar = useCallback(() => {
     aplicar({ ...padrao });
@@ -286,8 +297,10 @@ export function PalcoAoVivo({
 
   /* ── Polling ─────────────────────────────────────────────────────────── */
 
+  // No demo quem conta a história é o diretor (palco-demo.tsx): nada de leitura nem de fila aqui,
+  // só o layout salvo, o modo edição e o foco.
   useEffect(() => {
-    if (!stage) return;
+    if (!stage || isDemo) return;
     let cursor: string | null = null;
     let timer = 0;
     let falhas = 0;
@@ -311,7 +324,6 @@ export function PalcoAoVivo({
       try {
         const url = new URL("/api/outbound/ao-vivo", window.location.origin);
         if (cursor) url.searchParams.set("desde", cursor);
-        if (isDemo) url.searchParams.set("demo", "1");
         const res = await fetch(url, { cache: "no-store" });
         if (!res.ok) throw new Error(String(res.status));
         const corpo = (await res.json()) as {
@@ -518,6 +530,9 @@ export function PalcoAoVivo({
 
   /* ── Render ─────────────────────────────────────────────────────────── */
 
+  const feedDoDemo = useDiretor((e) => e.feed, isDemo);
+  const falaDoFoco =
+    isDemo && foco ? feedDoDemo.filter((l) => l.quem === foco || l.para === foco).slice(-1)[0] : undefined;
   const doFoco = foco ? historico.filter((e) => e.agente === foco || e.para === foco).slice(-1) : [];
   const rotuloEstado =
     estado === "ao vivo"
@@ -540,7 +555,9 @@ export function PalcoAoVivo({
             ? "Pausado: a aba está oculta ou o palco saiu da tela"
             : estado === "reconectando"
               ? "Sem resposta do console; tentando de novo"
-              : "Lendo os eventos reais a cada 10 segundos"
+              : isDemo
+                ? "Demonstração: encenação com dados inventados"
+                : "Lendo os eventos reais a cada 10 segundos"
         }
       >
         {rotuloEstado ? (
@@ -565,7 +582,7 @@ export function PalcoAoVivo({
               </p>
 
               {/* Editar palco: discreto, no canto da lente. */}
-              {editando ? null : (
+              {editando || compacto ? null : (
                 <button
                   type="button"
                   onClick={() => {
@@ -668,7 +685,9 @@ export function PalcoAoVivo({
                       Sair <span className="text-foreground-subtle">(Esc)</span>
                     </button>
                   </div>
-                  {doFoco.length === 0 ? (
+                  {falaDoFoco ? (
+                    <p className="truncate text-[0.64rem] leading-snug text-foreground-muted">{falaDoFoco.texto}</p>
+                  ) : doFoco.length === 0 ? (
                     <p className="truncate text-[0.64rem] leading-snug text-foreground-subtle">
                       Nenhum evento recente desta cadeira. O próximo aparece aqui.
                     </p>

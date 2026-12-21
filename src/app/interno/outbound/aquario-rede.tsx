@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, domAnimation, LazyMotion, m } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { EventoAoVivo } from "@/lib/outbound/ao-vivo-core";
 import {
   EVENTO_AO_VIVO,
@@ -11,6 +11,8 @@ import {
   type DetalheDoEvento,
   type DetalheDoFoco,
 } from "./aquario-ao-vivo";
+import { lerDiretor } from "./palco-demo";
+import type { TipoDePeca } from "@/lib/outbound/demo-diretor";
 
 /**
  * Camada viva do Aquário v4: canvas 2D com a rede neural do time + o MOTOR DE
@@ -94,10 +96,11 @@ function quadPoint(a: Pt, c: Pt, b: Pt, t: number): Pt {
 const EVENTO_NA_LEGENDA_MS = 9000;
 
 export function AquarioRede({
-  nodes,
-  links,
-  falas,
+  nodes: nodesProp,
+  links: linksProp,
+  falas: falasProp,
   palco,
+  demo = false,
 }: {
   nodes: RedeNode[];
   links: RedeLink[];
@@ -105,7 +108,17 @@ export function AquarioRede({
   falas?: Record<string, string[]>;
   /** Id do palco: só ouve os eventos ao vivo deste palco (etapa 6). */
   palco?: string;
+  /** Modo demonstração: quem anima é o diretor (palco-demo.tsx), sem conversas ambiente nem legenda. */
+  demo?: boolean;
 }) {
+  // Assinatura estável: o refresh do servidor (auto-atualização, demo vivo) entrega
+  // arrays novos com o mesmo conteúdo; sem isto o motor do canvas reiniciaria a
+  // cada refresh e cortaria o envelope ou a conversa no meio.
+  const assinatura = JSON.stringify([nodesProp, linksProp, falasProp ?? null]);
+  const [nodes, links, falas] = useMemo(
+    () => JSON.parse(assinatura) as [RedeNode[], RedeLink[], Record<string, string[]> | null],
+    [assinatura],
+  );
   const ref = useRef<HTMLCanvasElement>(null);
   const [bolhas, setBolhas] = useState<Bolha[]>([]);
   // Último evento REAL (etapa 6): a legenda do pé o mostra em texto; enquanto é
@@ -389,8 +402,161 @@ export function AquarioRede({
       }
     };
 
+    /* ── Demo: peças do diretor (dossiê, carta, nota, resposta) viajando juntas ── */
+    const escala = palco === "sala" ? 0.8 : 1.12;
+    /** Brilho de cada sinapse (0 a 1): acende com uma peça passando e apaga macio. */
+    const brilho = links.map(() => 0);
+    const indiceDo = (de: string, para: string) =>
+      links.findIndex((l) => (l.from === de && l.to === para) || (l.from === para && l.to === de));
+
+    const desenharPeca = (q: Pt, peca: TipoDePeca, rotulo: string | undefined, alfa: number, giro: number) => {
+      ctx.save();
+      ctx.globalAlpha = alfa;
+      ctx.translate(q.x, q.y);
+      ctx.scale(escala, escala);
+      ctx.rotate(giro);
+      ctx.shadowColor = "rgba(11, 11, 12, 0.28)";
+      ctx.shadowBlur = 7;
+      ctx.shadowOffsetY = 2;
+      const semSombra = () => {
+        ctx.shadowColor = "transparent";
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+      };
+      if (peca === "aviso") {
+        semSombra();
+        const luz = ctx.createRadialGradient(0, 0, 0, 0, 0, 11);
+        luz.addColorStop(0, GREEN(0.95));
+        luz.addColorStop(1, GREEN(0));
+        ctx.fillStyle = luz;
+        ctx.beginPath();
+        ctx.arc(0, 0, 11, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (peca === "dossie") {
+        ctx.fillStyle = "#1f9d55";
+        ctx.beginPath();
+        ctx.roundRect(-9, -7, 8, 5, 1.6);
+        ctx.roundRect(-9, -5, 18, 12, 2);
+        ctx.fill();
+        semSombra();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.fillRect(-6, -1.6, 12, 1.4);
+        ctx.fillRect(-6, 1.6, 8, 1.4);
+      } else if (peca === "resposta") {
+        ctx.fillStyle = "#46eb7e";
+        ctx.beginPath();
+        ctx.roundRect(-10, -7.5, 20, 13, 4);
+        ctx.moveTo(-5, 5);
+        ctx.lineTo(-5, 9.5);
+        ctx.lineTo(0, 5);
+        ctx.fill();
+        semSombra();
+        ctx.fillStyle = "#0b0b0c";
+        for (const dx of [-4.5, 0, 4.5]) {
+          ctx.beginPath();
+          ctx.arc(dx, -1, 1.35, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (peca === "nota" || peca === "volta" || peca === "reuniao") {
+        const texto = peca === "reuniao" ? "reunião!" : (rotulo ?? "");
+        ctx.font = "700 9.5px ui-sans-serif, system-ui, sans-serif";
+        const larg = ctx.measureText(texto).width + 13;
+        ctx.fillStyle = peca === "volta" ? "#f2b84b" : peca === "reuniao" ? "#46eb7e" : "#0b0b0c";
+        ctx.beginPath();
+        ctx.roundRect(-larg / 2, -8, larg, 16, 8);
+        ctx.fill();
+        semSombra();
+        ctx.fillStyle = peca === "nota" ? "#46eb7e" : "#0b0b0c";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(texto, 0, 0.5);
+      } else {
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.roundRect(-10, -7, 20, 14, 2.4);
+        ctx.fill();
+        semSombra();
+        ctx.strokeStyle = "rgba(11, 11, 12, 0.22)";
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-9, -5.8);
+        ctx.lineTo(0, 1.2);
+        ctx.lineTo(9, -5.8);
+        ctx.strokeStyle = "rgba(20, 140, 70, 0.95)";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    const acenderSinapses = () => {
+      const { estado } = lerDiretor();
+      const acesas = new Set(estado.viagens.map((v) => indiceDo(v.de, v.para)).filter((i) => i >= 0));
+      for (let i = 0; i < brilho.length; i += 1) {
+        const alvo = acesas.has(i) ? 1 : 0;
+        brilho[i] = brilho[i]! + (alvo - brilho[i]!) * (alvo ? 0.14 : 0.035);
+      }
+    };
+
+    const drawPecas = (time: number) => {
+      const { estado, t } = lerDiretor();
+      for (const v of estado.viagens) {
+        if (!byId.has(v.de) || !byId.has(v.para)) continue;
+        if (foco && v.de !== foco && v.para !== foco) continue;
+        const bruto = Math.min(1, Math.max(0, (t - v.saiuEm) / (v.chegaEm - v.saiuEm)));
+        const anda = bruto < 0.5 ? 4 * bruto ** 3 : 1 - (-2 * bruto + 2) ** 3 / 2;
+        const ponto = curva(v.de, v.para, time);
+        const alfa = Math.min(1, bruto * 7, (1 - bruto) * 7);
+        for (let j = 1; j < 9; j += 1) {
+          const tt = anda - j * 0.028;
+          if (tt <= 0) break;
+          const q = ponto(tt);
+          ctx.beginPath();
+          ctx.arc(q.x, q.y, Math.max(0.4, 3 - j * 0.32), 0, Math.PI * 2);
+          ctx.fillStyle = GREEN(0.6 * alfa * (1 - j * 0.11));
+          ctx.fill();
+        }
+        desenharPeca(ponto(anda), v.peca, v.rotulo, alfa, Math.sin(time * 0.006 + v.id) * 0.09);
+      }
+    };
+
+    /** Reunião marcada: ondas saindo do MORK e confetes nos tons da marca. */
+    const drawFesta = () => {
+      const { estado, t } = lerDiretor();
+      if (!estado.festa) return;
+      const desde = t - (estado.festa.ate - 6500);
+      const c = P("mork");
+      for (let k = 0; k < 3; k += 1) {
+        const f = (desde - k * 260) / 1500;
+        if (f <= 0 || f >= 1) continue;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 26 + f * w * 0.42, 0, Math.PI * 2);
+        ctx.strokeStyle = GREEN(0.75 * (1 - f));
+        ctx.lineWidth = 2.6 * (1 - f) + 0.4;
+        ctx.stroke();
+      }
+      const s = desde / 1000;
+      if (s > 3) return;
+      const cores = ["#46eb7e", "#148c46", "#0b0b0c", "#f2b84b", "#bff5d1"];
+      for (let k = 0; k < 46; k += 1) {
+        const ang = (k * 2.399) % (Math.PI * 2);
+        const v = 70 + ((k * 37) % 110);
+        const x = c.x + Math.cos(ang) * v * s * (1 - s * 0.14);
+        const y = c.y + Math.sin(ang) * v * s * 0.75 - 46 * s + 62 * s * s;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, Math.max(0, (3 - s) / 1.1));
+        ctx.translate(x, y);
+        ctx.rotate(s * (3 + (k % 5)) + k);
+        ctx.fillStyle = cores[k % cores.length]!;
+        ctx.fillRect(-2.6, -1.4, 5.2, 2.8);
+        ctx.restore();
+      }
+    };
+
     const draw = (time: number) => {
       relogio = time;
+      if (demo) acenderSinapses();
       ctx.clearRect(0, 0, w, h);
 
       // Plâncton (cenário, quase parado).
@@ -421,6 +587,15 @@ export function AquarioRede({
           ctx.setLineDash([]);
           ctx.strokeStyle = GREEN((link.active ? 0.9 : 0.5) * (noFoco(link) ? 1 : 0.18));
           ctx.lineWidth = link.active ? 1.6 : 1.1;
+        }
+        if (demo) {
+          const luz = brilho[i] ?? 0;
+          ctx.strokeStyle = GREEN((0.42 + 0.53 * luz) * (noFoco(link) ? 1 : 0.18));
+          ctx.lineWidth = 1.1 + 1.1 * luz;
+          if (luz > 0.05) {
+            ctx.shadowColor = GREEN(0.6 * luz);
+            ctx.shadowBlur = 9 * luz;
+          }
         }
         if (foco && noFoco(link)) {
           ctx.strokeStyle = GREEN(0.95);
@@ -456,7 +631,10 @@ export function AquarioRede({
           ctx.arc(q.x, q.y, r * 4, 0, Math.PI * 2);
           ctx.fill();
         }
-        if (!foco) {
+        if (demo) {
+          drawFesta();
+          drawPecas(time);
+        } else if (!foco) {
           passoConversa(time);
           drawConversa(time);
         }
@@ -507,6 +685,9 @@ export function AquarioRede({
         efeitos.push({ tipo: "pulso", de: "mork", para: ev.para, inicio: 0, dur: 1300 });
       } else if (ev.tipo === "demanda_concluida" && ev.agente !== "mork") {
         efeitos.push({ tipo: "pulso", de: ev.agente, para: "mork", inicio: 0, dur: 1300 });
+      } else if (ev.tipo === "conversa" && ev.para && ev.para !== "acoes" && byId.has(ev.para)) {
+        // Demo vivo: a fala viaja pela sinapse entre os dois agentes.
+        efeitos.push({ tipo: "pulso", de: ev.agente, para: ev.para, inicio: 0, dur: 1500 });
       }
     };
     window.addEventListener(EVENTO_POSICOES, onPosicoes);
@@ -557,8 +738,12 @@ export function AquarioRede({
       window.removeEventListener(EVENTO_FOCO, onFoco);
       window.removeEventListener(EVENTO_AO_VIVO, onEvento);
     };
-  }, [nodes, links, falas, palco]);
+  }, [nodes, links, falas, palco, demo]);
 
+  if (demo) return <canvas ref={ref} aria-hidden className="absolute inset-0 h-full w-full" />;
+
+  // Na sala lateral a faixa reservada é de UMA linha (aquario.tsx, POSICOES_DA_SALA).
+  const naSala = palco === "sala";
   return (
     <>
       <canvas ref={ref} aria-hidden className="absolute inset-0 h-full w-full" />
@@ -568,7 +753,8 @@ export function AquarioRede({
       <div
         aria-hidden
         data-legenda=""
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex h-[3.25rem] flex-col justify-end gap-1 px-1"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col justify-end gap-1 overflow-hidden px-1"
+        style={{ height: naSala ? "1.25rem" : "3.25rem" }}
       >
         <LazyMotion features={domAnimation}>
           <AnimatePresence initial={false}>
@@ -591,13 +777,16 @@ export function AquarioRede({
                 />
                 <span className="shrink-0 font-display text-[0.6rem] font-bold tracking-[0.14em] text-brand-strong">
                   {nodes.find((n) => n.slug === ultimo.evento.agente)?.nome ?? "MORK"}
+                  {ultimo.evento.tipo === "conversa" && ultimo.evento.para && ultimo.evento.para !== "acoes"
+                    ? ` → ${nodes.find((n) => n.slug === ultimo.evento.para)?.nome ?? ultimo.evento.para}`
+                    : null}
                 </span>
                 <span className={`min-w-0 truncate ${ultimo.fresco ? "text-foreground" : "text-foreground-muted"}`}>
                   {ultimo.evento.texto}
                 </span>
               </m.p>
             ) : null}
-            {(ultimo?.fresco ? [] : bolhas).map((b) => (
+            {(ultimo?.fresco ? [] : naSala ? bolhas.slice(-1) : bolhas).map((b) => (
               <m.p
                 key={b.key}
                 layout

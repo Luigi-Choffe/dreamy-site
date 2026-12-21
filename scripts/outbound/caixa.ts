@@ -35,7 +35,8 @@ import {
   vigiar,
 } from "../../src/lib/outbound/caixa-vigia";
 import { getOutboundEnv } from "../../src/lib/outbound/config";
-import { openStore, outboundDir, runExclusive } from "../../src/lib/outbound/store";
+import { databaseUrl, openStore, outboundDir, runExclusive } from "../../src/lib/outbound/store";
+import { abrirLeitura } from "../../src/lib/outbound/store-leitura";
 import type { CaixaCursor } from "../../src/lib/outbound/types";
 
 function uso(): never {
@@ -112,7 +113,8 @@ async function check(dryRun: boolean): Promise<void> {
 async function watch(): Promise<void> {
   const env = getCaixaEnv();
   assertCaixaPronta(env);
-  const d = deps(env.user);
+  // Processo que fica dias no ar: a triagem usa a leitura com memória e só vai ao banco quando algo mudou.
+  const d: DepsDaPassada = { ...deps(env.user), ...(databaseUrl() ? { leitura: abrirLeitura() } : {}) };
   const sessao: SessaoDaCaixa = {};
   const dir = outboundDir();
   const desde = new Date().toISOString();

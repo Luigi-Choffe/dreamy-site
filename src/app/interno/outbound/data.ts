@@ -3,6 +3,7 @@ import { campaigns } from "@/content/outbound";
 import type { Ensinamento } from "@/lib/outbound/ensinar-core";
 import type { TemporadaDoc } from "@/lib/outbound/temporada";
 import { openStore } from "@/lib/outbound/store";
+import { storeDeLeitura } from "@/lib/outbound/store-leitura";
 import type {
   AgentActivity,
   AiBriefing,
@@ -34,7 +35,9 @@ import type {
  * Modo demonstração: com `?demo=1`, o console lê `.outbound-demo/` (populado por
  * `pnpm outbound:demo`) em vez do store real — para ver a plataforma funcionando
  * antes da primeira lista. Os dados de demo são SIMULADOS e rotulados como tal
- * em toda página (banner); nada ali é métrica real.
+ * em toda página (selo DEMO no cabeçalho); nada ali é métrica real. Com o console
+ * aberto, o simulador do demo vivo (src/lib/outbound/demo-vivo.ts) segue gerando
+ * acontecimentos só neste store.
  */
 
 export const DEMO_DIR_NAME = ".outbound-demo";
@@ -121,7 +124,8 @@ export interface DashboardData {
 }
 
 export async function loadDashboardData(isDemo: boolean): Promise<DashboardData> {
-  const store = isDemo ? openStore(demoDir()) : openStore();
+  // Só leitura, e com memória: o banco só é lido de novo quando algo mudou (store-leitura.ts).
+  const store = isDemo ? openStore(demoDir()) : storeDeLeitura();
   const [
     contacts,
     enrollments,

@@ -750,3 +750,83 @@ describe("status", () => {
     expect(comBatimento.resumo.minutosDesdeUltimaLeitura).toBe(1);
   });
 });
+
+describe("vigia com a leitura com memória (cota do banco)", () => {
+  const PESADAS = ["contacts", "sends", "suppressions", "inbox", "tasks", "enrollments"] as const;
+
+  /** O mesmo store, contando quantas vezes cada coleção inteira foi lida. */
+  function contando(store: OutboundStore): { store: OutboundStore; lidas: () => number } {
+    let n = 0;
+    const espiao = new Proxy(store, {
+      get(alvo, nome, receptor) {
+        const valor = Reflect.get(alvo, nome, receptor) as unknown;
+        if (typeof valor !== "function") return valor;
+        return (...args: unknown[]) => {
+          if ((PESADAS as readonly string[]).includes(String(nome))) n += 1;
+          return (valor as (...a: unknown[]) => unknown).apply(alvo, args);
+        };
+      },
+    });
+    return { store: espiao, lidas: () => n };
+  }
+
+  /** Um dia inteiro de passadas a cada 5 minutos, com a caixa parada. */
+  async function umDiaParado(c: Cena, deps: DepsDaPassada): Promise<void> {
+    const caixa = new CaixaFalsa({ entrada: { uidValidity: "100", mensagens: [msg(1, "pessoal-sem-relacao")] } });
+    const sessao: SessaoDaCaixa = {};
+    for (let k = 0; k < 288; k += 1) {
+      c.relogio.agora = new Date(AGORA.getTime() + k * 5 * 60_000);
+      await passada(caixa, deps, sessao);
+    }
+  }
+
+  it("um dia sem novidade: nenhuma coleção inteira é lida do store, e o batimento continua saindo", async () => {
+    const c = await cena();
+    const espiao = contando(c.store);
+    await umDiaParado(c, { ...c.deps, store: espiao.store, leitura: openStore(c.dir) });
+    expect(espiao.lidas()).toBe(0);
+    // O envio pela caixa depende deste registro (bloqueioDoVigia): ele não pode sumir junto.
+    expect(c.locks.n).toBeGreaterThanOrEqual(47);
+    const lida = Date.parse((await c.store.caixaEstado())[0]!.ultimaLeituraEm!);
+    expect(c.relogio.agora.getTime() - lida).toBeLessThanOrEqual(BATIMENTO_NO_STORE_MS);
+  });
+
+  it("sem a leitura com memória o mesmo dia relê a base a cada 10 minutos (o comportamento antigo)", async () => {
+    const c = await cena();
+    const espiao = contando(c.store);
+    await umDiaParado(c, { ...c.deps, store: espiao.store });
+    expect(espiao.lidas()).toBeGreaterThan(250);
+  });
+
+  it("lembrete da TAY: a prévia pela memória não cria nada sozinha, e o que há para criar é criado pelo store", async () => {
+    const c = await cena();
+    await c.store.saveState({
+      ...(await c.store.state()),
+      ajustes: { versao: 1, valores: { trato: { lembrete: true, prazoHoras: 24 } }, historico: [] },
+    });
+    const parada: InboxItem = {
+      id: "i-parada",
+      contactId: CONTATOS[0]!.id,
+      sendId: ENVIOS[0]!.id,
+      recebidaEm: new Date(AGORA.getTime() - 48 * 3_600_000).toISOString(),
+      assunto: "Re: uma ideia",
+      texto: "Pode me explicar melhor?",
+      messageId: "<parada@mail.example.com>",
+      tipo: "resposta",
+      revisar: false,
+      registradaEm: new Date(AGORA.getTime() - 48 * 3_600_000).toISOString(),
+    };
+    await c.store.saveInbox([parada]);
+    const caixa = new CaixaFalsa({ entrada: { uidValidity: "100", mensagens: [msg(1, "pessoal-sem-relacao")] } });
+    await passada(caixa, { ...c.deps, leitura: openStore(c.dir) }, {});
+    const tarefas = await c.store.tasks();
+    expect(tarefas.map((t) => t.ref)).toEqual(["classificar:i-parada"]);
+
+    // De novo, já com a tarefa criada: a prévia vê que não há nada novo e o store não é relido.
+    const espiao = contando(c.store);
+    c.relogio.agora = new Date(AGORA.getTime() + BATIMENTO_NO_STORE_MS + 1000);
+    await passada(caixa, { ...c.deps, store: espiao.store, leitura: openStore(c.dir) }, {}, { gravarSempre: true });
+    expect(await c.store.tasks()).toHaveLength(1);
+    expect(espiao.lidas()).toBe(0);
+  });
+});

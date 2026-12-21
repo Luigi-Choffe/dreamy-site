@@ -180,7 +180,7 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
           stepId: toque,
           idempotencyKey: `carta/${id}/${toque}`,
           sentAt: diaUtil(agora, dias, 9.5 + rand() * 6),
-          status: bounce ? "bounced" : "sent",
+          status: bounce ? "bounced" : "delivered",
           canal: "mailbox",
           messageId: `<demo-${id}-${toque}@carta.example>`,
           letterId: id,
@@ -506,6 +506,10 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
     novosEnvios.find((s) => s.contactId === (novos[n - 1] as Contact).id && s.stepId === toque) ??
     novosEnvios.find((s) => s.contactId === (novos[n - 1] as Contact).id);
   const inbox: InboxItem[] = [];
+  const TEXTO_AUTOMATICO: Record<Exclude<InboxItem["tipo"], "resposta" | "bounce">, string> = {
+    descadastro: "Por favor, me tire da lista.",
+    ausencia: "Estou fora do escritório e volto na segunda-feira.",
+  };
   const responder = (
     n: number,
     tipo: InboxItem["tipo"],
@@ -525,7 +529,7 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
       sendId: s.id,
       recebidaEm,
       assunto: "re: pergunta rápida",
-      texto: tipo === "bounce" ? "" : "Resposta de demonstração.",
+      texto: tipo === "bounce" ? "" : tipo === "resposta" ? "Recebido, obrigado." : TEXTO_AUTOMATICO[tipo],
       messageId: `<demo-in-${n}-${tipo}@lead.example>`,
       tipo,
       revisar: false,
@@ -535,23 +539,36 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
   };
   const tratada = { tratamento: { como: "enviada" as const, em: em(2), por: "luigi" } };
   responder(3, "resposta", 2, {
+    texto: "Gostei da ideia, vamos conversar. Quinta à tarde funciona para você?",
     classificacao: "interested",
     classificadaPor: "tay",
     classificadaEm: em(30),
     ...tratada,
   });
   responder(17, "resposta", 1, {
+    texto: "Boa ideia, mas agora estamos no fechamento do ano. Me procura mês que vem?",
     classificacao: "not_now",
     classificadaPor: "tay",
     classificadaEm: em(25),
     ...tratada,
   });
-  responder(22, "resposta", 3, { classificacao: "negative", classificadaPor: "tay", classificadaEm: em(24) });
+  responder(22, "resposta", 3, {
+    texto: "Obrigado pelo contato, mas não temos interesse.",
+    classificacao: "negative",
+    classificadaPor: "tay",
+    classificadaEm: em(24),
+  });
   responder(
     41,
     "resposta",
     1,
-    { classificacao: "referral", classificadaPor: "tay", classificadaEm: em(20), ...tratada },
+    {
+      texto: "Quem cuida disso aqui é a nossa diretora de operações. Vou te passar o contato dela.",
+      classificacao: "referral",
+      classificadaPor: "tay",
+      classificadaEm: em(20),
+      ...tratada,
+    },
     "t2",
   );
   responder(
@@ -559,14 +576,22 @@ export async function semearCartaUnica(store: OutboundStore, agora: Date): Promi
     "resposta",
     1,
     {
+      texto: "Faz sentido sim. Me manda dois horários que eu chamo meu sócio.",
       classificacao: "interested",
       classificadaPor: "tay",
       classificadaEm: em(0.1),
-      rascunho: { corpo: "Rascunho de demonstração com dois horários.", criadoEm: em(0.1), por: "tay" },
+      rascunho: {
+        corpo:
+          "Que bom! Consigo na quinta às 10h ou na sexta às 15h. Em 30 minutos dá para eu entender o cenário de vocês e mostrar um exemplo funcionando. Qual fica melhor para vocês dois?",
+        criadoEm: em(0.1),
+        por: "tay",
+      },
     },
     "t2",
   );
-  responder(63, "resposta", 2, {});
+  responder(63, "resposta", 2, {
+    texto: "Gostei da ideia, vamos conversar? Quero entender como funcionaria aqui.",
+  });
   responder(8, "descadastro", 1);
   responder(70, "descadastro", 2);
   responder(29, "bounce", 0);

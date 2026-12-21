@@ -14,7 +14,8 @@ import {
   type OperacaoDeEscolha,
 } from "@/lib/outbound/calibragem-escolhas";
 import { aplicarEscolhasDePar, validarOperacoesDePar, type OperacaoDePar } from "@/lib/outbound/calibragem-pares";
-import { openStore, runExclusive } from "@/lib/outbound/store";
+import { dirDoCalibradorLocal } from "@/lib/outbound/calibrador-local";
+import { openStore, outboundDir, runExclusive } from "@/lib/outbound/store";
 import { lerEstado, salvarNaColecao, temporadaAtiva, type EstadoDaTemporada } from "@/lib/outbound/temporada";
 import { demoDir } from "../data";
 
@@ -94,7 +95,7 @@ export async function gravarAvaliacoesAction(formData: FormData): Promise<Result
   }
   try {
     const isDemo = formData.get("demo") === "1";
-    const dir = isDemo ? demoDir() : undefined;
+    const dir = isDemo ? demoDir() : (dirDoCalibradorLocal(outboundDir()) ?? undefined);
     const resultado = await runExclusive(
       "calibrar",
       async () => {
@@ -179,7 +180,7 @@ export async function gravarParesAction(formData: FormData): Promise<ResultadoDo
   }
   try {
     const isDemo = formData.get("demo") === "1";
-    const dir = isDemo ? demoDir() : undefined;
+    const dir = isDemo ? demoDir() : (dirDoCalibradorLocal(outboundDir()) ?? undefined);
     const resultado = await runExclusive(
       "calibrar",
       async () => {
@@ -253,7 +254,7 @@ export async function gravarEscolhaRapidaAction(formData: FormData): Promise<Res
   }
   try {
     const isDemo = formData.get("demo") === "1";
-    const dir = isDemo ? demoDir() : undefined;
+    const dir = isDemo ? demoDir() : (dirDoCalibradorLocal(outboundDir()) ?? undefined);
     await runExclusive(
       "calibrar",
       async () => {
@@ -305,7 +306,7 @@ export async function gravarTemporadaAction(formData: FormData): Promise<Resulta
   }
   try {
     const isDemo = formData.get("demo") === "1";
-    const dir = isDemo ? demoDir() : undefined;
+    const dir = isDemo ? demoDir() : (dirDoCalibradorLocal(outboundDir()) ?? undefined);
     await runExclusive(
       "temporada",
       async () => {

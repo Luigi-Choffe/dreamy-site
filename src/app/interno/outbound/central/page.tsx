@@ -43,6 +43,7 @@ import {
 import { filaDeRespostas } from "@/lib/outbound/resposta-core";
 import { SIGNATURE_TEXT } from "@/lib/outbound/signature";
 import { consoleHref, demoRequested, type SearchParams } from "../data";
+import { SeloDemo } from "../demo-vivo";
 import { MorkCrt } from "../mork-crt";
 import {
   BounceChip,
@@ -156,23 +157,13 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
         }}
       />
 
-      {isDemo ? (
-        <div className="mb-8 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-warning/40 bg-warning-soft px-4 py-2.5 text-small text-foreground">
-          <span className="rounded-full bg-warning px-2 py-0.5 font-mono text-[0.6875rem] font-semibold tracking-[0.14em] text-background uppercase">
-            Demo
-          </span>
-          <span>
-            Dados simulados por <Code>pnpm outbound:demo</Code>. Nenhum número aqui é real.
-          </span>
-          <Link href="/interno/outbound/central" className={LINK}>
-            Sair do modo demo
-          </Link>
-        </div>
-      ) : null}
-
       <header className="flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
         <div className="min-w-0">
-          <p className="eyebrow">MORK nas campanhas</p>
+          <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span className="eyebrow">MORK nas campanhas</span>
+            {/* Selo discreto do modo demonstração (e o pulso do demo vivo). */}
+            {isDemo ? <SeloDemo sairHref="/interno/outbound/central" /> : null}
+          </p>
           <h1 className="mt-2 font-display text-h2 leading-(--leading-display) font-bold tracking-(--tracking-display)">
             Central
           </h1>
@@ -215,13 +206,12 @@ export default async function OutboundCentralPage({ searchParams }: { searchPara
 async function EstadoDaLeitura({ isDemo }: { isDemo: boolean }) {
   const { data } = await lerDados(isDemo);
   const now = new Date();
-  const idadeS = Math.max(0, Math.round((now.getTime() - Date.parse(data.lidoEm)) / 1000));
   return (
     <div className="flex flex-col items-start gap-1 sm:items-end">
       <AutoAtualiza horario={horarioFmt.format(now)} iso={now.toISOString()} />
       <p className="pl-4 text-[0.6875rem] text-foreground-subtle tabular-nums sm:pl-0">
         {data.deCache
-          ? `dados lidos do banco há ${idadeS < 60 ? `${idadeS} s` : `${Math.round(idadeS / 60)} min`}${idadeS > 20 ? ", relendo por trás" : ""}`
+          ? "nada mudou no banco desde a última leitura"
           : data.leituraMs !== null
             ? `leitura em ${(data.leituraMs / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`
             : null}
@@ -452,9 +442,10 @@ async function CorpoDaCentral({ sp, isDemo }: { sp: SearchParams; isDemo: boolea
       vigiaNuncaLeu: caixa.ultimaLeituraEm === undefined,
     },
     reunioes: totaisCartas.reunioes + totaisMolde.reunioes,
-    automacao: { armada: data.state.armed },
+    // No demo a operação é encenada: o MORK fala como num dia de envio (o selo DEMO avisa).
+    automacao: { armada: data.state.armed || isDemo },
     enviosHoje: { usados: hojeNaCaixa?.usadosHoje ?? 0, limite: hojeNaCaixa?.teto ?? cap },
-    proximoCiclo,
+    proximoCiclo: isDemo ? now : proximoCiclo,
   });
 
   const semDados = data.contacts.length === 0 && data.sends.length === 0 && data.enrollments.length === 0;
@@ -663,8 +654,8 @@ async function CorpoDaCentral({ sp, isDemo }: { sp: SearchParams; isDemo: boolea
             />
             <AgoraItem
               rotulo="Automação"
-              tom={breakerAt ? "ruim" : data.state.armed ? "bom" : "neutro"}
-              valor={breakerAt ? "breaker disparado" : data.state.armed ? "armada" : "desarmada"}
+              tom={breakerAt ? "ruim" : data.state.armed || isDemo ? "bom" : "neutro"}
+              valor={breakerAt ? "breaker disparado" : isDemo ? "simulada" : data.state.armed ? "armada" : "desarmada"}
               detalhe={
                 breakerAt ? (
                   `${data.state.breakerReason ?? "sem motivo registrado"} · desde ${fmtQuando(breakerAt)}`

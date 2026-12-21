@@ -7,7 +7,9 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { setDefaultResultOrder } from "node:dns";
 import { logger } from "../observability/logger";
+import { comSinalDeMudanca, tocarSinal } from "./sinal-de-mudanca";
 import { createNeonSqlClient, type SqlClient } from "./sql";
+import { comMedidor, registrarUso } from "./uso-do-banco";
 import { DEFAULT_STATE, LOCK_STALE_MS, LOCK_WAIT_MS, normalizeEmail } from "./store-common";
 import { acquireDbLock, createPgStore, releaseDbLock } from "./store-pg";
 import type {
@@ -324,7 +326,11 @@ export function getSqlClient(): SqlClient {
     } catch {
       // runtime sem node:dns configurável (edge): segue a ordem padrão
     }
-    sharedSqlClient = createNeonSqlClient(url);
+    // Toda gravação toca o sinal local: quem só lê fica sabendo sem consultar o banco (sinal-de-mudanca.ts).
+    const dir = outboundDir();
+    // E toda leitura entra no medidor do mês (uso-do-banco.ts): a cota do plano gratuito não estoura no escuro.
+    const medido = comMedidor(createNeonSqlClient(url), (bytes) => registrarUso(dir, bytes));
+    sharedSqlClient = comSinalDeMudanca(medido, () => tocarSinal(dir));
     sharedSqlUrl = url;
   }
   return sharedSqlClient;

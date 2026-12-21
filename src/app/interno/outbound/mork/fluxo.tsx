@@ -3,6 +3,8 @@
 import { LazyMotion, domAnimation, m, useInView, useReducedMotion, useSpring, useTransform } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { EVENTO_AO_VIVO, EVENTO_POSICOES, type DetalheDoEvento } from "../aquario-ao-vivo";
+import { lerDiretor, useDiretor, useSomaDoDemo } from "../palco-demo";
+import type { Contagem } from "@/lib/outbound/demo-diretor";
 import { EnvelopeDeSaida, PilhaDeDados } from "./objetos-fluxo";
 
 /**
@@ -71,6 +73,35 @@ function Contador({ valor }: { valor: number }) {
   );
 }
 
+/**
+ * No demo o número acompanha a encenação do palco: cada peça que chega soma, com
+ * o ganho subindo ao lado ("+1"). Fora do demo é o contador de sempre.
+ */
+function Valor({ valor, chave, demo }: { valor: number; chave: keyof Contagem; demo: boolean }) {
+  const atual = useSomaDoDemo(chave, valor, demo);
+  const reduce = useReducedMotion();
+  const [passo, setPasso] = useState({ de: atual, para: atual });
+  if (passo.para !== atual) setPasso({ de: passo.para, para: atual });
+  const ganho = passo.para - passo.de;
+  return (
+    <span className="relative inline-block">
+      {demo && !reduce && ganho > 0 ? (
+        <m.span
+          key={passo.para}
+          aria-hidden
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: [0, 1, 1, 0], y: -12 }}
+          transition={{ duration: 1.3, times: [0, 0.15, 0.6, 1] }}
+          className="absolute right-full mr-2 text-xs font-bold text-brand-strong"
+        >
+          +{ganho}
+        </m.span>
+      ) : null}
+      <Contador valor={atual} />
+    </span>
+  );
+}
+
 /** Encaixe de ponta: anel claro com miolo verde, a "porta" onde o traço se conecta. */
 function Encaixe({ x, y }: { x: number; y: number }) {
   return (
@@ -128,13 +159,15 @@ function PainelDoNucleo({
   legenda,
   linhas,
   lado,
+  demo,
   painelRef,
 }: {
   zona: string;
   icone: ReactNode;
   titulo: string;
   legenda: string;
-  linhas: Array<{ label: string; valor: number }>;
+  linhas: Array<{ label: string; valor: number; chave: keyof Contagem }>;
+  demo: boolean;
   lado: "esquerda" | "direita";
   painelRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -165,7 +198,7 @@ function PainelDoNucleo({
             <div key={linha.label} className="flex items-baseline justify-between gap-3 py-2 first:pt-0 last:pb-0">
               <dt className="text-[0.74rem] text-foreground-muted">{linha.label}</dt>
               <dd className="font-display text-lg font-bold text-foreground tabular-nums">
-                <Contador valor={linha.valor} />
+                <Valor valor={linha.valor} chave={linha.chave} demo={demo} />
               </dd>
             </div>
           ))}
@@ -331,13 +364,93 @@ function EnvelopeEmTransito({ d }: { d: string }) {
   );
 }
 
+/** Demo: as peças do diretor nos dois conectores (resposta entrando, cartas saindo), várias ao mesmo tempo. */
+function PecasDoDemo({ entrada, saida }: { entrada: string; saida: string }) {
+  const viagens = useDiretor((e) => e.viagens);
+  const reduce = useReducedMotion();
+  if (reduce) return null;
+  return (
+    <>
+      {viagens
+        .filter((v) => v.de === "entrada" || v.para === "acoes")
+        .map((v) => (
+          <PecaNoTraco
+            key={v.id}
+            d={v.de === "entrada" ? entrada : saida}
+            resposta={v.de === "entrada"}
+            saiuEm={v.saiuEm}
+            chegaEm={v.chegaEm}
+          />
+        ))}
+    </>
+  );
+}
+
+function PecaNoTraco({
+  d,
+  resposta,
+  saiuEm,
+  chegaEm,
+}: {
+  d: string;
+  resposta: boolean;
+  saiuEm: number;
+  chegaEm: number;
+}) {
+  const caminho = useRef<SVGPathElement>(null);
+  const peca = useRef<SVGGElement>(null);
+  useEffect(() => {
+    const p = caminho.current;
+    const g = peca.current;
+    if (!p || !g) return;
+    const total = p.getTotalLength();
+    let quadro = 0;
+    const passo = () => {
+      const bruto = Math.min(1, Math.max(0, (lerDiretor().t - saiuEm) / (chegaEm - saiuEm)));
+      const t = bruto < 0.5 ? 2 * bruto * bruto : 1 - (-2 * bruto + 2) ** 2 / 2;
+      const q = p.getPointAtLength(t * total);
+      g.setAttribute("transform", `translate(${q.x} ${q.y})`);
+      g.setAttribute("opacity", String(Math.min(1, bruto * 8, (1 - bruto) * 8)));
+      if (bruto < 1) quadro = requestAnimationFrame(passo);
+    };
+    quadro = requestAnimationFrame(passo);
+    return () => cancelAnimationFrame(quadro);
+  }, [d, saiuEm, chegaEm]);
+  return (
+    <>
+      <path ref={caminho} d={d} fill="none" stroke="none" />
+      <g ref={peca} opacity={0} className="fluxo-envelope">
+        {resposta ? (
+          <>
+            <path
+              d="M-11 -9 h22 a4 4 0 0 1 4 4 v7 a4 4 0 0 1 -4 4 h-14 l-5 5 v-5 h-3 a4 4 0 0 1 -4 -4 v-7 a4 4 0 0 1 4 -4z"
+              fill="#46eb7e"
+            />
+            {[-5, 0, 5].map((x) => (
+              <circle key={x} cx={x} cy={-1.5} r={1.5} fill="#0b0b0c" />
+            ))}
+          </>
+        ) : (
+          <>
+            <rect x={-12} y={-8.5} width={24} height={17} rx={2.8} fill="#fff" stroke="rgb(11 11 12 / 0.2)" />
+            <path d="M-11 -7 L0 1.6 L11 -7" fill="none" stroke="rgb(20 140 70 / 0.95)" strokeWidth={1.6} />
+          </>
+        )}
+      </g>
+    </>
+  );
+}
+
 export function FluxoDoAgente({
   entrada,
   acoes,
+  demo = false,
   children,
 }: {
   entrada: { contatos: number; respostas: number };
   acoes: { enviados: number; reunioes: number; tarefas: number };
+  /** Modo demonstração: peças e números seguem o diretor (palco-demo.tsx). */
+  demo?: boolean;
   /** A lente do Aquário (server component), o cérebro no centro do núcleo. */
   children: ReactNode;
 }) {
@@ -380,7 +493,11 @@ export function FluxoDoAgente({
                 <Encaixe x={t.b[0]} y={t.b[1]} />
               </g>
             ))}
-            <EnvelopeEmTransito d={tracos.saida.d} />
+            {demo ? (
+              <PecasDoDemo entrada={tracos.entrada.d} saida={tracos.saida.d} />
+            ) : (
+              <EnvelopeEmTransito d={tracos.saida.d} />
+            )}
           </svg>
         ) : null}
 
@@ -389,12 +506,13 @@ export function FluxoDoAgente({
             painelRef={entradaRef}
             zona="Entrada de dados"
             lado="esquerda"
+            demo={demo}
             icone={<PilhaDeDados />}
             titulo="O que alimenta o time"
             legenda="Leads do Clay, planilhas importadas e a caixa de respostas."
             linhas={[
-              { label: "Contatos na base", valor: entrada.contatos },
-              { label: "Respostas recebidas", valor: entrada.respostas },
+              { label: "Contatos na base", valor: entrada.contatos, chave: "contatos" },
+              { label: "Respostas recebidas", valor: entrada.respostas, chave: "respostas" },
             ]}
           />
           <DutoVertical />
@@ -407,13 +525,14 @@ export function FluxoDoAgente({
             painelRef={saidaRef}
             zona="Ações automatizadas"
             lado="direita"
+            demo={demo}
             icone={<EnvelopeDeSaida />}
             titulo="O que o time produz"
             legenda="Disparos na voz do Luigi, follow-ups e agenda; nada sai sem gate humano."
             linhas={[
-              { label: "E-mails enviados", valor: acoes.enviados },
-              { label: "Reuniões na agenda", valor: acoes.reunioes },
-              { label: "Tarefas concluídas", valor: acoes.tarefas },
+              { label: "E-mails enviados", valor: acoes.enviados, chave: "enviados" },
+              { label: "Reuniões na agenda", valor: acoes.reunioes, chave: "reunioes" },
+              { label: "Tarefas concluídas", valor: acoes.tarefas, chave: "tarefas" },
             ]}
           />
         </div>

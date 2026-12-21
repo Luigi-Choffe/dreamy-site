@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
 import { itensDaBandeja } from "@/lib/outbound/bandeja-core";
 import {
+  POSICOES_DA_SALA,
+  POSICOES_DO_DEMO,
   seatFalas,
   seatStatus,
   TEAM,
@@ -16,6 +18,16 @@ import { BandejaDeTrabalho } from "./bandeja";
 import { AbrirFicha } from "./ficha-viva";
 import { MorkCrt } from "./mork-crt";
 import type { DashboardData } from "./data";
+import {
+  BalaoDoDemo,
+  EstiloDoDemo,
+  FeedDoDemo,
+  FestaDoDemo,
+  LegendaDasPecas,
+  LinhaDaSala,
+  NoDoDemo,
+  ResumoDoDemo,
+} from "./palco-demo";
 import { plural } from "./ui";
 
 /**
@@ -215,6 +227,7 @@ function NoDaRede({
   y,
   fase,
   variante,
+  demoNomes,
 }: {
   seat: TeamSeat;
   status: SeatStatus;
@@ -223,6 +236,8 @@ function NoDaRede({
   /** Índice da cadeira: dá a cada nó a própria fase de deriva/respiração. */
   fase: number;
   variante: Variante;
+  /** Só no demo: os nomes do time, para o diretor (palco-demo.tsx) assumir corpo, crachá e balão. */
+  demoNomes?: Record<string, string>;
 }) {
   const isMork = seat.slug === "mork";
   const lados = LADOS[variante];
@@ -257,7 +272,9 @@ function NoDaRede({
           className="aqua-corpo relative flex flex-col items-center"
           style={{ animationDuration: `${10.5 + fase * 1.1}s`, animationDelay: `${fase * -2.3}s` }}
         >
-          {isMork ? (
+          {demoNomes ? (
+            <NoDoDemo slug={seat.slug} nome={seat.nome} lado={lado} fase={fase} compacto={variante === "sala"} />
+          ) : isMork ? (
             // O MORK em pessoa (mork-crt.tsx): o monitor de tubo.
             <span aria-hidden data-corpo="" className="relative inline-flex shrink-0">
               <MorkCrt tamanho="sm" px={lado} estado={status.live ? "ok" : "dormindo"} />
@@ -277,29 +294,32 @@ function NoDaRede({
             </span>
           )}
           {/* Crachá: vidro claro atrás do texto, para nenhuma sinapse cruzar o nome. */}
-          <span
-            aria-hidden
-            className="aqua-cracha pointer-events-none mt-1 flex flex-col items-center rounded-lg px-1.5 pt-0.5 pb-1 text-center whitespace-nowrap"
-          >
-            <span className="block font-display text-[0.64rem] leading-tight font-bold tracking-[0.08em] text-foreground">
-              {seat.hired ? seat.nome : "VAGA"}
-            </span>
+          {demoNomes ? null : (
             <span
-              className={`mt-px flex items-center gap-1 text-[0.54rem] leading-none font-semibold ${
-                estado.vivo ? "text-brand-strong" : "text-foreground-subtle"
-              }`}
+              aria-hidden
+              className="aqua-cracha pointer-events-none mt-1 flex flex-col items-center rounded-lg px-1.5 pt-0.5 pb-1 text-center whitespace-nowrap"
             >
+              <span className="block font-display text-[0.64rem] leading-tight font-bold tracking-[0.08em] text-foreground">
+                {seat.hired ? seat.nome : "VAGA"}
+              </span>
               <span
-                className={`aqua-dot inline-block size-1.5 rounded-full ${
-                  estado.vivo ? "aqua-viva bg-[#46eb7e]" : "border border-border-strong"
+                className={`mt-px flex items-center gap-1 text-[0.54rem] leading-none font-semibold ${
+                  estado.vivo ? "text-brand-strong" : "text-foreground-subtle"
                 }`}
-                style={{ animationDelay: `${fase * -1.9}s` }}
-              />
-              {estado.texto}
+              >
+                <span
+                  className={`aqua-dot inline-block size-1.5 rounded-full ${
+                    estado.vivo ? "aqua-viva bg-[#46eb7e]" : "border border-border-strong"
+                  }`}
+                  style={{ animationDelay: `${fase * -1.9}s` }}
+                />
+                {estado.texto}
+              </span>
             </span>
-          </span>
+          )}
         </span>
       </AbrirFicha>
+      {demoNomes && variante === "coluna" ? <BalaoDoDemo slug={seat.slug} nomes={demoNomes} /> : null}
     </li>
   );
 }
@@ -315,7 +335,15 @@ export function Aquario({
   const now = new Date();
   const statusInput = { demands: data.demands, activities: data.agentActivities, now };
   const statuses = new Map(TEAM.map((seat) => [seat.slug, seatStatus(seat, statusInput)] as const));
-  const graph = teamGraph(statusInput);
+  const demo = data.isDemo;
+  const grafo = teamGraph(statusInput);
+  // A sala lateral e o demo têm grades próprias. No demo o estado dos nós é do diretor:
+  // props constantes, para o canvas não reiniciar a cada atualização dos números.
+  const posicoes = variante === "sala" ? POSICOES_DA_SALA : demo ? POSICOES_DO_DEMO : null;
+  const graph = {
+    nodes: grafo.nodes.map((n) => ({ ...n, ...(posicoes?.[n.slug] ?? {}), live: demo || n.live })),
+    links: demo ? grafo.links.map((l) => ({ ...l, active: false })) : grafo.links,
+  };
   const nodeBySlug = new Map(graph.nodes.map((n) => [n.slug, n]));
   const nomes = new Map(TEAM.map((seat) => [seat.slug, seat.nome] as const));
   const redeNodes = graph.nodes.map((n) => ({ ...n, big: n.slug === "mork", nome: nomes.get(n.slug) ?? n.slug }));
@@ -345,10 +373,13 @@ export function Aquario({
       className={
         variante === "sala"
           ? "relative h-full w-full select-none"
-          : "relative aspect-[9/19] w-[22rem] max-w-full select-none"
+          : demo
+            ? "relative w-[22rem] max-w-full select-none xl:w-[25rem]"
+            : "relative aspect-[9/19] w-[22rem] max-w-full select-none"
       }
     >
       <style>{GLASS_CSS + FICHA_CSS}</style>
+      {demo ? <EstiloDoDemo /> : null}
 
       {/* Luz ambiente (decorativa): a projeção se assenta num brilho da marca. */}
       <div
@@ -368,20 +399,29 @@ export function Aquario({
               <h3 className="font-display text-[0.68rem] font-bold tracking-[0.24em] text-foreground-muted uppercase">
                 Aquário
               </h3>
-              {/* Ao vivo (etapa 6): só na lente completa; a sala lateral segue ambiente. */}
+              {/* Ao vivo (etapa 6): na lente completa; a sala lateral só acende no demo vivo. */}
               {variante === "coluna" ? (
                 <PalcoAoVivo palco="coluna" isDemo={data.isDemo} padrao={padrao} nomes={nomesDoTime} />
+              ) : data.isDemo ? (
+                // Demo vivo: a sala lateral também acende (conversas e coreografias simuladas).
+                <PalcoAoVivo palco="sala" isDemo padrao={padrao} nomes={nomesDoTime} compacto />
               ) : null}
             </div>
-            <p
-              className={`text-[0.66rem] tabular-nums ${
-                sinapsesAtivas > 0 ? "font-semibold text-brand-strong" : "text-foreground-subtle"
-              }`}
-            >
-              {sinapsesAtivas > 0 ? plural(sinapsesAtivas, "sinapse ativa", "sinapses ativas") : "rede em repouso"}
-            </p>
+            {demo ? (
+              <ResumoDoDemo />
+            ) : (
+              <p
+                className={`text-[0.66rem] tabular-nums ${
+                  sinapsesAtivas > 0 ? "font-semibold text-brand-strong" : "text-foreground-subtle"
+                }`}
+              >
+                {sinapsesAtivas > 0 ? plural(sinapsesAtivas, "sinapse ativa", "sinapses ativas") : "rede em repouso"}
+              </p>
+            )}
           </div>
-          {variante === "sala" ? null : (
+          {variante === "sala" ? null : demo ? (
+            <LegendaDasPecas />
+          ) : (
             <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.6rem] text-foreground-subtle">
               <span className="inline-flex items-center gap-1">
                 <span aria-hidden className="inline-block size-1.5 rounded-full bg-[#46eb7e]" />
@@ -397,8 +437,17 @@ export function Aquario({
         </header>
 
         {/* Palco: canvas da rede atrás, nós acessíveis na frente, legenda das conversas no pé. */}
-        <div className="aqua-stage relative mt-3 min-h-0 flex-1">
-          <AquarioRede nodes={redeNodes} links={graph.links} falas={falas} palco={variante} />
+        <div
+          className={`aqua-stage relative mt-3 ${demo && variante === "coluna" ? "h-[39rem] shrink-0" : "min-h-0 flex-1"}`}
+        >
+          <AquarioRede
+            nodes={redeNodes}
+            links={graph.links}
+            {...(demo ? {} : { falas })}
+            palco={variante}
+            demo={demo}
+          />
+          {demo ? variante === "sala" ? <LinhaDaSala nomes={nomesDoTime} /> : <FestaDoDemo /> : null}
           <ol aria-label="Rede do time do MORK" className="absolute inset-0">
             {TEAM.map((seat, i) => {
               const node = nodeBySlug.get(seat.slug);
@@ -413,6 +462,7 @@ export function Aquario({
                   y={node.y}
                   fase={i}
                   variante={variante}
+                  {...(demo ? { demoNomes: nomesDoTime } : {})}
                 />
               );
             })}
@@ -478,13 +528,15 @@ export function Aquario({
         <footer className={variante === "sala" ? "hidden" : "aqua-glass mt-3 rounded-2xl px-3.5 py-3"}>
           <div className="flex items-baseline justify-between gap-2">
             <h4 className="text-[0.6rem] font-bold tracking-[0.18em] text-foreground-subtle uppercase">
-              Últimas atividades
+              {demo ? "Acontecendo agora" : "Últimas atividades"}
             </h4>
             <p className="text-[0.6rem] text-foreground-subtle tabular-nums">
               {plural(tarefasAbertas, "tarefa aberta", "tarefas abertas")} · {demandasPendentes} na fila
             </p>
           </div>
-          {ultimas.length === 0 ? (
+          {demo ? (
+            <FeedDoDemo nomes={nomesDoTime} />
+          ) : ultimas.length === 0 ? (
             <p className="mt-2 text-[0.7rem] leading-snug text-foreground-muted">
               Silêncio na rede. A primeira ação registrada acende as sinapses.
             </p>

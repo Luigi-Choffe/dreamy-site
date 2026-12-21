@@ -5,14 +5,17 @@ import { getOutboundEnv } from "@/lib/outbound/config";
 import { dailyCap, usedTodayCount } from "@/lib/outbound/engine";
 import { evaluateGuardRails } from "@/lib/outbound/guardrails";
 import { orphanScheduled } from "@/lib/outbound/metrics";
+import { databaseUrl, outboundDir } from "@/lib/outbound/store";
+import { cotaEmBytes, situacaoDaCota, usoDoMes } from "@/lib/outbound/uso-do-banco";
 import { Aquario } from "./aquario";
 import { AquarioChat } from "./aquario-chat";
 import { AtalhosDoConsole } from "./atalhos";
 import { MaterialRoot } from "./material-root";
 import { consoleHref, type DashboardData } from "./data";
+import { SeloDemo } from "./demo-vivo";
 import { montarFichas } from "./ficha-dados";
 import { FichaViva } from "./ficha-viva";
-import { Code, fmtDateTime, fmtInt, fmtPct, plural } from "./ui";
+import { fmtDateTime, fmtInt, fmtPct, plural } from "./ui";
 
 /**
  * Casca do console: cabeçalho, FIO DE SAÚDE (assinatura visual — estado operacional
@@ -136,6 +139,18 @@ export function ConsoleShell({
   const activeTab: ConsoleTab = active === "campanha" ? "visao-geral" : active;
 
   // Faixas do PRD §21 (mesmas do BounceChip): verde < 2% · âmbar 2–3% · vermelho ≥ 3%.
+  // Medidor da cota do banco (uso-do-banco.ts): só no store real e com banco hospedado.
+  const cota = (() => {
+    if (data.isDemo || !databaseUrl()) return null;
+    const bytes = usoDoMes(outboundDir()).bytes;
+    const total = cotaEmBytes();
+    return {
+      mb: Math.round(bytes / 1024 ** 2),
+      totalMb: Math.round(total / 1024 ** 2),
+      pct: Math.min(999, Math.round((bytes / total) * 100)),
+      situacao: situacaoDaCota(bytes, total),
+    };
+  })();
   const bounceTone: PillTone =
     rails.sent === 0 ? "neutral" : rails.bounceRate < 0.02 ? "ok" : rails.bounceRate < 0.03 ? "warn" : "crit";
 
@@ -180,26 +195,13 @@ export function ConsoleShell({
           </div>
         ) : null}
 
-        {data.isDemo ? (
-          <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-warning/60 bg-warning/10 px-4 py-2.5 text-small text-foreground">
-            <span className="rounded-full bg-warning px-2 py-0.5 text-xs font-bold tracking-wide text-background uppercase">
-              Demo
-            </span>
-            <span>
-              Dados simulados por <Code>pnpm outbound:demo</Code> — nenhum número aqui é real.
-            </span>
-            <Link
-              href="/interno/outbound"
-              className="font-semibold text-foreground underline underline-offset-2 hover:text-brand-strong"
-            >
-              Sair do modo demo
-            </Link>
-          </div>
-        ) : null}
-
         <header className="mb-5 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="eyebrow">{data.settings.empresaNome} · plataforma de vendas</p>
+            <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <span className="eyebrow">{data.settings.empresaNome} · plataforma de vendas</span>
+              {/* Selo discreto do modo demonstração: o aviso completo fica no title; ele também é o pulso do demo vivo. */}
+              {data.isDemo ? <SeloDemo sairHref="/interno/outbound" /> : null}
+            </p>
             <h1 className="mt-1.5 font-display text-h3 font-bold tracking-tight">{title}</h1>
             {subtitle ? <p className="mt-1 text-small text-foreground-muted">{subtitle}</p> : null}
           </div>
@@ -209,14 +211,16 @@ export function ConsoleShell({
         {/* Fio de saúde: estado operacional sempre visível (assinatura do console). */}
         <div role="group" aria-label="Saúde da operação" className="mb-5 flex flex-wrap items-center gap-1.5">
           <HealthPill
-            tone={data.state.armed ? "ok" : "neutral"}
+            tone={data.state.armed || data.isDemo ? "ok" : "neutral"}
             title={
-              data.state.armed
-                ? `Automação armada${data.state.armedAt ? ` em ${fmtDateTime(data.state.armedAt)}` : ""} — desarmar pelo console é sempre seguro.`
-                : "Envio real exige armar pela CLI: pnpm outbound:arm arm --confirm (PRD §20)."
+              data.isDemo
+                ? "Demonstração: os agentes encenam a operação e nenhum e-mail sai de verdade."
+                : data.state.armed
+                  ? `Automação armada${data.state.armedAt ? ` em ${fmtDateTime(data.state.armedAt)}` : ""} — desarmar pelo console é sempre seguro.`
+                  : "Envio real exige armar pela CLI: pnpm outbound:arm arm --confirm (PRD §20)."
             }
           >
-            {data.state.armed ? "automação armada" : "automação desarmada"}
+            {data.isDemo ? "automação simulada" : data.state.armed ? "automação armada" : "automação desarmada"}
           </HealthPill>
 
           <HealthPill
@@ -246,6 +250,15 @@ export function ConsoleShell({
             bounce{" "}
             {rails.sent > 0 ? `${fmtPct(rails.bounceRate)} · ${fmtInt(rails.bounced)}/${fmtInt(rails.sent)}` : "—"}
           </HealthPill>
+
+          {cota ? (
+            <HealthPill
+              tone={cota.situacao === "economia" ? "crit" : cota.situacao === "atencao" ? "warn" : "neutral"}
+              title={`Leitura do banco neste mês: cerca de ${cota.mb} MB dos ${cota.totalMb} MB do plano gratuito (estimativa pelo lado seguro). Em 50% o console avisa; em 80% as telas param de reler o banco para a cota não acabar.`}
+            >
+              banco {cota.pct}% da cota{cota.situacao === "economia" ? " · modo econômico" : ""}
+            </HealthPill>
+          ) : null}
 
           {rails.complained > 0 ? (
             <HealthPill tone="crit" title="Qualquer complaint dispara o breaker global (PRD §21).">
@@ -314,7 +327,7 @@ export function ConsoleShell({
           da linha, a área de chat em altura cheia. */}
       <aside aria-label="Sala do MORK" className="hidden w-[21rem] shrink-0 2xl:block">
         <div className="sticky top-0 flex h-dvh flex-col border-l border-border bg-white/35 py-5 pr-2 pl-6 backdrop-blur-md">
-          <div className="min-h-[17rem] shrink-0 basis-[42%]">
+          <div className="min-h-[22rem] shrink-0 basis-[42%]">
             <Aquario data={data} variante="sala" />
           </div>
           <div className="mt-4 mb-3 shrink-0 border-t border-border" />

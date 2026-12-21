@@ -34,7 +34,9 @@ export type TipoDeEvento =
   | "pausa"
   | "retomada"
   | "ajuste"
-  | "ensinamento";
+  | "ensinamento"
+  /** Só no modo demonstração (demo-vivo.ts): fala curta de um agente para outro. Nunca derivada do store real. */
+  | "conversa";
 
 export interface EventoAoVivo {
   id: string;

@@ -24,6 +24,7 @@ import { ErroDaCaixaImap, parsearMensagem, type ClienteDaCaixa } from "./caixa-i
 import { sendDateKey } from "./config";
 import { isTerminalSendStatus } from "./sync-core";
 import { newId, normalizeEmail, type OutboundStore } from "./store";
+import type { LeituraDoStore } from "./store-leitura";
 import type { AgentActivity, CaixaCursor, CaixaEstado, Contact, InboxItem, SendRecord, StopReason } from "./types";
 
 /**
@@ -288,6 +289,12 @@ export interface SessaoDaCaixa {
 
 export interface DepsDaPassada {
   store: OutboundStore;
+  /**
+   * Leitura com memória (store-leitura.ts), só para TRIAGEM: a base do vigia e a
+   * prévia dos lembretes. Sem ela, tudo lê do `store`. O que grava continua lendo
+   * do `store`, dentro do lock.
+   */
+  leitura?: LeituraDoStore;
   /** Lock do store. A CLI passa `(fn) => runExclusive("caixa", fn)`. */
   exclusivo: <T>(fn: () => Promise<T>) => Promise<T>;
   agora: () => Date;
@@ -317,11 +324,9 @@ export interface ResultadoDaPassada {
 }
 
 async function carregarBase(deps: DepsDaPassada, sessao: SessaoDaCaixa): Promise<void> {
-  const [sends, contatos, supressoes] = await Promise.all([
-    deps.store.sends(),
-    deps.store.contacts(),
-    deps.store.suppressions(),
-  ]);
+  // Com a leitura com memória, recarregar a base não custa nada ao banco quando nada mudou.
+  const fonte = deps.leitura ?? deps.store;
+  const [sends, contatos, supressoes] = await Promise.all([fonte.sends(), fonte.contacts(), fonte.suppressions()]);
   sessao.sends = sends;
   sessao.indice = indexarEstado({ sends, contatos, supressoes, enderecoProprio: deps.enderecoProprio });
   sessao.baseEm = deps.agora().getTime();
@@ -550,19 +555,23 @@ export async function passada(
  * vira tarefa no Hoje, uma por resposta. Chame SOB o lock. Desligado = nada.
  */
 async function gerarLembretesDaTay(deps: DepsDaPassada, agora: Date): Promise<void> {
-  const regras = regrasEfetivas((await deps.store.state()).ajustes);
-  if (!regras.lembreteClassificar) return;
-  const [inbox, tasks, contacts] = await Promise.all([deps.store.inbox(), deps.store.tasks(), deps.store.contacts()]);
-  const novas = lembretesDeClassificacao({
-    inbox,
-    tasks,
-    contacts,
-    regras,
-    agora,
-    hojeKey: sendDateKey(agora, deps.utcOffset ?? "-03:00"),
-    novoId: newId,
-  });
-  if (novas.length === 0) return;
+  const hojeKey = sendDateKey(agora, deps.utcOffset ?? "-03:00");
+  const calcular = async (fonte: LeituraDoStore) => {
+    const regras = regrasEfetivas((await fonte.state()).ajustes);
+    if (!regras.lembreteClassificar) return null;
+    const [inbox, tasks, contacts] = await Promise.all([fonte.inbox(), fonte.tasks(), fonte.contacts()]);
+    return {
+      tasks,
+      novas: lembretesDeClassificacao({ inbox, tasks, contacts, regras, agora, hojeKey, novoId: newId }),
+    };
+  };
+  // Prévia pela leitura com memória: o vigia chega aqui a cada batimento (30 min), quase sempre sem
+  // nada a criar, e reler caixa, tarefas e contatos inteiros toda vez pesava na cota do banco.
+  if (deps.leitura && !(await calcular(deps.leitura))?.novas.length) return;
+  // Há o que criar (ou não há leitura com memória): vale a leitura direta do banco, sob o lock.
+  const direto = await calcular(deps.store);
+  if (!direto || direto.novas.length === 0) return;
+  const { tasks, novas } = direto;
   await deps.store.saveTasks([...tasks, ...novas]);
   logger.info("outbound.caixa.lembretes-tay", { criadas: novas.length });
 }

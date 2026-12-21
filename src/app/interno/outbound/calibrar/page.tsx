@@ -14,7 +14,9 @@ import { dossieDoContato } from "@/lib/outbound/cartas-core";
 import { resolverFato, type Dossie } from "@/lib/outbound/dossie";
 import { ehProvaAprovada } from "@/lib/outbound/revisor";
 import { SIGNATURE_TEXT } from "@/lib/outbound/signature";
-import { openStore } from "@/lib/outbound/store";
+import { dirDoCalibradorLocal, dossiesLocais } from "@/lib/outbound/calibrador-local";
+import { openStore, outboundDir } from "@/lib/outbound/store";
+import { storeDeLeitura } from "@/lib/outbound/store-leitura";
 import {
   lerEstado,
   temporadaAtiva,
@@ -25,6 +27,7 @@ import {
 import { carregarTema } from "@/lib/outbound/temporada/local";
 import { AVALIADOR_PADRAO, type Letter } from "@/lib/outbound/types";
 import { consoleHref, demoDir, demoRequested, type SearchParams } from "../data";
+import { SeloDemo } from "../demo-vivo";
 import { Code, EmptyState } from "../ui";
 import { BoasVindas } from "./boas-vindas";
 import { Calibrador, type CartaNaTela, type RespostasDoOutro } from "./calibrador";
@@ -110,7 +113,11 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
   }
   // `?avaliador=` só vai na URL quando não é o padrão, para os links do Luigi ficarem como sempre foram.
   const extraDoAvaliador: Record<string, string> = avaliador === AVALIADOR_PADRAO ? {} : { avaliador };
-  const store = isDemo ? openStore(demoDir()) : openStore();
+  // Calibrador local (calibrador-local.ts): com a pasta ativa, a rodada inteira lê e grava em
+  // arquivos deste Mac, sem banco. As actions fazem a mesma escolha.
+  const local = isDemo ? null : dirDoCalibradorLocal(outboundDir());
+  const store = isDemo ? openStore(demoDir()) : local ? openStore(local) : storeDeLeitura();
+  const dossiesProntos = local ? await dossiesLocais(local) : null;
   // Só o que a tela usa: cartas, e contatos e empresas para montar "por que esta carta".
   const [letters, contacts, companies, pesquisas] = await Promise.all([
     store.letters(),
@@ -129,6 +136,8 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
   const porId = new Map(contacts.map((c) => [c.id, c]));
   const dossies = new Map<string, Dossie>();
   const dossieDe = (contactId: string): Dossie | undefined => {
+    // No modo local o dossiê vem pronto do disco: a ficha local do contato é mínima.
+    if (dossiesProntos) return dossiesProntos.get(contactId);
     let dossie = dossies.get(contactId);
     const contact = porId.get(contactId);
     if (!dossie && contact) {
@@ -267,16 +276,9 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
       />
 
       {isDemo ? (
-        <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-warning/60 bg-warning/10 px-4 py-2.5 text-small text-foreground">
-          <span className="rounded-full bg-warning px-2 py-0.5 text-xs font-bold tracking-wide text-background uppercase">
-            Demo
-          </span>
-          <span>
-            Dados simulados por <Code>pnpm outbound:demo</Code>. As notas daqui ficam no store de demonstração.
-          </span>
-          <Link href={consoleHref("/interno/outbound/calibrar", false, extraDoAvaliador)} className={LINK}>
-            Sair do modo demo
-          </Link>
+        <div className="mb-4 flex justify-end">
+          {/* Selo discreto; sem o pulso do demo vivo: a avaliação não recarrega sozinha. */}
+          <SeloDemo sairHref={consoleHref("/interno/outbound/calibrar", false, extraDoAvaliador)} vivo={false} />
         </div>
       ) : null}
 
@@ -306,7 +308,9 @@ export default async function CalibrarPage({ searchParams }: { searchParams: Pro
               </Link>
             );
           })}
-          <span className="text-xs text-foreground-muted">As notas de cada pessoa ficam separadas.</span>
+          <span className="text-xs text-foreground-muted">
+            As notas de cada pessoa ficam separadas{local ? ", guardadas neste Mac" : ""}.
+          </span>
         </nav>
       )}
 
