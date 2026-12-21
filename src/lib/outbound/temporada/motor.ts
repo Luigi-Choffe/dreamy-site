@@ -1,4 +1,5 @@
 import { AVALIADOR_PADRAO } from "../types";
+import { charadaDaVez, lerCharadas, type RespostaDaCharada } from "./charadas";
 import {
   conquistaPronta,
   estrelasAte,
@@ -60,6 +61,8 @@ export interface EstadoDaTemporada {
   bichos: string[];
   /** Fase 3: palavras salvas (cortadas do original) por carta reescrita. */
   cortes: Record<string, number>;
+  /** Charadas já vistas, por id: a escolha (nula = pulou) e se acertou. */
+  charadas: Record<string, RespostaDaCharada>;
   /** A apresentação (onboarding.ts): onde parou, se concluiu ou pulou. Ausente = ainda não começou. */
   onboarding?: EstadoDoOnboarding;
 }
@@ -78,6 +81,7 @@ export const TEMPORADA_VAZIA: EstadoDaTemporada = Object.freeze({
   estrelas: 0,
   bichos: [],
   cortes: {},
+  charadas: {},
 }) as EstadoDaTemporada;
 
 const ID_RE = /^[a-z0-9-]{1,40}$/;
@@ -102,6 +106,7 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     selos: [],
     bichos: [],
     cortes: {},
+    charadas: {},
   };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return vazio;
   const r = raw as Record<string, unknown>;
@@ -138,6 +143,7 @@ export function lerEstado(raw: unknown): EstadoDaTemporada {
     ...(typeof r.visual === "string" && ID_RE.test(r.visual) ? { visual: r.visual } : {}),
     bichos: lerBichos(r.bichos),
     cortes: lerCortes(r.cortes),
+    charadas: lerCharadas(r.charadas),
     ...(onboarding ? { onboarding } : {}),
   };
 }
@@ -274,6 +280,8 @@ export interface Resultado {
   presente?: OrigemDoPresente;
   /** Fase 3: marco com bastão de luz para balançar. */
   bastao?: boolean;
+  /** Charada (id) que entra na fila neste "Próxima": depois da reação, do selo e do bastão. */
+  charada?: string;
 }
 
 /** Fala em rodízio: a 1ª na 1ª vez, depois as outras (determinístico, sem sorteio). */
@@ -414,8 +422,8 @@ function aplicarEventoBase(estado: EstadoDaTemporada, evento: EventoDaAvaliacao,
 
 /**
  * O evento, com as camadas da fase 3 por cima da base: palavras salvas e selo
- * da caneta, interjeição do visual chibi, estrelas, bastão nos marcos e a
- * conquista da caneca. Continua PURO e sem nenhum dado de calibragem.
+ * da caneta, interjeição do visual chibi, estrelas, bastão nos marcos, a
+ * conquista da caneca e a charada da vez. Continua PURO e sem nenhum dado de calibragem.
  */
 export function aplicarEvento(
   estado: EstadoDaTemporada,
@@ -476,6 +484,8 @@ export function aplicarEvento(
   // Conquista sem reação própria no clique: o MORK fala o título, para o cartão aparecer.
   if (!r.reacao && !fala && destaque) fala = destaque;
   const bastao = evento.tipo === "avancou" && Boolean(r.marco) && Boolean(tema.bastao);
+  // Charada: no mesmo momento do marco (o "Próxima"); se coincidir, o marco aparece antes.
+  const charada = evento.tipo === "avancou" ? charadaDaVez(atual, ctx.avaliadas, tema)?.id : undefined;
   return {
     ...r,
     estado: atual,
@@ -483,6 +493,7 @@ export function aplicarEvento(
     fala,
     anuncio: [r.anuncio, ...extras].filter(Boolean).join(" "),
     ...(bastao ? { bastao: true } : {}),
+    ...(charada ? { charada } : {}),
   };
 }
 

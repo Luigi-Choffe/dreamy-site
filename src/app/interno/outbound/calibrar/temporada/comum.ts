@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
-/** O que as peças da temporada dividem: foco visível, movimento reduzido e a zona segura. */
+/** O que as peças da temporada dividem: foco visível, movimento reduzido, quem está digitando e a zona segura. */
 
 export const FOCO = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
@@ -14,6 +14,33 @@ export function useMovimentoReduzido(): boolean {
       return () => mq.removeEventListener("change", cb);
     },
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    () => false,
+  );
+}
+
+function campoDeTexto(el: Element | null): boolean {
+  if (el instanceof HTMLTextAreaElement) return true;
+  if (el instanceof HTMLInputElement) return !["button", "checkbox", "radio", "range", "submit"].includes(el.type);
+  return el instanceof HTMLElement && el.isContentEditable;
+}
+
+/**
+ * Ela está escrevendo (o foco está num campo de texto)? Uma janela que abre
+ * sozinha espera por isso: nunca rouba o foco no meio de uma frase.
+ */
+export function useDigitando(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      // Ao sair de um campo o foco passa um instante pelo <body>: só conta depois de assentar.
+      const depois = () => window.setTimeout(cb, 0);
+      document.addEventListener("focusin", cb);
+      document.addEventListener("focusout", depois);
+      return () => {
+        document.removeEventListener("focusin", cb);
+        document.removeEventListener("focusout", depois);
+      };
+    },
+    () => campoDeTexto(document.activeElement),
     () => false,
   );
 }

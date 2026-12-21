@@ -379,6 +379,90 @@ export const temaSchema = z.object({
     })
     .optional(),
   /**
+   * CHARADAS (temporada/charadas.ts): uma pergunta rápida de múltipla escolha
+   * em pontos do lote. Decoração: nunca bloqueia (pular está sempre à mão) e
+   * não toca na calibragem. Textos aceitam {nome} e {casa}.
+   */
+  charadas: z
+    .object({
+      /** Título da janela. */
+      rotulo: texto(60),
+      /** Uma linha antes da pergunta. */
+      convite: texto(160).optional(),
+      /** Botão de confirmar (padrão "Responder"). */
+      responder: texto(24).optional(),
+      /** Botão de pular (padrão "Agora não"). */
+      pular: texto(24).optional(),
+      /** Botão que fecha depois da resposta (padrão "Continuar"). */
+      continuar: texto(24).optional(),
+      /** Fala quando acerta e quando erra (a certa é mostrada). */
+      acertou: texto(140),
+      errou: texto(140),
+      /** Desenho no topo da janela. */
+      arte: nomeDeArte.optional(),
+      /** Figurinha do PRIMEIRO acerto (id de `figurinhas`). */
+      figurinha: idSimples.optional(),
+      /** Figurinha de quando TODAS foram respondidas certo. */
+      figurinhaTodas: idSimples.optional(),
+      itens: z
+        .array(
+          z
+            .object({
+              id: idSimples,
+              /** Quantas cartas avaliadas trazem esta charada (no "Próxima"). */
+              depoisDe: z.number().int().min(1).max(500),
+              pergunta: texto(220),
+              opcoes: z.array(texto(90)).min(2).max(4),
+              /** Índice da opção certa. */
+              certa: z.number().int().min(0),
+              /** Mostrado depois da resposta. */
+              comentario: texto(220).optional(),
+            })
+            .refine((c) => c.certa < c.opcoes.length, {
+              path: ["certa"],
+              message: "fora do intervalo: é o índice da opção certa, a partir de 0",
+            }),
+        )
+        .min(1)
+        .max(12)
+        .refine((itens) => new Set(itens.map((c) => c.id)).size === itens.length, "ids repetidos"),
+    })
+    .optional(),
+  /**
+   * JORNAL (temporada/jornal.ts): a primeira página do fim do lote, um jornal
+   * de mentira com os números reais da calibragem; abre numa janela e imprime
+   * sozinho. Todos os textos aceitam {nome}, {casa}, {data}, {total},
+   * {avaliadas}, {enviaria}, {naoEnviaria}, {reescritas}, {kg}, {figurinhas},
+   * {bichos} e {ong}.
+   */
+  jornal: z
+    .object({
+      rotuloBotao: texto(40),
+      /** O nome do jornal, no cabeçalho. */
+      nome: texto(40),
+      /** Linha sob o nome. */
+      lema: texto(90).optional(),
+      /** Linha de data e edição. */
+      edicao: texto(80),
+      manchete: texto(140),
+      linhaFina: texto(240).optional(),
+      materias: z
+        .array(z.object({ chapeu: texto(30), titulo: texto(110), texto: texto(480) }))
+        .min(1)
+        .max(6),
+      /** Coluna de notas curtas. */
+      notas: z.array(texto(160)).max(8).optional(),
+      /** Título da coluna de notas (padrão "Notas"). */
+      rotuloNotas: texto(30).optional(),
+      /** A faixa com os números do lote sob a linha de edição (padrão: aparece). */
+      placar: z.boolean().optional(),
+      /** Rodapé. */
+      expediente: texto(120).optional(),
+      /** Padrão "Imprimir ou salvar em PDF". */
+      botaoImprimir: texto(40).optional(),
+    })
+    .optional(),
+  /**
    * O onboarding (temporada/onboarding.ts): boas-vindas, "você falou, a gente
    * mudou", falas do tour, carta de treino e atalhos. Tudo opcional; sem ele,
    * vale o tour neutro e o cartão de atalhos.

@@ -11,6 +11,7 @@ import {
   guardarSelo,
   nivelDoPote,
   ONG_MAX,
+  placarDasCharadas,
   porcoesNaBolsa,
   preencher,
   presenteDe,
@@ -29,7 +30,8 @@ import {
 } from "@/lib/outbound/temporada";
 import { cn } from "@/lib/utils/cn";
 import { gravarTemporadaAction } from "../actions";
-import { FOCO, lugarSeguro, useMovimentoReduzido, type LugarDaReacao } from "./comum";
+import { CharadaNaTela } from "./charadas";
+import { FOCO, lugarSeguro, useDigitando, useMovimentoReduzido, type LugarDaReacao } from "./comum";
 import { Arte, DesenhoDoEfeito } from "./efeitos";
 import {
   BastaoNaTela,
@@ -43,6 +45,7 @@ import {
   MarCompleto,
   MorkVestido,
 } from "./fase3";
+import { ConviteDoJornal, type NumerosDoLote } from "./jornal";
 import { MapaDasCartas, type ItemDoMapa } from "./mapa";
 import { ParaquedasNaTela } from "./paraquedas";
 import { QuadroDeInvestigacao } from "./quadro";
@@ -101,6 +104,9 @@ export function coresDe(carregado: TemaCarregado, estado: Pick<EstadoDaTemporada
 
 /* ─── O estado e as reações ───────────────────────────────────────────────── */
 
+/** Quanto a charada espera depois do "Próxima" antes de abrir a janela. */
+const ESPERA_DA_CHARADA_MS = 450;
+
 /** Fase 2: o lote visto pela temporada (mapa e quadro). Só nomes de empresa; nunca e-mail. */
 export interface LoteDaTemporada {
   itens: ItemDoMapa[];
@@ -153,6 +159,9 @@ export interface Temporada {
   fecharBastao: () => void;
   /** Fase 3: anúncio para o leitor de tela, sem mudar o estado. */
   anunciar: (texto: string) => void;
+  /** Charada (id) esperando a vez: depois da reação, do selo e do bastão (null = nenhuma). */
+  charada: string | null;
+  fecharCharada: () => void;
 }
 
 export function useTemporada({
@@ -186,6 +195,8 @@ export function useTemporada({
   const [presentes, setPresentes] = useState<Array<{ chave: number; origem: OrigemDoPresente }>>([]);
   const [seloPara, setSeloPara] = useState<string | null>(null);
   const [bastao, setBastao] = useState(false);
+  const [charada, setCharada] = useState<string | null>(null);
+  const relogioDaCharada = useRef<number | null>(null);
 
   // Grava em segundo plano, agrupando cliques seguidos (nada recarrega).
   const salvar = useCallback(
@@ -209,6 +220,7 @@ export function useTemporada({
     () => () => {
       if (relogio.current !== null) window.clearTimeout(relogio.current);
       if (saida.current !== null) window.clearTimeout(saida.current);
+      if (relogioDaCharada.current !== null) window.clearTimeout(relogioDaCharada.current);
     },
     [],
   );
@@ -254,6 +266,14 @@ export function useTemporada({
       if (r.oferecerPausa) setPausa(true);
       if (evento.tipo === "alimentou" && r.reacao) setFelizAte(Date.now() + 1500);
       if (r.bastao) setBastao(true);
+      // Charada: entra um instante depois do "Próxima" (a carta nova assenta e recebe o foco primeiro).
+      if (r.charada && relogioDaCharada.current === null) {
+        const id = r.charada;
+        relogioDaCharada.current = window.setTimeout(() => {
+          relogioDaCharada.current = null;
+          setCharada((c) => c ?? id);
+        }, ESPERA_DA_CHARADA_MS);
+      }
       // Momento forte: um paraquedas entra na espera (no máximo 3; o presente só é decidido ao abrir).
       if (r.presente && presenteDe(r.presente, r.estado, carregado.tema)) {
         const origem = r.presente;
@@ -334,6 +354,8 @@ export function useTemporada({
     bastao,
     fecharBastao: () => setBastao(false),
     anunciar: setAnuncio,
+    charada,
+    fecharCharada: () => setCharada(null),
   };
   return { temporada, atual, anuncio, reduzido };
 }
@@ -374,6 +396,8 @@ export function CamadaDaTemporada({
     () => false,
   );
   const { cores, carregado } = temporada;
+  // A charada abre sozinha: se ela está escrevendo (comentário, reescrita), espera o campo perder o foco.
+  const digitando = useDigitando();
   return (
     <>
       <p aria-live="polite" className="sr-only">
@@ -395,12 +419,26 @@ export function CamadaDaTemporada({
             (atual.lugar.modo === "base" ? document.querySelector("[data-faixa-temporada]") : null) ?? document.body,
           )
         : null}
-      {/* Fase 2: uma coisa por vez. Primeiro a reação; depois o selo; por fim o paraquedas. */}
+      {/* Uma coisa por vez: a reação, o selo, o bastão, a charada e, por fim, o paraquedas. */}
       {montado && !emEspera && !atual && temporada.seloPara ? <SeloDesenhadoNaTela temporada={temporada} /> : null}
       {montado && !emEspera && !atual && !temporada.seloPara && temporada.bastao ? (
         <BastaoNaTela temporada={temporada} />
       ) : null}
-      {montado && !emEspera && !atual && !temporada.seloPara && !temporada.bastao && temporada.presentes.length > 0 ? (
+      {montado && !emEspera && !atual && !temporada.seloPara && !temporada.bastao && !digitando && temporada.charada ? (
+        <CharadaNaTela
+          key={temporada.charada}
+          temporada={temporada}
+          id={temporada.charada}
+          aoFechar={temporada.fecharCharada}
+        />
+      ) : null}
+      {montado &&
+      !emEspera &&
+      !atual &&
+      !temporada.seloPara &&
+      !temporada.bastao &&
+      !temporada.charada &&
+      temporada.presentes.length > 0 ? (
         <ParaquedasNaTela key={temporada.presenteChave} temporada={temporada} reduzido={reduzido} />
       ) : null}
     </>
@@ -1050,6 +1088,7 @@ export function FinalDaTemporada({
   total,
   kg,
   lote,
+  numeros,
 }: {
   temporada: Temporada;
   avaliadas: number;
@@ -1057,10 +1096,15 @@ export function FinalDaTemporada({
   kg: number;
   /** Fase 2: o lote para o mapa e o quadro. */
   lote?: LoteDaTemporada;
+  /** As contagens do lote para o jornal (sem elas, o jornal não aparece). */
+  numeros?: NumerosDoLote;
 }) {
   const { estado, cores, carregado, nome } = temporada;
   const { tema, artes } = carregado;
   const fechou = temporadaFechada(avaliadas, total);
+  const charadas = tema.charadas ? placarDasCharadas(estado, tema) : null;
+  // Charada que ficou para trás (pulada ou que não chegou a aparecer): ela pode responder daqui.
+  const [charadaAberta, setCharadaAberta] = useState<string | null>(null);
   const d = tema.doacao;
   const b = tema.bichinhos;
   const valores = { nome, total, kg: formatarKg(kg), casa: cores.nomeDaCasa };
@@ -1094,6 +1138,37 @@ export function FinalDaTemporada({
         >
           {preencher(fechou ? tema.final.tituloFechou : tema.final.tituloAberto, valores)}
         </h2>
+        {charadas ? (
+          <p
+            data-placar-das-charadas=""
+            className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground-muted tabular-nums"
+          >
+            <span>
+              Charadas: {charadas.certas} de {charadas.total} {charadas.certas === 1 ? "certa" : "certas"}
+            </span>
+            {charadas.faltam.length > 0 ? (
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                onClick={() => setCharadaAberta(charadas.faltam[0]?.id ?? null)}
+                className={cn("rounded-full px-2 py-1 font-semibold underline-offset-2 hover:underline", FOCO)}
+                style={{ color: cores.acento }}
+              >
+                {charadas.faltam.length === 1
+                  ? "Responder a que faltou"
+                  : `Responder as ${charadas.faltam.length} que faltaram`}
+              </button>
+            ) : null}
+          </p>
+        ) : null}
+        {charadaAberta ? (
+          <CharadaNaTela
+            key={charadaAberta}
+            temporada={temporada}
+            id={charadaAberta}
+            aoFechar={() => setCharadaAberta(null)}
+          />
+        ) : null}
         {lote && (tema.mapa || tema.quadro) ? (
           <div className="mt-3 flex flex-wrap gap-2">
             <BotoesDoLote temporada={temporada} lote={lote} fechou={fechou} />
@@ -1164,6 +1239,9 @@ export function FinalDaTemporada({
 
       {tema.bastao && fechou ? <MarCompleto temporada={temporada} /> : null}
       {fechou && tema.bichinhos?.nomes ? <CertificadoDeAdocao temporada={temporada} kg={kg} /> : null}
+      {fechou && tema.jornal && numeros ? (
+        <ConviteDoJornal temporada={temporada} avaliadas={avaliadas} total={total} kg={kg} numeros={numeros} />
+      ) : null}
 
       {tema.final.recado.length > 0 ? (
         <div className="border-t px-5 py-4 sm:px-7" style={{ borderColor: `${cores.acento}22` }}>

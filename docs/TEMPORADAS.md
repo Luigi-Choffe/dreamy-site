@@ -2,7 +2,7 @@
 
 Uma temporada é uma camada de experiência por cima do Calibrador. Ela vale para qualquer avaliador que não seja o Luigi:
 
-- **Modo carta única:** reações, figurinhas, marcos, pausa, bichinhos, doação e recado final.
+- **Modo carta única:** reações, figurinhas, marcos, pausa, bichinhos, doação, charadas, jornal e recado final.
 - **Modo por pares:** piscadelas, nomes de carimbo, colofão, bilhete e recado.
 
 Ela **não muda a coleta de dados**:
@@ -32,13 +32,14 @@ Ela **não muda a coleta de dados**:
 
 1. Crie `.outbound/temporadas/<avaliador>/tema.json`. O avaliador é o mesmo nome do `?avaliador=` do Calibrador, em minúsculas.
 2. Ponha as artes em `.outbound/temporadas/<avaliador>/arte/<nome>.svg`. O nome usa só letras minúsculas, números e hífen.
-3. Confira com `pnpm exec tsx scripts/dev/temporada-tema.ts validar <avaliador>`. O comando mostra erros e avisos (arte que falta, figurinha citada e não definida, SVG recusado) e não grava nada.
+3. Confira com `pnpm exec tsx scripts/dev/temporada-tema.ts validar <avaliador>`. O comando mostra erros e avisos (arte que falta, figurinha citada e não definida, `certa` de charada fora do intervalo, marcador que o jornal não conhece, SVG recusado) e não grava nada.
 4. Abra `/interno/outbound/calibrar?lote=<lote>&avaliador=<avaliador>`.
 
 Prints de demonstração:
 
 - `pnpm outbound:demo`
 - `pnpm exec tsx scripts/dev/temporada-2-shots.ts <1440|390> <avaliador>`: grava em `.outbound/qa/`.
+- `pnpm exec tsx scripts/dev/temporada-charadas-shots.ts <1440|390> <avaliador>`: charadas e jornal (o tema precisa dos dois blocos); confere foco, teclas, ordem na tela e impressão.
 - `pnpm outbound:demo` de novo, para zerar.
 
 ## Formato do `tema.json`
@@ -158,6 +159,46 @@ As artes citadas por nome vêm de `arte/` ou, sem arquivo, das neutras embutidas
     "kg": "+{kg}: é o que esta reescrita já soma na doação.",
     "quando": { "marco": true, "rara": true, "fim": true, "abertura": true },
   },
+  // Opcional: charadas ao longo do lote (ver "Charadas e jornal"). Marcadores: {nome}, {casa}.
+  "charadas": {
+    "rotulo": "Charada da vez", // título da janela
+    "convite": "Uma pergunta rápida, {nome}.", // opcional: uma linha antes da pergunta
+    "responder": "Responder", // opcional (padrão "Responder")
+    "pular": "Agora não", // opcional (padrão "Agora não")
+    "continuar": "Continuar", // opcional (padrão "Continuar"): o botão que fecha depois da resposta
+    "acertou": "Acertou.",
+    "errou": "Quase.", // a resposta certa é mostrada
+    "arte": "lupa", // opcional: desenho no topo da janela
+    "figurinha": "id-da-figurinha", // opcional: no PRIMEIRO acerto
+    "figurinhaTodas": "id-da-figurinha", // opcional: quando TODAS foram respondidas certo
+    // 1 a 12 itens; `opcoes` de 2 a 4; `certa` é o índice (a partir de 0) da opção certa.
+    "itens": [
+      {
+        "id": "id-simples",
+        "depoisDe": 2,
+        "pergunta": "...",
+        "opcoes": ["...", "..."],
+        "certa": 0,
+        "comentario": "...",
+      },
+    ],
+  },
+  // Opcional: a primeira página do fim do lote (ver "Charadas e jornal").
+  "jornal": {
+    "rotuloBotao": "Abrir a primeira página",
+    "nome": "Gazeta do Lote", // o cabeçalho
+    "lema": "...", // opcional: linha sob o nome
+    "edicao": "Edição única · {data}", // linha de data e edição
+    "manchete": "{nome} fecha o lote com {avaliadas} de {total} cartas",
+    "linhaFina": "...", // opcional
+    // 1 a 6 matérias; a primeira é a principal. Quebra de linha no `texto` abre parágrafo.
+    "materias": [{ "chapeu": "Doação", "titulo": "{kg} para {ong}", "texto": "..." }],
+    "notas": ["..."], // opcional, até 8: a coluna de notas curtas
+    "rotuloNotas": "Notas", // opcional (padrão "Notas")
+    "placar": true, // opcional (padrão true): a faixa de números do lote sob a linha de edição
+    "expediente": "...", // opcional: rodapé
+    "botaoImprimir": "Imprimir ou salvar em PDF", // opcional
+  },
   "final": { "eyebrow": "...", "tituloFechou": "...", "tituloAberto": "...", "recadoTitulo": "...", "recado": ["..."] },
   // Opcional: o modo por pares (temporada 1).
   "temporada1": {
@@ -221,6 +262,8 @@ Prints: `pnpm outbound:demo`, depois `pnpm exec tsx scripts/dev/onboarding-shots
 | `pausa`                    | aceita ou recusa a pausa                                   | junto do botão                                          |
 | `fim`                      | todas as cartas com nota                                   | a tela final: doação, ONG, recado, álbum e concordância |
 
+O "Próxima" (`avancou`) também traz a charada da vez, se o tema tiver (ver "Charadas e jornal").
+
 ### Falas com piscadela do modo por pares
 
 Chaves de `temporada1.falas`:
@@ -268,7 +311,7 @@ Cada peça só existe se o tema tiver o bloco dela. Nenhuma cobre a carta: o map
 | `traco-livre` | `selo`       | depois que a reescrita JÁ foi salva, um traço livre (mouse ou dedo) brilha e queima no papel e vira página do álbum de selos; qualquer traço com comprimento mínimo vale                                                                         | "selar sem desenhar" usa a `arte`; "pular" sempre visível                                      |
 | `paraquedas`  | `paraquedas` | na abertura, nos marcos, na figurinha rara e no fim, um paraquedas desce devagar com um presente que ela abre com um toque: bilhete, a figurinha extra (uma vez) ou o kg que a reescrita JÁ soma pela regra da doação                            | botão "abrir"; o texto do presente vai para o leitor de tela                                   |
 
-Ordem na tela: uma coisa por vez. Primeiro a reação do clique; depois o selo; por fim o paraquedas (no máximo 3 esperando). No desktop o paraquedas pousa no topo da coluna lateral; no celular, na faixa da barra fixa; na tela final, num cartão no canto de baixo.
+Ordem na tela: uma coisa por vez. Primeiro a reação do clique; depois o selo; por fim o paraquedas (no máximo 3 esperando). Com as peças das seções seguintes, a ordem completa é: reação, selo, bastão, charada, paraquedas. No desktop o paraquedas pousa no topo da coluna lateral; no celular, na faixa da barra fixa; na tela final, num cartão no canto de baixo.
 
 ## Peças da fase 3
 
@@ -283,7 +326,50 @@ Também opcionais, uma por bloco do tema. Nenhuma lê ou grava veredito, assunto
 | `caneca`          | `caneca`          | a caneca enche a cada `aCada` cartas (das notas reais); a `conquista` exige as figurinhas listadas e as canecas cheias, e dá a figurinha dela                                                                                      |
 | `caneta-vermelha` | `caneta`          | no editor, o "modo editora" mostra o original com as palavras cortadas riscadas (diff por palavra, só visual); as palavras salvas somam na temporada e passar do `limiar` dá a figurinha do `selo`                                 |
 
-Ordem na tela continua uma coisa por vez: reação, selo, bastão, paraquedas. O certificado imprime só ele mesmo (o resto da página some na impressão).
+Ordem na tela continua uma coisa por vez: reação, selo, bastão, charada, paraquedas. O certificado imprime só ele mesmo (o resto da página some na impressão).
+
+## Charadas e jornal
+
+Duas peças opcionais, uma por bloco do tema; sem o bloco, nada muda na tela. São decoração: nenhuma lê ou grava veredito, assunto, ideia ou edição. O motor é puro (`temporada/charadas.ts` e `temporada/jornal.ts`) e as telas ficam em `calibrar/temporada/charadas.tsx` e `jornal.tsx`.
+
+| Peça     | Bloco      | O que faz                                                                                                                                                                                                      | Teclado                                                                                         |
+| -------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Charadas | `charadas` | uma pergunta de múltipla escolha abre numa janela em pontos do lote; depois da resposta, mostra se acertou, destaca a certa e o `comentario`; figurinha no primeiro acerto e quando todas saem certas          | Tab entra nas opções, as setas escolhem, Enter responde; Esc fecha como pular                   |
+| Jornal   | `jornal`   | na tela final (todas as cartas com nota), um cartão abre a primeira página: cabeçalho, linha de edição, faixa de números, manchete, matérias em colunas, notas e expediente, montados com as contagens do lote | Esc fecha; com o jornal aberto, imprimir a página (botão ou atalho do navegador) imprime só ele |
+
+### Charadas
+
+- **Quando aparece:** no "Próxima" (evento `avancou`), quando a contagem de cartas avaliadas chega no `depoisDe`. Se coincidir com um marco, o marco vem antes. A janela espera a reação, o selo e o bastão saírem, e também espera se ela estiver escrevendo (comentário ou reescrita): nunca rouba o foco no meio de uma frase.
+- **Uma por vez, uma vez só:** no máximo uma charada por "Próxima". A que ficou para trás (página recarregada, tema novo no meio do lote, duas com o mesmo `depoisDe`) vem na carta seguinte.
+- **Nunca bloqueia:** o botão de pular está sempre visível, e Esc ou um clique fora fecham como pular. Pulada, ela não volta sozinha.
+- **Tecla solta não responde:** a janela abre sozinha no meio do ritmo dela (seta, número, Enter), então o foco começa no título e não há atalho de letra. As teclas também não chegam aos atalhos do Calibrador por baixo.
+- **Tela final:** uma linha discreta "Charadas: 3 de 4 certas". Se alguma ficou sem resposta (pulada ou que não chegou a aparecer), um botão ao lado deixa responder dali.
+- **O que fica salvo:** `charadas` no documento da temporada, por id: `{ "escolha": 1, "certa": true }` (`escolha` nula = pulou). Estado antigo sem o campo continua válido. Resposta dada não muda.
+- **Validação:** `certa` fora do intervalo das `opcoes` e ids repetidos recusam o tema (a tela cai no neutro e o validador mostra o caminho do erro); figurinha citada e não definida também. Arte que falta e duas charadas com o mesmo `depoisDe` são avisos.
+
+### Jornal
+
+Todos os textos aceitam estes marcadores:
+
+| Marcador        | Valor                                                                       |
+| --------------- | --------------------------------------------------------------------------- |
+| `{nome}`        | quem avalia                                                                 |
+| `{casa}`        | casa escolhida (vazio sem casa)                                             |
+| `{data}`        | a data em que ela abre o jornal, por extenso                                |
+| `{total}`       | cartas do lote                                                              |
+| `{avaliadas}`   | cartas com nota                                                             |
+| `{enviaria}`    | cartas com "enviaria"                                                       |
+| `{naoEnviaria}` | cartas com "não enviaria"                                                   |
+| `{reescritas}`  | cartas com "eu escreveria assim" (a mesma conta da doação)                  |
+| `{kg}`          | o total da doação, formatado como no resto da temporada ("0 kg" sem doação) |
+| `{figurinhas}`  | quantas figurinhas distintas ela tem                                        |
+| `{bichos}`      | os nomes dos bichinhos, como no certificado ("os bichinhos" sem o bloco)    |
+| `{ong}`         | a ONG escolhida ("a ONG escolhida" enquanto não houver)                     |
+
+- Marcador sem valor vira texto vazio ou o padrão acima, nunca `{chave}` cru na tela; o espaço, o parêntese vazio ou o separador que sobrariam em volta são arrumados. Marcador que o jornal não conhece some (o validador avisa).
+- O jornal recebe só contagens prontas, calculadas pelo Calibrador a partir das notas reais. Nome digitado por ela (ONG, bichinhos) nunca vira marcador.
+- A faixa de números ("16 de 16 cartas", "11 enviaria", ...) é do motor e só diz fatos do lote; `"placar": false` tira.
+- O layout segue a largura do papel: uma coluna no celular; no papel largo, matérias em colunas e as notas na coluna da direita. Na impressão em A4 sai o papel largo, em fundo branco, e o resto da página some.
 
 ## Arte SVG: o que passa no saneamento
 

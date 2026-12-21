@@ -1,8 +1,9 @@
 /**
  * Confere o tema LOCAL de uma temporada (docs/TEMPORADAS.md):
  * `.outbound/temporadas/<avaliador>/tema.json` e `arte/*.svg`.
- * Valida o JSON (zod), as referências (figurinhas, artes) e saneia cada SVG
- * do mesmo jeito que a tela faz. Não grava nada.
+ * Valida o JSON (zod), as referências (figurinhas, artes, a opção `certa` de
+ * cada charada, marcadores do jornal) e saneia cada SVG do mesmo jeito que a
+ * tela faz. Não grava nada.
  *
  * Uso: `pnpm exec tsx scripts/dev/temporada-tema.ts validar <avaliador>`
  */
@@ -33,6 +34,23 @@ async function main() {
         ob
           ? `  onboarding: boas-vindas ${ob.boasVindas ? "sim" : "não"}, você falou ${ob.antesDepois?.pares.length ?? 0} pares, tour ${Object.keys(ob.tour?.paradas ?? {}).length || "neutro"}, treino ${ob.treino ? "sim" : "não"}, atalhos ${ob.atalhos ? "do tema" : "neutros"}.`
           : "  onboarding: só o neutro (tour e atalhos).",
+      );
+      const ch = tema.charadas;
+      console.log(
+        ch
+          ? `  charadas: ${ch.itens.length} (depois das cartas ${ch.itens
+              .map((c) => c.depoisDe)
+              .sort((x, y) => x - y)
+              .join(
+                ", ",
+              )}), figurinha do primeiro acerto ${ch.figurinha ?? "não"}, de todas certas ${ch.figurinhaTodas ?? "não"}.`
+          : "  charadas: não.",
+      );
+      const j = tema.jornal;
+      console.log(
+        j
+          ? `  jornal: "${j.nome}", ${j.materias.length} ${j.materias.length === 1 ? "matéria" : "matérias"}, ${j.notas?.length ?? 0} notas, faixa de números ${j.placar === false ? "desligada" : "ligada"}.`
+          : "  jornal: não.",
       );
     }
   }

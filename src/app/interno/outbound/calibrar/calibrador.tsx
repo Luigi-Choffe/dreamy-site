@@ -48,6 +48,7 @@ import {
   palavrasCortadas,
   TEMA_NEUTRO,
   TEMPORADA_VAZIA,
+  vereditosDoLote,
   type EstadoDaTemporada,
   type CartaParaQuadro,
   type TemaCarregado,
@@ -778,7 +779,7 @@ function Resumo({
   outro?: RespostasDoOutro;
   rotuloDoAvaliador: string;
   /** Temporada (camada de experiência): o fechamento entra no topo da tela final. */
-  temporada?: { api: Temporada; avaliadas: number; kg: number; lote?: LoteDaTemporada };
+  temporada?: { api: Temporada; avaliadas: number; kg: number; reescritas: number; lote?: LoteDaTemporada };
   aoRever: (id: string) => void;
   aoVoltar: () => void;
 }) {
@@ -837,6 +838,8 @@ function Resumo({
           total={cartas.length}
           kg={temporada.kg}
           {...(temporada.lote ? { lote: temporada.lote } : {})}
+          // O jornal da temporada recebe só contagens (nunca uma nota, um assunto ou uma edição).
+          numeros={{ ...vereditosDoLote(fluxo.avaliacoes), reescritas: temporada.reescritas }}
         />
       ) : null}
       <PlacarDaCalibragem p={leitura} />
@@ -1848,6 +1851,7 @@ export function Calibrador({
                   api: temporada,
                   avaliadas: doacao.avaliadas,
                   kg,
+                  reescritas: doacao.reescritas,
                   ...(loteDaTemporada ? { lote: loteDaTemporada } : {}),
                 },
               }

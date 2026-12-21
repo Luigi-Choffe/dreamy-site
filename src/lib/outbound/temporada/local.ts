@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { AVALIADOR_RE } from "../types";
 import { artesNeutras } from "./arte-neutra";
+import { marcadoresDesconhecidos } from "./jornal";
 import { sanearSvg } from "./svg";
 import { TEMA_NEUTRO, temaSchema, type Tema, type TemaCarregado } from "./tema";
 
@@ -48,6 +49,7 @@ export function artesUsadas(tema: Tema): string[] {
   for (const f of tema.figurinhas) nomes.add(f.arte);
   if (tema.pausa?.arte) nomes.add(tema.pausa.arte);
   if (tema.selo?.arte) nomes.add(tema.selo.arte);
+  if (tema.charadas?.arte) nomes.add(tema.charadas.arte);
   for (const i of tema.closet?.itens ?? []) if (i.arte) nomes.add(i.arte);
   for (const b of tema.bichinhos?.artes ?? []) {
     nomes.add(b.arte);
@@ -102,8 +104,27 @@ export async function validarTemaLocal(avaliador: string, baseDir: string = proc
     tema.caneca?.conquista?.figurinha,
     ...(tema.caneca?.conquista?.exige.figurinhas ?? []),
     tema.caneta?.selo.figurinha,
+    tema.charadas?.figurinha,
+    tema.charadas?.figurinhaTodas,
   ].filter((x): x is string => Boolean(x));
   for (const id of citadas) if (!ids.has(id)) erros.push(`figurinha "${id}" citada mas não definida em "figurinhas"`);
+
+  // Charadas: duas no mesmo ponto não quebram nada, mas a segunda só aparece na carta seguinte.
+  const pontos = new Map<number, string>();
+  for (const c of tema.charadas?.itens ?? []) {
+    const antes = pontos.get(c.depoisDe);
+    if (antes) {
+      avisos.push(
+        `charadas "${antes}" e "${c.id}" têm o mesmo depoisDe (${c.depoisDe}): a segunda aparece na carta seguinte`,
+      );
+    } else pontos.set(c.depoisDe, c.id);
+  }
+
+  if (tema.jornal) {
+    for (const m of marcadoresDesconhecidos(tema.jornal)) {
+      avisos.push(`jornal: marcador {${m}} desconhecido (na tela ele some)`);
+    }
+  }
 
   // Artes: as do tema local por cima das neutras.
   const artes = artesNeutras();
